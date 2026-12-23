@@ -93,6 +93,7 @@ export const Knob: React.FC<KnobProps> = ({
       <div className="t8k-wrap t8k-wrap--decay">
         <div
           className="t8k-decay-dial"
+          style={{ touchAction: "none" }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -119,6 +120,7 @@ export const Knob: React.FC<KnobProps> = ({
       <div className="t8k-wrap t8k-wrap--encoder">
         <div
           className="t8k-encoder-3d"
+          style={{ touchAction: "none" }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -144,6 +146,7 @@ export const Knob: React.FC<KnobProps> = ({
     <div className={`t8k-wrap ${isHalo ? "t8k-wrap--halo" : "t8k-wrap--mini"}`}>
       <div
         className={`t8k-pot3d ${isHalo ? "t8k-pot3d--halo" : "t8k-pot3d--mini"}`}
+        style={{ touchAction: "none" }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}

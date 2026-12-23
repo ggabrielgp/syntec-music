@@ -19,8 +19,9 @@ import {
   TomMode,
   trackIndex,
 } from "../types/t8";
+import { T8_PRESETS, T8Preset } from "../presets/t8Presets";
 
-export type DrawerTab = "MIXER" | "STEP" | "SOUND" | "SONG";
+export type DrawerTab = "MIXER" | "STEP" | "SOUND" | "SONG" | "PRESETS";
 
 interface StudioMenuDrawerProps {
   tab: DrawerTab;
@@ -41,6 +42,8 @@ interface StudioMenuDrawerProps {
   updateBass: (patch: Partial<BassParams>) => void;
   updateFx: (patch: Partial<FxParams>) => void;
   onLoadMixIn: () => void;
+  onLoadPreset: (preset: T8Preset) => void;
+  onClose: () => void;
 }
 
 const SUB_STEPS: { mode: SubStepMode; label: string }[] = [
@@ -87,6 +90,8 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
   updateBass,
   updateFx,
   onLoadMixIn,
+  onLoadPreset,
+  onClose,
 }) => {
   const isBass = selectedTrack === "BASS";
   const activeDrumTrack: DrumTrack = isBass ? "BD" : selectedTrack;
@@ -109,7 +114,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
       {/* Studio Drawer Tab Header */}
       <div className="t8-drawer-tabs">
         <div className="t8-seg-switch">
-          {(["MIXER", "STEP", "SOUND", "SONG"] as DrawerTab[]).map((t) => (
+          {(["MIXER", "STEP", "SOUND", "SONG", "PRESETS"] as DrawerTab[]).map((t) => (
             <button key={t} className={tab === t ? "is-on" : ""} onClick={() => onChangeTab(t)}>
               {t === "MIXER"
                 ? "MIXER (7 TRACKS)"
@@ -117,7 +122,9 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                 ? "STEP & MOTION"
                 : t === "SOUND"
                 ? "SOUND SHAPERS"
-                : "FILL · CHAIN · MIX IN"}
+                : t === "SONG"
+                ? "FILL · CHAIN · MIX IN"
+                : "PRESETS"}
             </button>
           ))}
         </div>
@@ -128,9 +135,35 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
             ? "Activa ● REC + ▶ PLAY y mueve perillas para grabar Motion en vivo"
             : tab === "SOUND"
             ? "Parámetros oficiales del MENU T-8 v1.02 (AtK, SnPy, CoLr, tON1/2, HC alt, SŹSr)"
-            : "Dispara FILL TRG (o SHIFT+F#), encadena patrones y mezcla audio externo en MIX IN"}
+            : tab === "SONG"
+            ? "Dispara FILL TRG (o SHIFT+F#), encadena patrones y mezcla audio externo en MIX IN"
+            : "Carga un mix completo en el patrón activo · el resto del banco no se modifica"}
         </span>
+        <button className="t8-desk-pill t8-drawer-close" onClick={onClose} title="Cerrar MIXER / MENU">
+          CLOSE
+        </button>
       </div>
+
+      {tab === "PRESETS" && (
+        <div className="t8-preset-grid">
+          {T8_PRESETS.map((preset) => {
+            const loaded = pattern.name === preset.pattern.name;
+            return (
+              <button
+                key={preset.id}
+                className={`t8-preset-card ${loaded ? "is-loaded" : ""}`}
+                onClick={() => onLoadPreset(preset)}
+                title={`Cargar ${preset.name} (${preset.bpm} BPM) en el patrón activo`}
+              >
+                <span className="t8-preset-style">{preset.style}</span>
+                <span className="t8-preset-name">{preset.name}</span>
+                <span className="t8-preset-bpm">{preset.bpm.toFixed(0)} BPM</span>
+                <span className="t8-preset-blurb">{preset.blurb}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* ============================================================
           TAB 1: 7-TRACK MULTI-TRACK MATRIX + CHANNEL MIXER CONSOLE

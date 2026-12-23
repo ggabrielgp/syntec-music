@@ -456,4 +456,91 @@ mod tests {
         assert_eq!(parsed.patterns.len(), NUM_PATTERNS);
         assert_eq!(parsed.patterns[0], bank.patterns[0]);
     }
+
+    fn render_pattern_pcm(pattern: &Pattern, sample_rate: f32, frames: usize) -> (Vec<f32>, f32, f32, bool) {
+        let mut engine = SynthEngine::new(sample_rate);
+        engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(pattern.clone()),
+        });
+        engine.apply_command(EngineCommand::SelectPattern { index: 0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        let mut pcm = Vec::with_capacity(frames * 2);
+        let mut peak = 0.0_f32;
+        let mut sum_sq = 0.0_f64;
+        let mut bad = false;
+        for _ in 0..frames {
+            let (l, r) = engine.process_frame();
+            if !l.is_finite() || !r.is_finite() {
+                bad = true;
+            }
+            peak = peak.max(l.abs()).max(r.abs());
+            sum_sq += (l as f64) * (l as f64) + (r as f64) * (r as f64);
+            pcm.push(l);
+            pcm.push(r);
+        }
+        let rms = (sum_sq / (frames as f64 * 2.0)).sqrt() as f32;
+        (pcm, rms, peak, bad)
+    }
+
+    #[test]
+    fn default_pattern_pcm_is_audible_clean_and_in_tempo_at_44100_and_48000() {
+        let pattern = Pattern::factory_acid_house();
+        for &sr in &[44_100.0_f32, 48_000.0] {
+            let frames = (sr * 2.0) as usize;
+            let (_pcm, rms, peak, bad) = render_pattern_pcm(&pattern, sr, frames);
+            assert!(!bad, "NaN/Inf in default pattern PCM at {sr} Hz");
+            assert!(rms > 0.01, "silent default pattern at {sr} Hz, rms={rms}");
+            assert!(peak <= 1.0, "clipped default pattern at {sr} Hz, peak={peak}");
+            assert!(peak > 0.05, "too quiet default pattern at {sr} Hz, peak={peak}");
+
+            let mut engine = SynthEngine::new(sr);
+            engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+            engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+            engine.apply_command(EngineCommand::SetPlaying { playing: true });
+            let step_samples = ((60.0 / 120.0 / 4.0) * sr).round() as usize;
+            for _ in 0..step_samples {
+                engine.process_frame();
+            }
+            assert_eq!(
+                engine.telemetry().current_step,
+                1,
+                "tempo drift at {sr} Hz after one 16th note ({step_samples} samples)"
+            );
+        }
+    }
+
+    #[test]
+    fn load_pattern_replaces_only_target_slot_and_keeps_playing() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        for _ in 0..2_000 {
+            engine.process_frame();
+        }
+        let other_before = engine.bank().patterns[1].clone();
+        let mut loaded = Pattern::factory_electro_808();
+        loaded.name = "Hot Switch".to_string();
+        loaded.bpm = 138.0;
+        engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(loaded),
+        });
+        assert!(engine.telemetry().playing);
+        assert_eq!(engine.active_pattern().name, "Hot Switch");
+        assert_eq!(engine.active_pattern().bpm, 138.0);
+        assert_eq!(engine.bank().patterns[1], other_before);
+
+        let mut peak = 0.0_f32;
+        let mut sum_sq = 0.0_f64;
+        for _ in 0..24_000 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+            peak = peak.max(l.abs()).max(r.abs());
+            sum_sq += (l as f64) * (l as f64) + (r as f64) * (r as f64);
+        }
+        let rms = (sum_sq / 48_000.0).sqrt() as f32;
+        assert!(rms > 0.01, "hot-switched pattern went silent, rms={rms}");
+        assert!(peak <= 1.0, "hot-switched pattern clipped, peak={peak}");
+    }
 }

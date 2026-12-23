@@ -171,8 +171,20 @@ export function useT8Engine() {
         setBank(stored);
       }
       setLoaded(true);
+
+      const unlockAudio = () => {
+        bridge.unlockFromGesture();
+        void bridge.ensureStarted(bankRef.current).catch(() => {});
+      };
+      window.addEventListener("pointerdown", unlockAudio, { capture: true });
+      window.addEventListener("touchstart", unlockAudio, { capture: true, passive: true });
+      window.addEventListener("keydown", unlockAudio, { capture: true });
+
       return () => {
         active = false;
+        window.removeEventListener("pointerdown", unlockAudio, true);
+        window.removeEventListener("touchstart", unlockAudio, true);
+        window.removeEventListener("keydown", unlockAudio, true);
         bridge.dispose();
         webBridgeRef.current = null;
       };

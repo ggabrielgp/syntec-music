@@ -1,10 +1,30 @@
 import { EngineCommand, PatternBank, TelemetrySnapshot } from "../types/t8";
 
 const STORAGE_KEY = "syntec_t8_bank_v1";
+const WORKLET_URL = "/t8-worklet.js?v=3";
 
 export interface WebAudioCallbacks {
   onTelemetry: (snap: TelemetrySnapshot) => void;
   onStatus: (msg: string) => void;
+}
+
+type AudioContextCtor = typeof AudioContext;
+
+function getAudioContextCtor(): AudioContextCtor {
+  const w = window as unknown as {
+    AudioContext?: AudioContextCtor;
+    webkitAudioContext?: AudioContextCtor;
+  };
+  const Ctor = w.AudioContext || w.webkitAudioContext;
+  if (!Ctor) {
+    throw new Error("Web Audio API is not available in this browser");
+  }
+  return Ctor;
+}
+
+function contextNeedsResume(ctx: AudioContext): boolean {
+  const state = ctx.state as string;
+  return state === "suspended" || state === "interrupted";
 }
 
 /**
@@ -22,6 +42,8 @@ export class WebT8AudioBridge {
   >();
   private nextReqId = 1;
   private callbacks: WebAudioCallbacks;
+  private unlockPrimed = false;
+  private watchingVisibility = false;
   public sampleRate = 48000;
 
   constructor(callbacks: WebAudioCallbacks) {
@@ -46,22 +68,43 @@ export class WebT8AudioBridge {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(bank));
   }
 
+  /**
+   * Create / resume the AudioContext synchronously inside a user gesture.
+   * iOS Safari expires the gesture across `await`, so resume() must be invoked
+   * before any asynchronous worklet/WASM loading.
+   */
+  public unlockFromGesture(): void {
+    try {
+      const ctx = this.ensureContextSync();
+      if (contextNeedsResume(ctx)) {
+        void ctx.resume();
+      }
+      this.primeSilentUnlock(ctx);
+    } catch (err) {
+      this.callbacks.onStatus(`Web audio unlock failed: ${String(err)}`);
+    }
+  }
+
   public async ensureStarted(initialBank: PatternBank): Promise<void> {
-    if (this.ctx && this.ctx.state === "suspended") {
-      await this.ctx.resume();
+    this.unlockFromGesture();
+    if (this.ctx && contextNeedsResume(this.ctx)) {
+      try {
+        await this.ctx.resume();
+      } catch {
+        // Resume can reject if the gesture already expired; a later gesture retries.
+      }
     }
     if (this.readyPromise) return this.readyPromise;
 
     this.readyPromise = (async () => {
       try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        const ctx = new AudioCtx({ latencyHint: "interactive" });
-        this.ctx = ctx;
+        const ctx = this.ensureContextSync();
         this.sampleRate = ctx.sampleRate;
 
+        const wasmUrl = new URL("/wasm/syntec_wasm_bg.wasm", window.location.href).href;
         const [wasmResp] = await Promise.all([
-          fetch("/wasm/syntec_wasm_bg.wasm"),
-          ctx.audioWorklet.addModule("/t8-worklet.js?v=2"),
+          fetch(wasmUrl),
+          ctx.audioWorklet.addModule(WORKLET_URL),
         ]);
         if (!wasmResp.ok) {
           throw new Error(`Failed to fetch WASM DSP module (${wasmResp.status})`);
@@ -113,6 +156,7 @@ export class WebT8AudioBridge {
               type: "init",
               wasmBytes,
               bankJson: JSON.stringify(initialBank),
+              sampleRate: ctx.sampleRate,
             },
             [wasmBytes]
           );
@@ -124,8 +168,12 @@ export class WebT8AudioBridge {
         }
         this.pendingCommands = [];
 
-        if (ctx.state === "suspended") {
-          await ctx.resume();
+        if (contextNeedsResume(ctx)) {
+          try {
+            await ctx.resume();
+          } catch {
+            // A later user gesture will resume.
+          }
         }
       } catch (err) {
         this.readyPromise = null;
@@ -138,12 +186,13 @@ export class WebT8AudioBridge {
   }
 
   public sendCommand(cmd: EngineCommand, currentBank: PatternBank): void {
+    this.unlockFromGesture();
     if (!this.node) {
       this.pendingCommands.push(cmd);
       void this.ensureStarted(currentBank).catch(() => {});
       return;
     }
-    if (this.ctx && this.ctx.state === "suspended") {
+    if (this.ctx && contextNeedsResume(this.ctx)) {
       void this.ctx.resume();
     }
     this.postCommand(cmd);
@@ -208,10 +257,82 @@ export class WebT8AudioBridge {
   }
 
   public dispose(): void {
+    this.detachVisibilityWatchers();
     this.node?.disconnect();
     void this.ctx?.close();
     this.node = null;
     this.ctx = null;
     this.readyPromise = null;
+    this.unlockPrimed = false;
+  }
+
+  private ensureContextSync(): AudioContext {
+    if (this.ctx && this.ctx.state !== "closed") {
+      return this.ctx;
+    }
+    const AudioCtx = getAudioContextCtor();
+    // Use the device's native sampleRate (typically 44100 or 48000). Forcing a
+    // rate would resample and can detune pitch / drift tempo on mobile hardware.
+    const ctx = new AudioCtx({ latencyHint: "interactive" });
+    this.ctx = ctx;
+    this.sampleRate = ctx.sampleRate;
+    this.unlockPrimed = false;
+    this.attachContextWatchers(ctx);
+    return ctx;
+  }
+
+  private primeSilentUnlock(ctx: AudioContext): void {
+    if (this.unlockPrimed) return;
+    try {
+      const buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(ctx.destination);
+      source.start(0);
+      this.unlockPrimed = true;
+    } catch {
+      // Some browsers reject start() until the context is running.
+    }
+  }
+
+  private attachContextWatchers(ctx: AudioContext): void {
+    ctx.onstatechange = () => {
+      if (document.visibilityState === "visible" && contextNeedsResume(ctx)) {
+        void ctx.resume();
+      }
+    };
+    if (!this.watchingVisibility) {
+      document.addEventListener("visibilitychange", this.onVisibility);
+      window.addEventListener("pageshow", this.onPageShow);
+      window.addEventListener("focus", this.onPageShow);
+      this.watchingVisibility = true;
+    }
+  }
+
+  private detachVisibilityWatchers(): void {
+    if (!this.watchingVisibility) return;
+    document.removeEventListener("visibilitychange", this.onVisibility);
+    window.removeEventListener("pageshow", this.onPageShow);
+    window.removeEventListener("focus", this.onPageShow);
+    this.watchingVisibility = false;
+    if (this.ctx) this.ctx.onstatechange = null;
+  }
+
+  private onVisibility = (): void => {
+    if (document.visibilityState === "visible") {
+      this.resumeIfNeeded();
+    }
+  };
+
+  private onPageShow = (): void => {
+    this.resumeIfNeeded();
+  };
+
+  private resumeIfNeeded(): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
+    if (contextNeedsResume(ctx)) {
+      void ctx.resume();
+    }
   }
 }
