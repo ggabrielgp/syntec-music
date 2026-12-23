@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
+import { WebT8AudioBridge } from "../audio/webAudioBridge";
 import {
   createFallbackBank,
   EngineCommand,
@@ -118,77 +119,83 @@ export function useT8Engine() {
   const [bank, setBank] = useState<PatternBank>(() => createFallbackBank());
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(DEFAULT_TELEMETRY);
   const [statusMessage, setStatusMessage] = useState<string>(
-    isTauriRuntime() ? "Rust DSP Audio Ready" : "Web Preview Mode"
+    isTauriRuntime() ? "Rust DSP Audio Ready" : "Web WASM DSP — Click PLAY or any pad to start audio"
   );
   const [sampleRate, setSampleRate] = useState<number>(48000);
   const [stepLoopLen, setStepLoopLen] = useState<number>(0);
   const [loaded, setLoaded] = useState<boolean>(false);
 
-  const mockPlayingRef = useRef(false);
-  const mockStepRef = useRef(0);
-  const mockBassStepRef = useRef(0);
+  const webBridgeRef = useRef<WebT8AudioBridge | null>(null);
   const bankRef = useRef(bank);
   bankRef.current = bank;
 
+  // Initialize Desktop Tauri or Browser WebAssembly AudioWorklet bridge
   useEffect(() => {
     let active = true;
-    if (!isTauriRuntime()) {
-      setLoaded(true);
-      return;
-    }
-    Promise.all([
-      invoke<PatternBank>("get_bank"),
-      invoke<number>("get_sample_rate"),
-      invoke<TelemetrySnapshot>("get_telemetry"),
-    ])
-      .then(([b, sr, t]) => {
-        if (!active) return;
-        setBank(b);
-        setSampleRate(sr);
-        setTelemetry(t);
-        setLoaded(true);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setStatusMessage(`Audio init warning: ${String(err)}`);
-        setLoaded(true);
+    if (isTauriRuntime()) {
+      Promise.all([
+        invoke<PatternBank>("get_bank"),
+        invoke<number>("get_sample_rate"),
+        invoke<TelemetrySnapshot>("get_telemetry"),
+      ])
+        .then(([b, sr, t]) => {
+          if (!active) return;
+          setBank(b);
+          setSampleRate(sr);
+          setTelemetry(t);
+          setLoaded(true);
+        })
+        .catch((err) => {
+          if (!active) return;
+          setStatusMessage(`Audio init warning: ${String(err)}`);
+          setLoaded(true);
+        });
+    } else {
+      const bridge = new WebT8AudioBridge({
+        onTelemetry: (snap) => {
+          if (!active) return;
+          setTelemetry(snap);
+          if (snap.active_pattern !== bankRef.current.active_pattern) {
+            setBank((prev) => ({ ...prev, active_pattern: snap.active_pattern }));
+          }
+        },
+        onStatus: (msg) => {
+          if (!active) return;
+          setStatusMessage(msg);
+          if (bridge.sampleRate) setSampleRate(bridge.sampleRate);
+        },
       });
+      webBridgeRef.current = bridge;
+      const stored = bridge.loadStoredBank();
+      if (stored) {
+        setBank(stored);
+      }
+      setLoaded(true);
+      return () => {
+        active = false;
+        bridge.dispose();
+        webBridgeRef.current = null;
+      };
+    }
+
     return () => {
       active = false;
     };
   }, []);
 
-  // Poll lock-free telemetry at ~30 Hz (and follow live Fill / Pattern Chain switches)
+  // Poll Tauri lock-free telemetry at ~30 Hz (Web AudioWorklet pushes telemetry directly)
   useEffect(() => {
+    if (!isTauriRuntime()) return;
     const id = window.setInterval(() => {
-      if (isTauriRuntime()) {
-        invoke<TelemetrySnapshot>("get_telemetry")
-          .then((snap) => {
-            setTelemetry(snap);
-            if (snap.active_pattern !== bankRef.current.active_pattern) {
-              setBank((prev) => ({ ...prev, active_pattern: snap.active_pattern }));
-            }
-          })
-          .catch(() => {});
-      } else if (mockPlayingRef.current) {
-        const pat = bankRef.current.patterns[bankRef.current.active_pattern];
-        const last = pat?.last_step ?? 16;
-        const bassLast = pat?.bass_last_step ?? 16;
-        mockStepRef.current = (mockStepRef.current + 1) % last;
-        mockBassStepRef.current = (mockBassStepRef.current + 1) % bassLast;
-        setTelemetry((prev) => ({
-          ...prev,
-          playing: true,
-          current_step: mockStepRef.current,
-          bass_step: mockBassStepRef.current,
-          active_pattern: bankRef.current.active_pattern,
-          bpm: pat?.bpm ?? 124,
-          peak_left: 0.45 + Math.random() * 0.35,
-          peak_right: 0.45 + Math.random() * 0.35,
-          sidechain_gain: mockStepRef.current % 4 === 0 ? 0.35 : 0.96,
-        }));
-      }
-    }, isTauriRuntime() ? 33 : 125);
+      invoke<TelemetrySnapshot>("get_telemetry")
+        .then((snap) => {
+          setTelemetry(snap);
+          if (snap.active_pattern !== bankRef.current.active_pattern) {
+            setBank((prev) => ({ ...prev, active_pattern: snap.active_pattern }));
+          }
+        })
+        .catch(() => {});
+    }, 33);
     return () => window.clearInterval(id);
   }, []);
 
@@ -196,11 +203,6 @@ export function useT8Engine() {
     setBank((prev) => applyOptimistic(prev, cmd));
 
     if (cmd.type === "set_playing") {
-      mockPlayingRef.current = cmd.playing;
-      if (!cmd.playing) {
-        mockStepRef.current = 0;
-        mockBassStepRef.current = 0;
-      }
       setTelemetry((prev) => ({
         ...prev,
         playing: cmd.playing,
@@ -213,6 +215,8 @@ export function useT8Engine() {
       invoke("send_command", { cmd }).catch((err) => {
         setStatusMessage(`Engine error: ${String(err)}`);
       });
+    } else {
+      webBridgeRef.current?.sendCommand(cmd, bankRef.current);
     }
   }, []);
 
@@ -235,7 +239,8 @@ export function useT8Engine() {
 
   const saveBankToDisk = useCallback(async () => {
     if (!isTauriRuntime()) {
-      setStatusMessage("Saved in browser storage");
+      webBridgeRef.current?.saveStoredBank(bankRef.current);
+      setStatusMessage("Saved 64-pattern bank in browser storage");
       return;
     }
     try {
@@ -248,8 +253,11 @@ export function useT8Engine() {
 
   const resetFactory = useCallback(async () => {
     if (!isTauriRuntime()) {
-      setBank(createFallbackBank());
-      setStatusMessage("Factory presets restored");
+      const fresh = createFallbackBank();
+      setBank(fresh);
+      webBridgeRef.current?.loadBank(fresh);
+      webBridgeRef.current?.saveStoredBank(fresh);
+      setStatusMessage("Factory 64-pattern bank restored");
       return;
     }
     try {
@@ -262,15 +270,23 @@ export function useT8Engine() {
   }, []);
 
   const exportWav = useCallback(async (bars: number) => {
+    const activePat = bankRef.current.patterns[bankRef.current.active_pattern];
+    const safeName = (activePat?.name || "syntec-t8").toLowerCase().replace(/[^a-z0-9-_]+/g, "-");
+    const defaultFile = `${safeName}-${bars}bars.wav`;
+
     if (!isTauriRuntime()) {
-      setStatusMessage("WAV export ready in desktop or WASM web mode");
+      try {
+        setStatusMessage("Rendering WAV in Rust WebAssembly...");
+        const msg = await webBridgeRef.current?.exportWav(bars, defaultFile, bankRef.current);
+        if (msg) setStatusMessage(msg);
+      } catch (err) {
+        setStatusMessage(`Export failed: ${String(err)}`);
+      }
       return;
     }
     try {
-      const activePat = bankRef.current.patterns[bankRef.current.active_pattern];
-      const safeName = (activePat?.name || "syntec-t8").toLowerCase().replace(/[^a-z0-9-_]+/g, "-");
       const chosenPath = await save({
-        defaultPath: `${safeName}-${bars}bars.wav`,
+        defaultPath: defaultFile,
         filters: [{ name: "WAV Audio", extensions: ["wav"] }],
       });
       if (!chosenPath) return;
@@ -284,7 +300,21 @@ export function useT8Engine() {
 
   const loadMixInFile = useCallback(async () => {
     if (!isTauriRuntime()) {
-      setStatusMessage("MIX IN loader ready in desktop or WASM web mode");
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = "audio/*";
+      input.onchange = async () => {
+        const file = input.files?.[0];
+        if (!file || !webBridgeRef.current) return;
+        try {
+          setStatusMessage(`Decoding ${file.name}...`);
+          const msg = await webBridgeRef.current.decodeMixInFile(file, bankRef.current);
+          setStatusMessage(msg);
+        } catch (err) {
+          setStatusMessage(`MIX IN error: ${String(err)}`);
+        }
+      };
+      input.click();
       return;
     }
     try {

@@ -1,0 +1,16 @@
+{
+  "name": "syntec-wasm",
+  "type": "module",
+  "version": "0.1.0",
+  "license": "MIT",
+  "files": [
+    "syntec_wasm_bg.wasm",
+    "syntec_wasm.js",
+    "syntec_wasm.d.ts"
+  ],
+  "main": "syntec_wasm.js",
+  "types": "syntec_wasm.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

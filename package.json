@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:wasm": "wasm-pack build crates/syntec-wasm --target web --release --out-dir ../../public/wasm",
+    "build:web": "pnpm build:wasm && pnpm build",
     "preview": "vite preview",
     "tauri": "tauri"
   },

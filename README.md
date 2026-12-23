@@ -1,35 +1,40 @@
 # SYNTEC T-8 — Digital Roland AIRA Compact T-8 Beat Machine
 
-Standalone Rust + Tauri v2 digital groovebox inspired by the **Roland AIRA Compact T-8**, powered by a pure real-time Rust DSP engine (`syntec-dsp`) with lock-free WASAPI audio output (`cpal` + `rtrb`).
+Standalone **Desktop (Rust + Tauri v2 + WASAPI)** and **Web (Rust WebAssembly + Web Audio AudioWorklet)** digital twin of the **Roland AIRA Compact T-8**, powered by a single pure real-time Rust DSP crate (`syntec-dsp`).
 
-## Features
+## Features (Roland T-8 v1.02 Parity)
 
-- **6 Real-Time TR Drum Voices** (`BD`, `SD`, `TOM`, `HC`, `CH`, `OH`) with switchable `TR-909` / `TR-808` / `TR-606` character models, authentic `CH → OH` hi-hat choke, per-track Level/Tune/Decay/Tone/Pan/Delay/Reverb sends, and Mute.
-- **TB-303 Acid Bass Synth**: Band-limited PolyBLEP Saw/Square oscillator, 2x-oversampled resonant diode/ladder filter, Cutoff, Resonance, Env Mod, Decay, Accent circuit, exponential ~55 ms legato Slide, and integrated Drive.
-- **Full TR-REC Sequencer**: Up to 32 steps (2 pages of 16), 64 persistent JSON patterns (4 banks A–D × 16 slots, with factory Acid 303 & Electro 808 presets), Sub-steps (`OFF`, `FLAM`, `2X`, `3X`, `4X`), Probability (`0–100%`), Velocity, Accent, Slide, Shuffle/Swing, Last Step, and live Step Loop stutter (`2 / 4 / 8`).
-- **Live KYBD Mode**: Play the TB-303 live with mouse or PC keyboard (`A W S E D F T G Y H U J K`, `Z`/`X` octave shift, optional `STEP WRITE` entry).
-- **Stereo Master & Send FX**: Overdrive, tempo-synced stereo ping-pong Delay, stereo Freeverb Reverb, and BD-keyed Sidechain Compressor.
-- **Offline WAV Export**: Deterministic 16-bit stereo PCM WAV rendering (`1 / 2 / 4 / 8` bars + FX tail).
+- **6 Real-Time TR Drum Voices** (`BD`, `SD`, `TOM`, `HC`, `CH`, `OH`) with `TR-909 / TR-808 / TR-606` character models, authentic `CH → OH` choke, and official T-8 v1.02 Sound Shapers:
+  - `BD Attack (AtK 0–255)`, `SD Snappy (SnPy 0–255)`, `TOM Color (CoLr)` + `tON1 / tON2`, `HC` alternate voices (`Hand Clap`, `Noise Tom`, `High Tom`), per-track `GAIn (0–200%)`, `PAN`, `DLY/REV` sends, and per-track `Overdrive (OdLv)`.
+- **TB-303 Acid Bass Synth**: Band-limited PolyBLEP `Saw/Square`, 2× oversampled resonant diode/ladder filter, `Cutoff`, `Resonance`, `Env Mod`, `Decay`, `Accent`, exponential ~55 ms legato `Slide`, and `303 Drive`.
+- **Full TR-REC Sequencer**:
+  - **Independent Last Step** for Rhythm (`1–32`) and Bass (`1–32`) for acid polyrhythms.
+  - **64 Patterns** (4 banks `A–D` × 16 slots, persisted to JSON on desktop / `localStorage` on web) + **Pattern Chain** song sequencing.
+  - **Fill-In (`FILL TRG / FILL PTN`)**: plays a designated fill pattern to the end of the bar and returns cleanly to the base pattern.
+  - **Tactile `STEP LOOP`** (`SHIFT + PATTERN`): press & hold any key `1–16` to stutter-loop drums while Bass continues underneath.
+  - **Motion Recording**: arm `● REC` during `▶ PLAY` and twist knobs (`CUTOFF`, `RESO`, `ENV MOD`, `DECAY`, `TUNE`, `DELAY`, `REVERB`) to record per-step automation.
+  - **Sub-steps** (`OFF`, `FLAM`, `2X`, `3X`, `4X`), **Per-Step & Master Probability**, **Velocity**, **Accent**, **Slide**, **Shuffle**, and **Random Rhythm / Random Bass**.
+- **7-Track Visual Mixer & `MIX IN`**:
+  - Open **`MIXER / MENU`** to view/edit all 7 tracks simultaneously on a **7×16 multi-track matrix**, mix `LEVEL/GAIN/PAN/DLY/REV/OD/MUTE` per channel, and load external audio (`WAV` on desktop, `WAV/MP3/OGG` on web) into **`MIX IN`** routed through the T-8 Sidechain (`SŹSr`: any drum track `BD/SD/TOM/HC/CH/OH`).
+- **Offline WAV Export**: Deterministic 16-bit stereo PCM WAV rendering (`1 / 2 / 4 / 8` bars + FX tail) on both Desktop and Web.
 
 ## Quick Start
 
 ```bash
-# Run desktop app (live audio + T-8 UI)
+# Desktop app (Rust WASAPI audio + Tauri v2)
 pnpm tauri dev
+
+# Web app locally (compiles Rust DSP to WebAssembly + serves via Vite)
+pnpm build:wasm
+pnpm dev
+
+# Production static web build (ready for Vercel / Cloudflare Pages / Netlify)
+pnpm build:web
 
 # Run all Rust DSP & workspace tests
 cargo test --workspace
-
-# Build frontend production bundle
-pnpm build
-
-# Build standalone desktop installer
-pnpm tauri build
 ```
 
-## Shortcuts
+## Deploying to the Web
 
-- `Space` — Play / Stop
-- `Drag Knob Vertically` — Adjust (`Shift` for fine precision, `Double-Click` to reset, `Scroll` to nudge)
-- `Right-Click Step Pad` — Focus step in the inspector without toggling it
-- `A W S E D F T G Y H U J K` (in `KYBD` mode) — Play TB-303 notes (`Z` / `X` change octave)
+`public/wasm/` contains the compiled Rust WebAssembly DSP module (`syntec_wasm_bg.wasm` + `syntec_wasm.js`) loaded inside `public/t8-worklet.js`. You can deploy `dist/` to **Vercel** (included `vercel.json`), **Cloudflare Pages**, **Netlify**, or **GitHub Pages** as a 100% static site — zero backend needed.

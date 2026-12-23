@@ -26,9 +26,9 @@ Stack: Rust + Tauri v2 + `syntec-dsp` (pure real-time DSP) + `cpal` (WASAPI lock
 - [x] **T7** (`S1-S6`, verify): Run full Rust/frontend test suites, Tauri build check, and visual/interactive verification of the app — verified: `cargo test --workspace` (23/23 ok, 0.23s), `cargo build --manifest-path src-tauri/Cargo.toml` (`target/debug/syntec-music.exe` 14M ok), `pnpm build` (`tsc && vite build` ok)
 - [x] **T8** (`S7`, inline): Implement T-8 v1.02 Sound Shapers (`BD Attack`, `SD Snappy`, `TOM Color/tON1-2`, `HC Clap/NoiseTom/HighTom`), per-track `Gain`/`Overdrive`, selectable `Sidechain Source`, and `MIX IN` stereo buffer in `syntec-dsp` with unit tests — commit: `ea3d3e5`
 - [x] **T9** (`S8`, inline): Implement independent Rhythm/Bass `Last Step`, real `Step Loop` (drums only), `Fill TRG/PTN`, `Pattern Chain`, Master Probability, and smoothed `Motion` automation in `syntec-dsp` with unit tests — commit: `ea3d3e5` (28/28 tests passing)
-- [ ] **T10** (`S9`, inline): Build tabbed `MIXER / STEP / SOUND / SONG+MIX IN` studio drawer (with 7×16 multi-track matrix) and wire real T-8 hardware gestures (`MOTION REC`, `STEP LOOP`, `FILL`) in React UI + Tauri IPC — commit: pending
-- [ ] **T11** (`S10`, inline): Create `crates/syntec-wasm` + Web Audio `AudioWorklet` engine + browser storage/WAV export so Syntec T-8 runs natively in any web browser and deploys statically — commit: pending
-- [ ] **T12** (`S7-S10`, verify): Run full verification (`cargo test --workspace`, `wasm-pack` / WASM build, `cargo build` Tauri, `pnpm build`) — commit: pending
+- [x] **T10** (`S9`, inline): Build tabbed `MIXER / STEP / SOUND / SONG+MIX IN` studio drawer (with 7×16 multi-track matrix) and wire real T-8 hardware gestures (`MOTION REC`, `STEP LOOP`, `FILL`) in React UI + Tauri IPC — commit: `0081cac`
+- [x] **T11** (`S10`, inline): Create `crates/syntec-wasm` + Web Audio `AudioWorklet` engine + browser storage/WAV export so Syntec T-8 runs natively in any web browser and deploys statically — verified: `public/wasm/syntec_wasm_bg.wasm` (438 KB optimized) + `dist/` ready for Vercel/Cloudflare Pages
+- [x] **T12** (`S7-S10`, verify): Run full verification (`cargo test --workspace`, `wasm-pack` / WASM build, `cargo build` Tauri, `pnpm build`) — verified: 28/28 Rust tests (0.20s), 438 KB WASM build (18.55s), 15M Tauri desktop build (6.96s), `pnpm build` 0 TS errors (1.47s)
 
 ## Log
 

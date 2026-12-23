@@ -1,0 +1,13 @@
+[package]
+name = "syntec-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+syntec-dsp = { path = "../syntec-dsp" }
+wasm-bindgen = "0.2"
+serde_json = "1"

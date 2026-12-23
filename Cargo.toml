@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/syntec-dsp", "src-tauri"]
+members = ["crates/syntec-dsp", "crates/syntec-wasm", "src-tauri"]
 resolver = "2"
 
 [workspace.package]
