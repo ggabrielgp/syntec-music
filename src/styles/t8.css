@@ -1,18 +1,16 @@
 :root {
-  --desk-bg: #0c0e11;
-  --chassis-top: #202327;
-  --chassis-body: #15171a;
-  --chassis-edge: #0d0f12;
-  --silk: #cfd5de;
-  --silk-dim: #7b838f;
-  --aira-green: #00e676;
-  --aira-green-glow: rgba(0, 230, 118, 0.55);
-  --tr-orange: #ff7a1a;
-  --tr-orange-glow: rgba(255, 122, 26, 0.55);
-  --led-red: #ff2e4c;
-  --led-red-glow: rgba(255, 46, 76, 0.72);
-  --led-amber: #ffbe26;
-  --font-silk: "Inter", "DIN Alternate", "Bahnschrift", system-ui, sans-serif;
+  --desk-bg: #121417;
+  --body-matte: #232528;
+  --body-dark: #17191c;
+  --faceplate: #0e1012;
+  --silk: #e4e7ec;
+  --silk-muted: #9aa1ab;
+  --divider: rgba(255, 255, 255, 0.34);
+  --tr-orange: #ff7b1c;
+  --tr-orange-glow: rgba(255, 118, 24, 0.72);
+  --tr-red: #ff2544;
+  --tr-green: #16d668;
+  --font-silk: "Inter", "DIN Alternate", "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
 }
 
@@ -27,941 +25,964 @@ body,
   margin: 0;
   padding: 0;
   min-height: 100vh;
-  background:
-    radial-gradient(ellipse at 50% 15%, #20252d 0%, #0d0f13 62%, #07080a 100%);
+  background: radial-gradient(ellipse at 50% 30%, #26292e 0%, #14161a 60%, #0b0c0e 100%);
   color: var(--silk);
   font-family: var(--font-silk);
   -webkit-font-smoothing: antialiased;
 }
 
-/* Studio Desk Wrapper */
+/* Studio desk container centering the physical T-8 */
 .t8-desk {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 14px 18px 18px;
+  padding: 14px 20px 18px;
   gap: 10px;
 }
 
-/* Subtle top studio utility strip (outside the hardware unit) */
-.t8-studio-bar {
+/* Minimal translucent status line above the unit */
+.t8-top-status {
   width: 100%;
-  max-width: 1180px;
+  max-width: 1100px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 0 6px;
   font-family: var(--font-mono);
   font-size: 11px;
-  color: var(--silk-dim);
+  color: #8f96a0;
+  padding: 0 8px;
 }
 
-.t8-studio-left {
+.t8-top-status-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
-.t8-power-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--aira-green);
-  box-shadow: 0 0 8px var(--aira-green);
-}
-
-.t8-studio-actions {
+.t8-top-status-right {
   display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.t8-util-btn {
+.t8-desk-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   padding: 4px 9px;
   border-radius: 5px;
-  border: 1px solid #2a3038;
-  background: #14181e;
-  color: #b7c0cc;
+  border: 1px solid #2e3239;
+  background: rgba(20, 22, 26, 0.9);
+  color: #cdd3dc;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   cursor: pointer;
-  transition: all 0.12s ease;
 }
 
-.t8-util-btn:hover {
-  border-color: var(--aira-green);
+.t8-desk-pill:hover {
+  border-color: var(--tr-orange);
   color: #fff;
 }
 
-.t8-util-btn--green {
-  border-color: rgba(0, 230, 118, 0.45);
-  color: var(--aira-green);
-  background: rgba(0, 230, 118, 0.08);
+.t8-desk-pill.is-active {
+  border-color: var(--tr-orange);
+  color: var(--tr-orange);
 }
 
-.t8-util-select {
-  background: #14181e;
-  border: 1px solid #2a3038;
+.t8-desk-select {
+  background: rgba(20, 22, 26, 0.9);
+  border: 1px solid #2e3239;
   border-radius: 5px;
-  color: #cfd5de;
+  color: #cdd3dc;
   font-family: var(--font-mono);
   font-size: 10px;
   padding: 4px 6px;
 }
 
-/* =========================================================
-   THE PHYSICAL ROLAND AIRA COMPACT T-8 HARDWARE UNIT
-   ========================================================= */
-.t8-unit {
+/* ================================================================
+   REALISTIC ROLAND AIRA COMPACT T-8 HARDWARE ENCLOSURE (188x106mm)
+   ================================================================ */
+.t8-hardware {
   width: 100%;
-  max-width: 1180px;
+  max-width: 1100px;
   position: relative;
-  border-radius: 18px;
+  border-radius: 26px;
+  padding: 16px 26px 22px;
+  /* Matte finely-textured charcoal ABS polymer chassis */
   background:
-    repeating-linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.012) 0px,
-      rgba(255, 255, 255, 0.012) 1px,
-      transparent 1px,
-      transparent 3px
-    ),
-    linear-gradient(180deg, #23262b 0%, #17191d 14%, #131518 88%, #0e1013 100%);
-  border: 1.5px solid #353a42;
+    radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 0) 0 0 / 4px 4px,
+    linear-gradient(180deg, #2d3034 0%, #222428 7%, #1c1e21 88%, #121417 100%);
   box-shadow:
-    0 34px 70px rgba(0, 0, 0, 0.85),
-    0 8px 18px rgba(0, 0, 0, 0.65),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 0 -3px 8px rgba(0, 0, 0, 0.75);
-  padding: 12px 18px 16px;
+    0 34px 70px rgba(0, 0, 0, 0.8),
+    0 12px 24px rgba(0, 0, 0, 0.6),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.18),
+    inset 0 -4px 8px rgba(0, 0, 0, 0.72),
+    inset 2px 0 3px rgba(255, 255, 255, 0.05),
+    inset -2px 0 3px rgba(255, 255, 255, 0.05);
   display: flex;
   flex-direction: column;
-  gap: 12px;
-}
-
-/* Top Rear-Jack Silkscreen Labels (Authentic AIRA Compact top edge) */
-.t8-jacks-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 18px 6px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-}
-
-.t8-jack-group {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-}
-
-.t8-jack-label {
-  font-family: var(--font-mono);
-  font-size: 8px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  color: #5e6672;
-  position: relative;
-}
-
-.t8-jack-label::before {
-  content: "";
-  display: block;
-  width: 14px;
-  height: 3px;
-  border-radius: 2px;
-  background: #0b0c0e;
-  border-bottom: 1px solid #333942;
-  margin: 0 auto 3px;
-}
-
-/* =========================================================
-   UPPER HARDWARE FACEPLATE (3 ZONES: GLOBAL | RHYTHM | BASS)
-   ========================================================= */
-.t8-faceplate-top {
-  display: grid;
-  grid-template-columns: 235px 1.25fr 1fr;
-  gap: 14px;
-  align-items: stretch;
-}
-
-@media (max-width: 1020px) {
-  .t8-faceplate-top {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* ZONE 1: LEFT BRANDING + 7-SEG DISPLAY + TEMPO/FX */
-.t8-zone-global {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 10px;
-  padding-right: 12px;
-  border-right: 1px solid rgba(255, 255, 255, 0.07);
-}
-
-.t8-logo-block {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.t8-logo-brand {
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.22em;
-  color: #e6ebf2;
-}
-
-.t8-logo-series {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  color: var(--aira-green);
-}
-
-.t8-model-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 10px;
 }
 
-.t8-model-badge {
-  display: flex;
-  flex-direction: column;
+/* Subtle rear power switch nub on top-left edge (like the real T-8 photo!) */
+.t8-power-nub {
+  position: absolute;
+  top: -5px;
+  left: 31%;
+  width: 16px;
+  height: 5px;
+  border-radius: 2px 2px 0 0;
+  background: linear-gradient(90deg, #3c4046 0%, #5b6069 50%, #31343a 100%);
+  box-shadow: 0 -1px 2px rgba(0, 0, 0, 0.6);
 }
 
-.t8-model-t8 {
-  font-size: 32px;
+/* ================================================================
+   TOP HEADER BEZEL: LOGO | CHARGE LED | 4 TRS JACKS | VOLUME
+   ================================================================ */
+.t8-bezel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 10px 4px;
+  gap: 16px;
+}
+
+.t8-brand-mark {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.t8-roland-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.t8-roland-glyph {
+  width: 24px;
+  height: 18px;
+  border: 2px solid #e7eaef;
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
   font-weight: 900;
-  line-height: 0.92;
-  letter-spacing: -0.02em;
-  color: #f4f7fb;
-  text-shadow: 0 1px 0 rgba(0, 0, 0, 0.8);
-}
-
-.t8-model-sub {
-  font-size: 8px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  color: #8892a0;
-  margin-top: 2px;
-}
-
-/* Smoked Acrylic 7-Segment LED Display */
-.hw-lcd-bezel {
-  background: linear-gradient(180deg, #060709 0%, #0b0d10 100%);
-  border: 2px solid #2b3038;
-  border-radius: 6px;
-  padding: 5px 10px 4px;
-  min-width: 112px;
-  box-shadow:
-    inset 0 3px 10px rgba(0, 0, 0, 0.95),
-    0 1px 0 rgba(255, 255, 255, 0.08);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-}
-
-.hw-lcd-glass {
-  position: relative;
-  font-family: var(--font-mono);
-  font-size: 26px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: -0.05em;
+  color: #e7eaef;
   line-height: 1;
 }
 
-.hw-lcd-ghost {
-  color: rgba(255, 46, 76, 0.11);
-  pointer-events: none;
-}
-
-.hw-lcd-digits {
-  position: absolute;
-  right: 0;
-  top: 0;
-  color: #ff3652;
-  text-shadow: 0 0 10px rgba(255, 46, 76, 0.85), 0 0 2px #ff8da0;
-}
-
-.hw-lcd-tag {
-  font-family: var(--font-mono);
-  font-size: 8px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  color: #d95d6d;
-  margin-top: 3px;
-}
-
-.t8-global-knobs {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-  align-items: end;
-  justify-items: center;
-}
-
-/* VU Strip embedded cleanly inside global panel */
-.t8-hw-meters {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
-  background: #0d0f12;
-  border: 1px solid #242930;
-  border-radius: 5px;
-}
-
-.t8-hw-meter-bars {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.t8-hw-meter-track {
-  height: 4px;
-  background: #1c2026;
-  border-radius: 2px;
-  overflow: hidden;
-}
-
-.t8-hw-meter-fill {
-  height: 100%;
-  background: linear-gradient(90deg, var(--aira-green) 0%, var(--led-amber) 76%, var(--led-red) 100%);
-  transition: width 35ms linear;
-}
-
-.t8-hw-meter-fill--sc {
-  background: linear-gradient(90deg, #ff7a1a 0%, #ffbe26 100%);
-}
-
-/* ZONE 2: CENTER RHYTHM SECTION (TR HERITAGE) */
-.t8-zone-rhythm {
-  border: 1px solid rgba(255, 122, 26, 0.42);
-  border-radius: 10px;
-  background: linear-gradient(180deg, rgba(255, 122, 26, 0.04) 0%, rgba(16, 18, 22, 0.55) 100%);
-  padding: 8px 12px 10px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
-  position: relative;
-}
-
-.t8-zone-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-  padding-bottom: 5px;
-}
-
-.t8-zone-title {
-  font-size: 11px;
-  font-weight: 900;
-  letter-spacing: 0.2em;
-  color: #e4eaf2;
-}
-
-.t8-zone-title--rhythm {
-  color: var(--tr-orange);
-}
-
-.t8-zone-title--bass {
-  color: var(--aira-green);
-}
-
-.t8-rhythm-levels {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 4px;
-  justify-items: center;
-}
-
-.t8-rhythm-channel {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 2px;
-  border-radius: 6px;
-  transition: background 0.12s ease;
-}
-
-.t8-rhythm-channel.is-selected {
-  background: rgba(255, 122, 26, 0.1);
-  box-shadow: inset 0 0 0 1px rgba(255, 122, 26, 0.35);
-}
-
-.t8-inst-pad {
-  width: 52px;
-  height: 24px;
-  border-radius: 4px;
-  border: 1px solid #353b45;
-  background: linear-gradient(180deg, #272c34 0%, #191c22 100%);
-  color: #cfd5de;
-  font-family: var(--font-mono);
-  font-size: 10px;
+.t8-roland-word {
+  font-size: 22px;
   font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #eceff4;
+  line-height: 1;
+}
+
+.t8-model-name {
+  font-size: 14px;
+  font-weight: 700;
   letter-spacing: 0.06em;
-  cursor: pointer;
+  color: #dde2e8;
+  margin-top: 2px;
+}
+
+.t8-charge-indicator {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+  margin-right: 24px;
+}
+
+.t8-charge-led {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #55ff9a 0%, #10b857 65%, #074722 100%);
+  border: 1.5px solid #121417;
+  box-shadow: 0 0 8px rgba(22, 214, 104, 0.65);
+}
+
+.t8-charge-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #cfd5de;
+}
+
+/* Realistic 3.5mm TRS Recessed Audio/Sync Jacks */
+.t8-jacks-bank {
+  display: flex;
+  align-items: flex-start;
+  gap: 28px;
+}
+
+.t8-jack-pair {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.t8-jack-sockets {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.t8-trs-jack {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #44484f 0%, #1c1e22 52%, #090a0c 100%);
+  border: 2px solid #111316;
+  box-shadow:
+    inset 0 2px 4px rgba(255, 255, 255, 0.16),
+    0 2px 5px rgba(0, 0, 0, 0.75);
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.55);
 }
 
-.t8-inst-pad:active {
-  transform: translateY(1px);
-}
-
-.t8-inst-pad.is-selected {
-  border-color: var(--tr-orange);
-  color: #fff;
-}
-
-.t8-inst-pad.is-muted {
-  opacity: 0.45;
-  border-color: var(--led-red);
-}
-
-.hw-dot-led {
-  width: 6px;
-  height: 6px;
+.t8-trs-hole {
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: #2c313a;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.9);
-  flex-shrink: 0;
+  background: radial-gradient(circle at 45% 45%, #020203 55%, #2b2f35 100%);
+  box-shadow: inset 0 2px 5px #000;
 }
 
-.hw-dot-led--orange {
-  background: var(--tr-orange);
-  box-shadow: 0 0 7px var(--tr-orange-glow);
-}
-
-.hw-dot-led--green {
-  background: var(--aira-green);
-  box-shadow: 0 0 7px var(--aira-green-glow);
-}
-
-.hw-dot-led--red {
-  background: var(--led-red);
-  box-shadow: 0 0 7px var(--led-red-glow);
-}
-
-.hw-dot-led--amber {
-  background: var(--led-amber);
-  box-shadow: 0 0 7px rgba(255, 190, 38, 0.7);
-}
-
-.t8-rhythm-shaper {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 4px;
-  justify-items: center;
-  padding-top: 6px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.08);
-}
-
-/* ZONE 3: RIGHT BASS SECTION (SIGNATURE TB-303 GREEN FRAME) */
-.t8-zone-bass {
-  border: 1.5px solid var(--aira-green);
-  border-radius: 10px;
-  background:
-    radial-gradient(circle at 80% 15%, rgba(0, 230, 118, 0.09) 0%, transparent 58%),
-    linear-gradient(180deg, #161b19 0%, #121516 100%);
-  box-shadow:
-    inset 0 0 18px rgba(0, 230, 118, 0.06),
-    0 0 16px rgba(0, 230, 118, 0.08);
-  padding: 8px 12px 10px;
+.t8-jack-caption {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #d6dbe2;
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
+  align-items: center;
+  gap: 5px;
 }
 
-.t8-bass-knobs-primary {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-  justify-items: center;
+.t8-headphone-icon {
+  font-size: 12px;
+  opacity: 0.85;
+  margin-left: 2px;
+}
+
+.t8-volume-slot {
+  margin-left: 10px;
+  display: flex;
   align-items: center;
 }
 
-.t8-bass-knobs-secondary {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 4px;
-  justify-items: center;
-  padding-top: 6px;
-  border-top: 1px dashed rgba(0, 230, 118, 0.18);
+/* ================================================================
+   RECESSED JET-BLACK INNER FACEPLATE
+   ================================================================ */
+.t8-faceplate {
+  background: linear-gradient(180deg, #0d0f11 0%, #090a0c 100%);
+  border-radius: 8px;
+  border: 1.5px solid #111316;
+  box-shadow:
+    inset 0 3px 10px rgba(0, 0, 0, 0.92),
+    0 1px 0 rgba(255, 255, 255, 0.1);
+  padding: 14px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-/* =========================================================
-   HARDWARE ROTARY POTENTIOMETERS (MOLDED AIRA KNOBS)
-   ========================================================= */
-.hw-knob {
+/* ================================================================
+   EXACT 7-COLUMN FACEPLATE GRID (MATCHING THE REAL T-8 PHOTO)
+   ================================================================ */
+.t8-columns-grid {
+  display: grid;
+  grid-template-columns: 1.55fr 1fr 1fr 1fr 1fr 2fr 0.95fr;
+  align-items: stretch;
+}
+
+.t8-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 6px;
+  gap: 10px;
+  position: relative;
+}
+
+/* Crisp vertical white divider lines between columns (exact T-8 silkscreen) */
+.t8-col + .t8-col::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 1px;
+  background: var(--divider);
+}
+
+/* Column 1: 4-Digit Red LED Display + Tempo Encoder + 2x2 Transport Buttons */
+.t8-col-transport {
+  padding-left: 4px;
+  padding-right: 14px;
+  gap: 12px;
+}
+
+.t8-seg-window {
+  width: 100%;
+  height: 54px;
+  background: linear-gradient(180deg, #080507 0%, #12080c 100%);
+  border: 1px solid #26292e;
+  border-radius: 5px;
+  box-shadow: inset 0 3px 12px rgba(0, 0, 0, 0.96);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0 10px;
+  overflow: hidden;
+}
+
+.t8-seg-ghost,
+.t8-seg-value {
+  font-family: var(--font-mono);
+  font-size: 36px;
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+
+.t8-seg-ghost {
+  color: rgba(255, 37, 68, 0.1);
+}
+
+.t8-seg-value {
+  position: absolute;
+  right: 10px;
+  color: #ff1e42;
+  text-shadow:
+    0 0 12px rgba(255, 30, 66, 0.85),
+    0 0 3px rgba(255, 140, 155, 0.9);
+}
+
+.t8-transport-2x2 {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 12px;
+}
+
+.t8-btn-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.t8-sub-caption {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #cfd5de;
+  text-transform: uppercase;
+  margin-top: 1px;
+}
+
+/* BASS 2-Sub-Column Section */
+.t8-col-bass {
+  padding: 4px 10px 6px;
+}
+
+.t8-bass-inner-grid {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: auto auto auto auto;
+  justify-items: center;
+  align-items: center;
+  gap: 10px 8px;
+}
+
+.t8-bass-bottom-pair {
+  grid-column: 1 / -1;
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  justify-items: center;
+  align-items: center;
+  position: relative;
+}
+
+/* White connecting line between BASS and KYBD buttons (just like the photo!) */
+.t8-bass-bottom-pair::before {
+  content: "";
+  position: absolute;
+  left: 28%;
+  right: 28%;
+  top: 50%;
+  height: 1.5px;
+  background: rgba(255, 255, 255, 0.72);
+  z-index: 0;
+}
+
+/* ================================================================
+   PHOTOREALISTIC ROLAND T-8 KNOBS
+   ================================================================ */
+.t8k-wrap {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
 }
 
-.hw-knob-label {
-  font-family: var(--font-mono);
-  font-size: 8.5px;
-  font-weight: 800;
-  letter-spacing: 0.09em;
-  color: #b7c0cc;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.hw-knob-sublabel {
-  font-family: var(--font-mono);
-  font-size: 7.5px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #6b7482;
-  text-transform: uppercase;
-}
-
-.hw-knob-well {
-  position: relative;
+.t8k-pot {
+  border-radius: 50%;
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: ns-resize;
+  position: relative;
 }
 
-.hw-knob-ticks {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
+/* Top-Row Halo-Ring Level Knobs (RED, ORANGE, YELLOW, WHITE, WHITE) */
+.t8k-pot--halo {
+  width: 46px;
+  height: 46px;
+  padding: 5.5px;
 }
 
-.hw-knob-skirt {
-  width: 68%;
-  height: 68%;
-  border-radius: 50%;
-  background: radial-gradient(circle at 35% 30%, #2c313a 0%, #111317 72%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px;
-}
-
-.hw-knob-body {
+.t8k-cap--halo {
   width: 100%;
   height: 100%;
   border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, #3a3e44 0%, #191b1f 62%, #0c0d0f 100%);
+  border: 1.5px solid #090a0c;
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.16),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.85);
   position: relative;
-  background:
-    repeating-conic-gradient(
-      from 0deg,
-      rgba(255, 255, 255, 0.06) 0deg 8deg,
-      rgba(0, 0, 0, 0.35) 8deg 18deg
-    ),
-    radial-gradient(circle at 35% 28%, #3c424c 0%, #1b1e23 68%, #0e1013 100%);
-  border: 1px solid #48505c;
-  box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.22);
 }
 
-.hw-knob-notch {
+/* Compact Cylindrical Mini Knobs (TUNE, DECAY, PITCH, CUTOFF, RESO, ENV MOD, DELAY, REVERB, VOLUME) */
+.t8k-pot--mini {
+  width: 36px;
+  height: 36px;
+  padding: 3px;
+  background: radial-gradient(circle at 35% 30%, #4b5058 0%, #1e2126 55%, #0c0d0f 100%);
+  box-shadow:
+    0 4px 8px rgba(0, 0, 0, 0.85),
+    0 0 0 1px rgba(0, 0, 0, 0.9);
+}
+
+.t8k-cap--mini {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 36% 28%, #34383e 0%, #15171a 68%, #0a0b0d 100%);
+  border: 1px solid #3f444c;
+  position: relative;
+}
+
+.t8k-pointer {
   position: absolute;
-  top: 2px;
+  top: 3px;
   left: 50%;
   transform: translateX(-50%);
-  width: 3px;
-  height: 38%;
-  border-radius: 2px;
+  width: 2.2px;
+  height: 9px;
+  border-radius: 1.5px;
+  background: #edf1f7;
+  box-shadow: 0 0 2px rgba(255, 255, 255, 0.6);
 }
 
-/* =========================================================
-   MIDDLE HARDWARE TRANSPORT & MODE BUTTON STRIP
-   ========================================================= */
-.t8-func-strip {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding: 8px 10px;
-  background: #101215;
-  border: 1px solid #262b33;
-  border-radius: 9px;
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.6);
+/* TEMPO/VALUE Big Smooth Matte-Black Encoder */
+.t8k-encoder {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  padding: 3px;
+  background: linear-gradient(145deg, #5d636d 0%, #24272c 45%, #111316 100%);
+  box-shadow:
+    0 6px 14px rgba(0, 0, 0, 0.9),
+    0 0 0 1px #060708;
+  cursor: ns-resize;
 }
 
-.t8-func-group {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  flex-wrap: wrap;
-}
-
-.hw-btn {
+.t8k-encoder-cap {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 28%, #2e3238 0%, #15171a 65%, #0d0f11 100%);
   position: relative;
-  min-width: 56px;
-  height: 36px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  border: 1px solid #353b45;
-  background: linear-gradient(180deg, #272c34 0%, #1a1d23 100%);
-  color: #d6dde6;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  cursor: pointer;
+}
+
+.t8k-encoder-dimple {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+/* Circular DECAY Dial (Under BD and SD, exact orange DECAY lettering inside!) */
+.t8k-decay-dial {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #2b2f35 0%, #181a1e 65%, #0e1013 100%);
+  border: 1.5px solid #2e333a;
+  box-shadow:
+    0 4px 10px rgba(0, 0, 0, 0.85),
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.14);
   display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  cursor: ns-resize;
+}
+
+.t8k-decay-indicator {
+  position: absolute;
+  inset: 2px;
+  pointer-events: none;
+}
+
+.t8k-decay-indicator i {
+  display: block;
+  width: 3px;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--tr-orange);
+  margin: 0 auto;
+  box-shadow: 0 0 5px var(--tr-orange-glow);
+}
+
+.t8k-decay-text {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--tr-orange);
+  text-shadow: 0 0 8px rgba(255, 123, 28, 0.45);
+}
+
+/* Iconic Roland 2 White Min/Max Dots under each knob */
+.t8k-dots {
+  width: 28px;
+  display: flex;
+  justify-content: space-between;
+  margin-top: -1px;
+}
+
+.t8k-dots span {
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: 50%;
+  background: #d8dde5;
+  opacity: 0.85;
+}
+
+.t8k-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #e2e6ec;
+  text-transform: uppercase;
+  line-height: 1.1;
+  text-align: center;
+}
+
+.t8k-label--wide {
+  margin-top: 3px;
+  letter-spacing: 0.08em;
+}
+
+/* ================================================================
+   REALISTIC RUBBERIZED HARDWARE BUTTONS (SHIFT, PATTERN, BD..ACCENT)
+   ================================================================ */
+.t8-rubber-btn {
+  width: 58px;
+  height: 30px;
+  border-radius: 5px;
+  border: 1px solid #2b2f36;
+  background: linear-gradient(180deg, #272a30 0%, #1b1d21 60%, #15171a 100%);
+  color: #6b727d;
+  font-family: var(--font-silk);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.08;
+  letter-spacing: 0.04em;
+  text-align: center;
+  cursor: pointer;
+  display: inline-flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  box-shadow:
-    0 3px 6px rgba(0, 0, 0, 0.65),
-    inset 0 1px 0 rgba(255, 255, 255, 0.1);
-  transition: transform 0.06s ease, border-color 0.1s ease;
-}
-
-.hw-btn:active {
-  transform: translateY(1px);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
-}
-
-.hw-btn--play {
-  min-width: 78px;
-  border-color: #46505e;
-}
-
-.hw-btn--play.is-on {
-  border-color: var(--aira-green);
-  background: linear-gradient(180deg, #163626 0%, #0e2117 100%);
-  color: var(--aira-green);
-  box-shadow: 0 0 14px rgba(0, 230, 118, 0.35), 0 3px 6px rgba(0, 0, 0, 0.65);
-}
-
-.hw-btn.is-active-green {
-  border-color: var(--aira-green);
-  color: var(--aira-green);
-}
-
-.hw-btn.is-active-orange {
-  border-color: var(--tr-orange);
-  color: var(--tr-orange);
-}
-
-.hw-btn.is-active-amber {
-  border-color: var(--led-amber);
-  color: var(--led-amber);
-}
-
-.hw-btn.is-active-red {
-  border-color: var(--led-red);
-  color: var(--led-red);
-}
-
-.hw-mini-switch {
-  display: inline-flex;
-  border: 1px solid #2e343e;
-  border-radius: 5px;
-  overflow: hidden;
-  background: #0d0f12;
-}
-
-.hw-mini-switch button {
-  border: none;
-  background: transparent;
-  color: #7c8592;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 800;
-  padding: 4px 7px;
-  cursor: pointer;
-}
-
-.hw-mini-switch button.is-on-green {
-  background: rgba(0, 230, 118, 0.18);
-  color: var(--aira-green);
-}
-
-.hw-mini-switch button.is-on-orange {
-  background: rgba(255, 122, 26, 0.2);
-  color: var(--tr-orange);
-}
-
-/* =========================================================
-   BOTTOM ROW: ICONIC 16 HARDWARE STEP / KYBD / PATTERN KEYS
-   ========================================================= */
-.t8-step-deck {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 4px;
-}
-
-.t8-deck-top-labels {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  letter-spacing: 0.12em;
-  color: #7c8592;
-}
-
-.t8-piano-silkscreen {
-  display: grid;
-  grid-template-columns: repeat(16, 1fr);
-  gap: 7px;
-  align-items: end;
-}
-
-.t8-piano-mark {
-  text-align: center;
-  font-family: var(--font-mono);
-  font-size: 8.5px;
-  font-weight: 800;
-  padding: 2px 0;
-  border-radius: 3px;
-  color: #636b78;
-}
-
-.t8-piano-mark.is-white-key {
-  background: rgba(255, 255, 255, 0.06);
-  color: #9ba4b2;
-}
-
-.t8-piano-mark.is-black-key {
-  background: #0b0c0f;
-  border: 1px solid #2a3038;
-  color: var(--aira-green);
-}
-
-.t8-piano-mark.is-kybd-active.is-white-key {
-  background: rgba(255, 255, 255, 0.16);
-  color: #fff;
-}
-
-.t8-hw-steps-grid {
-  display: grid;
-  grid-template-columns: repeat(16, 1fr);
-  gap: 7px;
-}
-
-.t8-hw-key-col {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-}
-
-/* Glowing circular hardware LED right above each step key */
-.t8-key-led {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #23272e;
-  border: 1px solid #101216;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.9);
-  transition: background 0.06s ease, box-shadow 0.06s ease;
-}
-
-.t8-key-led.is-red {
-  background: #ff3552;
-  box-shadow: 0 0 9px var(--led-red-glow), inset 0 1px 1px #ffadb9;
-}
-
-.t8-key-led.is-orange {
-  background: var(--tr-orange);
-  box-shadow: 0 0 9px var(--tr-orange-glow), inset 0 1px 1px #ffd0ad;
-}
-
-.t8-key-led.is-green {
-  background: var(--aira-green);
-  box-shadow: 0 0 9px var(--aira-green-glow), inset 0 1px 1px #b6ffd9;
-}
-
-.t8-key-led.is-playhead {
-  background: #ffffff;
-  box-shadow: 0 0 12px #ffffff, 0 0 18px var(--aira-green);
-}
-
-/* Tactile black rubber hardware step button */
-.t8-hw-key {
-  width: 100%;
-  height: 54px;
-  border-radius: 6px;
-  border: 1px solid #353b45;
-  background: linear-gradient(180deg, #252a32 0%, #16191f 85%, #111317 100%);
-  color: #cfd6e0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
-  padding: 5px 2px 6px;
-  cursor: pointer;
+  padding: 2px 3px;
   position: relative;
+  z-index: 1;
   box-shadow:
-    0 4px 7px rgba(0, 0, 0, 0.72),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  transition: transform 0.05s ease, border-color 0.08s ease;
+    0 3px 6px rgba(0, 0, 0, 0.8),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.6);
+  transition: transform 0.05s ease, color 0.1s ease, border-color 0.1s ease;
 }
 
-.t8-hw-key:active,
-.t8-hw-key.is-pressed {
-  transform: translateY(2px);
+.t8-rubber-btn:hover {
+  color: #cfd5de;
+}
+
+.t8-rubber-btn:active {
+  transform: translateY(1px);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 
-/* Classic TR-808 4-group color stripe at the bottom of step keys */
-.t8-hw-key::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  left: 4px;
-  right: 4px;
-  height: 3px;
-  border-radius: 2px 2px 0 0;
+.t8-rubber-btn.is-outlined {
+  box-shadow:
+    0 3px 6px rgba(0, 0, 0, 0.8),
+    inset 0 0 0 1.2px rgba(255, 255, 255, 0.55);
 }
 
-.t8-hw-key.grp-0::after { background: #e64a33; }
-.t8-hw-key.grp-1::after { background: #f28c28; }
-.t8-hw-key.grp-2::after { background: #e8c538; }
-.t8-hw-key.grp-3::after { background: #d8dee6; }
-
-.t8-hw-key.is-on-rhythm {
-  border-color: rgba(255, 122, 26, 0.85);
-  background: linear-gradient(180deg, #2e241b 0%, #1c1612 100%);
+.t8-rubber-btn.is-lit-orange {
+  color: #ff8c2e;
+  border-color: rgba(255, 123, 28, 0.55);
+  text-shadow: 0 0 10px rgba(255, 123, 28, 0.7);
 }
 
-.t8-hw-key.is-on-bass {
-  border-color: rgba(0, 230, 118, 0.85);
-  background: linear-gradient(180deg, #142c21 0%, #0e1d16 100%);
+.t8-rubber-btn.is-lit-green {
+  color: #2df07c;
+  border-color: rgba(45, 240, 124, 0.55);
+  text-shadow: 0 0 10px rgba(45, 240, 124, 0.7);
 }
 
-.t8-hw-key.is-playhead {
+.t8-rubber-btn.is-lit-red {
+  color: #ff3a58;
+  border-color: rgba(255, 58, 88, 0.65);
+  text-shadow: 0 0 10px rgba(255, 58, 88, 0.75);
+}
+
+.t8-rubber-btn.is-muted {
+  color: #ff3a58;
+  opacity: 0.55;
+  text-decoration: line-through;
+}
+
+.t8-play-tri {
+  width: 0;
+  height: 0;
+  border-top: 5.5px solid transparent;
+  border-bottom: 5.5px solid transparent;
+  border-left: 11px solid #1ee06e;
+  filter: drop-shadow(0 0 5px rgba(30, 224, 110, 0.6));
+}
+
+.t8-play-tri.is-playing {
+  border-left-color: #6cffaa;
+  filter: drop-shadow(0 0 10px #2df07c);
+}
+
+.t8-rec-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #e82c3e;
+  box-shadow: 0 0 6px rgba(232, 44, 62, 0.65);
+}
+
+.t8-rec-dot.is-rec {
+  background: #ff475a;
+  box-shadow: 0 0 14px #ff2e4c;
+}
+
+/* ================================================================
+   3 PARALLEL HORIZONTAL ROLAND STRIPES ABOVE THE 16 STEP KEYS
+   ================================================================ */
+.t8-stripes {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 4px 4px;
+}
+
+.t8-stripes span {
+  display: block;
+  height: 1.5px;
+  background: rgba(226, 232, 240, 0.62);
+}
+
+/* ================================================================
+   ICONIC 16 TRANSLUCENT BACKLIT SILICONE STEP KEYS
+   ================================================================ */
+.t8-keys-row {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 10px;
+  padding: 2px 4px 0;
+}
+
+.t8-key-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.t8-silicone-key {
+  width: 100%;
+  height: 54px;
+  border-radius: 5px;
+  padding: 4px 2px 3px;
+  border: 2px solid #23272c;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  position: relative;
+  overflow: hidden;
+  /* Inactive frosted silver-grey translucent silicone look (exact photo match!) */
+  background: linear-gradient(
+    180deg,
+    #d2d6dc 0%,
+    #9fa5ae 28%,
+    #525861 58%,
+    #252930 100%
+  );
+  box-shadow:
+    0 4px 8px rgba(0, 0, 0, 0.85),
+    inset 0 2px 2px rgba(255, 255, 255, 0.65),
+    inset 0 -3px 6px rgba(0, 0, 0, 0.75);
+  transition: transform 0.04s ease, filter 0.08s ease;
+}
+
+.t8-silicone-key:active,
+.t8-silicone-key.is-pressed {
+  transform: translateY(1.5px);
+}
+
+/* Active step: Authentic Roland T-8 Luminous Warm Amber-Orange Backlit Silicone! */
+.t8-silicone-key.is-orange {
+  border-color: #422410;
+  background: linear-gradient(
+    180deg,
+    #ffb86b 0%,
+    #ff781f 34%,
+    #d94e0c 66%,
+    #5e2208 100%
+  );
+  box-shadow:
+    0 0 14px rgba(255, 118, 24, 0.55),
+    0 4px 8px rgba(0, 0, 0, 0.85),
+    inset 0 2px 4px rgba(255, 232, 194, 0.85),
+    inset 0 -3px 6px rgba(80, 20, 0, 0.7);
+}
+
+/* Accented step: Intense Red-Orange Glow */
+.t8-silicone-key.is-accent {
+  border-color: #541418;
+  background: linear-gradient(
+    180deg,
+    #ff9876 0%,
+    #ff4524 35%,
+    #c91f14 68%,
+    #570c0c 100%
+  );
+  box-shadow:
+    0 0 18px rgba(255, 58, 30, 0.72),
+    0 4px 8px rgba(0, 0, 0, 0.85),
+    inset 0 2px 4px rgba(255, 224, 210, 0.9);
+}
+
+/* Running Playhead: Bright Translucent White-Amber Flash */
+.t8-silicone-key.is-playhead {
   border-color: #ffffff;
-  box-shadow: 0 0 12px rgba(255, 255, 255, 0.38), 0 4px 7px rgba(0, 0, 0, 0.72);
+  background: linear-gradient(
+    180deg,
+    #ffffff 0%,
+    #ffe3a8 38%,
+    #ff8f32 76%,
+    #8c380a 100%
+  );
+  box-shadow:
+    0 0 20px rgba(255, 215, 140, 0.9),
+    0 0 8px #ffffff,
+    inset 0 2px 4px #ffffff;
 }
 
-.t8-hw-key.is-focused {
-  outline: 1.5px solid #00e676;
+.t8-silicone-key.is-focused {
+  outline: 1.5px solid rgba(255, 255, 255, 0.85);
   outline-offset: 2px;
 }
 
-.t8-hw-key.is-dimmed {
-  opacity: 0.32;
+.t8-silicone-key.is-out {
+  opacity: 0.35;
 }
 
-.t8-hw-key-num {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 900;
+.t8-key-face-note {
+  font-family: var(--font-silk);
+  font-size: 11px;
+  font-weight: 800;
+  color: #141619;
+  letter-spacing: -0.02em;
   line-height: 1;
-}
-
-.t8-hw-key-sub {
-  font-family: var(--font-mono);
-  font-size: 8.5px;
-  font-weight: 700;
-  color: #8f98a6;
-}
-
-.t8-hw-key-tags {
-  display: flex;
-  gap: 2px;
-  min-height: 10px;
-}
-
-.t8-hw-key-tags i {
-  font-style: normal;
-  font-family: var(--font-mono);
-  font-size: 7.5px;
-  font-weight: 900;
-  padding: 0 2.5px;
+  background: rgba(18, 20, 24, 0.68);
+  color: #d8dee6;
+  padding: 2px 4px;
   border-radius: 2px;
-}
-
-.tag-acc { background: var(--led-amber); color: #111; }
-.tag-sld { background: var(--aira-green); color: #111; }
-.tag-sub { background: var(--tr-orange); color: #111; }
-
-.t8-key-shortcut {
-  font-family: var(--font-mono);
-  font-size: 7.5px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  color: #5b6370;
-  text-transform: uppercase;
+  width: 90%;
   text-align: center;
 }
 
-/* =========================================================
-   PRECISION DIGITAL TRAY (TUCKED NEATLY UNDER HARDWARE UNIT)
-   ========================================================= */
-.t8-digital-tray {
+.t8-silicone-key.is-orange .t8-key-face-note,
+.t8-silicone-key.is-accent .t8-key-face-note {
+  background: rgba(48, 16, 4, 0.65);
+  color: #ffe8cc;
+}
+
+.t8-key-badge-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 900;
+  color: #121417;
+  background: rgba(255, 255, 255, 0.8);
+  border-radius: 2px;
+  padding: 0 2px;
+}
+
+/* Silkscreen labels & group brackets under the 16 keys (EXACT T-8 layout) */
+.t8-key-sublabel {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #d4dae2;
+  text-align: center;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.t8-bracket-row {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  gap: 10px;
+  padding: 2px 4px 0;
+  margin-top: 2px;
+}
+
+.t8-bracket-span {
+  grid-column: span 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #bfc6d0;
+}
+
+.t8-bracket-span::before,
+.t8-bracket-span::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: rgba(212, 218, 226, 0.55);
+}
+
+.t8-bracket-single {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: #d4dae2;
+  text-align: center;
+}
+
+/* ================================================================
+   COLLAPSIBLE DIGITAL MENU / PRECISION DRAWER (UNDER THE HARDWARE)
+   ================================================================ */
+.t8-menu-drawer {
   width: 100%;
-  max-width: 1180px;
-  background: #121519;
-  border: 1px solid #252b34;
-  border-radius: 10px;
-  padding: 8px 14px;
+  max-width: 1100px;
+  background: #14171b;
+  border: 1px solid #2b3038;
+  border-radius: 12px;
+  padding: 10px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
+}
+
+.t8-drawer-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
   flex-wrap: wrap;
 }
 
-.t8-tray-group {
+.t8-drawer-section {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
 }
 
-.t8-tray-title {
+.t8-drawer-tag {
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 800;
-  color: var(--aira-green);
-  letter-spacing: 0.08em;
+  letter-spacing: 0.1em;
+  color: var(--tr-orange);
 }
 
-.t8-slider {
+.t8-mini-slider {
   display: flex;
   align-items: center;
   gap: 6px;
   font-family: var(--font-mono);
   font-size: 10px;
-  color: #9ba5b4;
+  color: #a9b1bc;
 }
 
-.t8-slider input[type="range"] {
+.t8-mini-slider input[type="range"] {
   width: 72px;
-  accent-color: var(--aira-green);
+  accent-color: var(--tr-orange);
 }
 
-.t8-note-badge {
+.t8-seg-switch {
+  display: inline-flex;
+  border: 1px solid #2e333c;
+  border-radius: 5px;
+  overflow: hidden;
+  background: #0d0f12;
+}
+
+.t8-seg-switch button {
+  border: none;
+  background: transparent;
+  color: #8b939f;
   font-family: var(--font-mono);
-  font-size: 12px;
-  font-weight: 800;
-  color: var(--aira-green);
-  min-width: 34px;
-  text-align: center;
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.t8-seg-switch button.is-on {
+  background: rgba(255, 123, 28, 0.22);
+  color: var(--tr-orange);
 }
