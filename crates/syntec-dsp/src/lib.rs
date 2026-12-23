@@ -1,15 +1,18 @@
 pub mod bass303;
 pub mod drums;
+pub mod export;
 pub mod fx;
 pub mod params;
 pub mod sequencer;
 
 pub use bass303::{Bass303, BassOutput};
 pub use drums::{DrumBusOutput, DrumKit};
+pub use export::export_pattern_to_wav;
+pub use fx::{FxBus, FxInput, FxOutput};
 pub use params::*;
 pub use sequencer::{Sequencer, SequencerEvents};
 
-/// Real-time audio engine root combining TR-REC sequencer, 6 drum voices, TB-303 bass, and FX.
+/// Real-time audio engine root combining TR-REC sequencer, 6 drum voices, TB-303 bass, and stereo FX.
 pub struct SynthEngine {
     sample_rate: f32,
     playing: bool,
@@ -17,21 +20,26 @@ pub struct SynthEngine {
     sequencer: Sequencer,
     drums: DrumKit,
     bass: Bass303,
+    fx_bus: FxBus,
     peak_l: f32,
     peak_r: f32,
+    sidechain_gain: f32,
 }
 
 impl SynthEngine {
     pub fn new(sample_rate: f32) -> Self {
+        let sr = sample_rate.max(8_000.0);
         Self {
-            sample_rate: sample_rate.max(8_000.0),
+            sample_rate: sr,
             playing: false,
             bank: PatternBank::default(),
             sequencer: Sequencer::new(),
             drums: DrumKit::new(),
             bass: Bass303::new(),
+            fx_bus: FxBus::new(sr),
             peak_l: 0.0,
             peak_r: 0.0,
+            sidechain_gain: 1.0,
         }
     }
 
@@ -136,9 +144,25 @@ impl SynthEngine {
         let pat = &self.bank.patterns[self.bank.active_pattern];
         let drum_out = self.drums.process_frame(&pat.kit, self.sample_rate);
         let bass_out = self.bass.process_frame(&pat.bass, self.sample_rate);
-        let master = pat.fx.master_volume;
-        let l = ((drum_out.dry_l + bass_out.dry) * master).tanh();
-        let r = ((drum_out.dry_r + bass_out.dry) * master).tanh();
+
+        let fx_out = self.fx_bus.process_frame(
+            FxInput {
+                drums_l: drum_out.dry_l,
+                drums_r: drum_out.dry_r,
+                bass: bass_out.dry,
+                delay_send_l: drum_out.delay_l + bass_out.delay_send,
+                delay_send_r: drum_out.delay_r + bass_out.delay_send,
+                reverb_send_l: drum_out.reverb_l + bass_out.reverb_send,
+                reverb_send_r: drum_out.reverb_r + bass_out.reverb_send,
+                bd_env: drum_out.bd_env,
+            },
+            &pat.fx,
+            pat.bpm,
+        );
+
+        let l = fx_out.left;
+        let r = fx_out.right;
+        self.sidechain_gain = fx_out.sidechain_gain;
         self.peak_l = (self.peak_l * 0.9995).max(l.abs());
         self.peak_r = (self.peak_r * 0.9995).max(r.abs());
         (l, r)
@@ -152,7 +176,7 @@ impl SynthEngine {
             bpm: self.active_pattern().bpm,
             peak_left: self.peak_l,
             peak_right: self.peak_r,
-            sidechain_gain: 1.0,
+            sidechain_gain: self.sidechain_gain,
         }
     }
 }

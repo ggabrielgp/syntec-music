@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use audio::AudioHost;
-use syntec_dsp::{EngineCommand, PatternBank, TelemetrySnapshot, MAX_STEPS};
+use syntec_dsp::{export_pattern_to_wav, EngineCommand, PatternBank, TelemetrySnapshot, MAX_STEPS};
 use tauri::{Manager, State};
 
 struct AppState {
@@ -126,6 +126,21 @@ fn get_sample_rate(state: State<'_, AppState>) -> f32 {
     state.audio.sample_rate()
 }
 
+#[tauri::command]
+fn export_wav(state: State<'_, AppState>, path: String, bars: u32) -> Result<String, String> {
+    let pattern = {
+        let guard = state
+            .bank
+            .lock()
+            .map_err(|_| "Pattern bank lock poisoned".to_string())?;
+        guard.patterns[guard.active_pattern].clone()
+    };
+    let sr = state.audio.sample_rate().round() as u32;
+    let out_path = PathBuf::from(&path);
+    let frames = export_pattern_to_wav(&pattern, bars, sr, &out_path)?;
+    Ok(format!("Exported {} frames ({} bars) to {}", frames, bars, out_path.display()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -152,7 +167,8 @@ pub fn run() {
             get_telemetry,
             save_bank,
             reset_factory_bank,
-            get_sample_rate
+            get_sample_rate,
+            export_wav
         ])
         .run(tauri::generate_context!())
         .expect("error while running syntec-music tauri application");
