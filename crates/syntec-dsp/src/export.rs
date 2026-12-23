@@ -1,16 +1,16 @@
+use std::io::Cursor;
 use std::path::Path;
 
 use crate::params::{EngineCommand, Pattern};
 use crate::SynthEngine;
 
-/// Offline deterministic WAV renderer for exporting Syntec T-8 patterns.
-/// Renders `bars` full 16-step bars (plus a short reverb/delay tail) as 16-bit stereo PCM WAV.
-pub fn export_pattern_to_wav(
+/// Renders `bars` full 16-step bars (plus FX tail) into an in-memory 16-bit stereo PCM WAV buffer.
+/// Used by both desktop file export and WebAssembly browser download.
+pub fn export_pattern_to_wav_bytes(
     pattern: &Pattern,
     bars: u32,
     sample_rate: u32,
-    output_path: &Path,
-) -> Result<usize, String> {
+) -> Result<(Vec<u8>, usize), String> {
     let sr = sample_rate.clamp(22_050, 96_000);
     let bars = bars.clamp(1, 32);
 
@@ -23,9 +23,8 @@ pub fn export_pattern_to_wav(
     engine.apply_command(EngineCommand::SetPlaying { playing: true });
 
     let bpm = pattern.bpm.clamp(40.0, 300.0);
-    let bar_seconds = (60.0 / bpm) * 4.0; // 4 quarter notes = 16 sixteenth steps per bar
+    let bar_seconds = (60.0 / bpm) * 4.0;
     let main_frames = (bar_seconds * bars as f32 * sr as f32).round() as usize;
-    // Add 0.75s tail for clean delay/reverb decay fadeout
     let tail_frames = (0.75 * sr as f32) as usize;
 
     let spec = hound::WavSpec {
@@ -35,32 +34,47 @@ pub fn export_pattern_to_wav(
         sample_format: hound::SampleFormat::Int,
     };
 
-    let mut writer = hound::WavWriter::create(output_path, spec)
-        .map_err(|e| format!("Failed to create WAV file: {e}"))?;
+    let mut cursor = Cursor::new(Vec::with_capacity((main_frames + tail_frames) * 4 + 64));
+    {
+        let mut writer = hound::WavWriter::new(&mut cursor, spec)
+            .map_err(|e| format!("Failed to initialize WAV writer: {e}"))?;
 
-    for _ in 0..main_frames {
-        let (l, r) = engine.process_frame();
-        write_stereo_i16(&mut writer, l, r)?;
-    }
-
-    // Stop sequencer and render FX tail with gentle fadeout on last 150ms
-    engine.apply_command(EngineCommand::SetPlaying { playing: false });
-    let fade_len = (0.15 * sr as f32) as usize;
-    for i in 0..tail_frames {
-        let (mut l, mut r) = engine.process_frame();
-        if i + fade_len >= tail_frames {
-            let rem = (tail_frames - i) as f32 / fade_len.max(1) as f32;
-            l *= rem;
-            r *= rem;
+        for _ in 0..main_frames {
+            let (l, r) = engine.process_frame();
+            write_stereo_i16(&mut writer, l, r)?;
         }
-        write_stereo_i16(&mut writer, l, r)?;
+
+        engine.apply_command(EngineCommand::SetPlaying { playing: false });
+        let fade_len = (0.15 * sr as f32) as usize;
+        for i in 0..tail_frames {
+            let (mut l, mut r) = engine.process_frame();
+            if i + fade_len >= tail_frames {
+                let rem = (tail_frames - i) as f32 / fade_len.max(1) as f32;
+                l *= rem;
+                r *= rem;
+            }
+            write_stereo_i16(&mut writer, l, r)?;
+        }
+
+        writer
+            .finalize()
+            .map_err(|e| format!("Failed to finalize WAV stream: {e}"))?;
     }
 
-    writer
-        .finalize()
-        .map_err(|e| format!("Failed to finalize WAV file: {e}"))?;
+    Ok((cursor.into_inner(), main_frames + tail_frames))
+}
 
-    Ok(main_frames + tail_frames)
+/// Offline deterministic WAV file renderer for exporting Syntec T-8 patterns to disk.
+pub fn export_pattern_to_wav(
+    pattern: &Pattern,
+    bars: u32,
+    sample_rate: u32,
+    output_path: &Path,
+) -> Result<usize, String> {
+    let (bytes, frames) = export_pattern_to_wav_bytes(pattern, bars, sample_rate)?;
+    std::fs::write(output_path, bytes)
+        .map_err(|e| format!("Failed to write WAV file: {e}"))?;
+    Ok(frames)
 }
 
 #[inline]

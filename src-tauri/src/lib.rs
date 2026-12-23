@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use audio::AudioHost;
-use syntec_dsp::{export_pattern_to_wav, EngineCommand, PatternBank, TelemetrySnapshot, MAX_STEPS};
+use syntec_dsp::{
+    export_pattern_to_wav, EngineCommand, PatternBank, StepMotion, TelemetrySnapshot, MAX_STEPS,
+};
 use tauri::{Manager, State};
 
 struct AppState {
@@ -25,6 +27,29 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         }
         EngineCommand::SetLastStep { last_step } => {
             bank.patterns[active].last_step = (*last_step).clamp(1, MAX_STEPS);
+        }
+        EngineCommand::SetBassLastStep { last_step } => {
+            bank.patterns[active].bass_last_step = (*last_step).clamp(1, MAX_STEPS);
+        }
+        EngineCommand::SetFillPattern { pattern_index } => {
+            bank.patterns[active].fill_pattern = *pattern_index;
+        }
+        EngineCommand::SetPatternChain { chain } => {
+            bank.chain = chain.clone();
+        }
+        EngineCommand::SetMasterProbability { probability } => {
+            bank.patterns[active].fx.master_probability = (*probability).min(100);
+        }
+        EngineCommand::SetMotionEnabled { enabled } => {
+            bank.patterns[active].motion_enabled = *enabled;
+        }
+        EngineCommand::SetMotionStep { step, param, value } => {
+            if *step < MAX_STEPS {
+                bank.patterns[active].motion_steps[*step].set(*param, *value);
+            }
+        }
+        EngineCommand::ClearMotion => {
+            bank.patterns[active].motion_steps = [StepMotion::default(); MAX_STEPS];
         }
         EngineCommand::SelectPattern { index } => {
             if *index < bank.patterns.len() {
@@ -57,9 +82,13 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         }
         EngineCommand::SetPlaying { .. }
         | EngineCommand::SetStepLoop { .. }
+        | EngineCommand::TriggerFill
         | EngineCommand::TriggerDrum { .. }
         | EngineCommand::TriggerBassNote { .. }
-        | EngineCommand::ReleaseBassNote => {}
+        | EngineCommand::ReleaseBassNote
+        | EngineCommand::LoadMixIn { .. }
+        | EngineCommand::SetMixInPlaying { .. }
+        | EngineCommand::ClearMixIn => {}
     }
 }
 
@@ -141,6 +170,58 @@ fn export_wav(state: State<'_, AppState>, path: String, bars: u32) -> Result<Str
     Ok(format!("Exported {} frames ({} bars) to {}", frames, bars, out_path.display()))
 }
 
+#[tauri::command]
+fn load_mix_in_wav(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    let mut reader = hound::WavReader::open(&path)
+        .map_err(|e| format!("Failed to open WAV file: {e}"))?;
+    let spec = reader.spec();
+    let channels = spec.channels.max(1) as usize;
+    let src_sr = spec.sample_rate as f32;
+    let dst_sr = state.audio.sample_rate();
+
+    let raw_interleaved: Vec<f32> = match spec.sample_format {
+        hound::SampleFormat::Float => reader
+            .samples::<f32>()
+            .filter_map(Result::ok)
+            .collect(),
+        hound::SampleFormat::Int => {
+            let max_val = ((1_i64 << (spec.bits_per_sample.saturating_sub(1))) - 1).max(1) as f32;
+            reader
+                .samples::<i32>()
+                .filter_map(Result::ok)
+                .map(|s| s as f32 / max_val)
+                .collect()
+        }
+    };
+
+    let src_frames = raw_interleaved.len() / channels;
+    if src_frames == 0 {
+        return Err("WAV file contains no audio frames".to_string());
+    }
+
+    let ratio = src_sr / dst_sr;
+    let dst_frames = ((src_frames as f32 / ratio).round() as usize).min((dst_sr * 120.0) as usize);
+    let mut left = Vec::with_capacity(dst_frames);
+    let mut right = Vec::with_capacity(dst_frames);
+
+    for i in 0..dst_frames {
+        let src_pos = (i as f32 * ratio) as usize;
+        let f_idx = src_pos.min(src_frames - 1) * channels;
+        let l = raw_interleaved[f_idx];
+        let r = if channels >= 2 { raw_interleaved[f_idx + 1] } else { l };
+        left.push(l);
+        right.push(r);
+    }
+
+    state.audio.push_command(EngineCommand::LoadMixIn {
+        samples_l: left,
+        samples_r: right,
+        looping: true,
+    })?;
+
+    Ok(format!("Loaded MIX IN ({:.1}s loop)", dst_frames as f32 / dst_sr))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -168,7 +249,8 @@ pub fn run() {
             save_bank,
             reset_factory_bank,
             get_sample_rate,
-            export_wav
+            export_wav,
+            load_mix_in_wav
         ])
         .run(tauri::generate_context!())
         .expect("error while running syntec-music tauri application");

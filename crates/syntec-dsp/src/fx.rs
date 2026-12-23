@@ -6,11 +6,13 @@ pub struct FxInput {
     pub drums_l: f32,
     pub drums_r: f32,
     pub bass: f32,
+    pub mix_in_l: f32,
+    pub mix_in_r: f32,
     pub delay_send_l: f32,
     pub delay_send_r: f32,
     pub reverb_send_l: f32,
     pub reverb_send_r: f32,
-    pub bd_env: f32,
+    pub sidechain_key: f32,
 }
 
 /// Stereo output + telemetry from the FX bus.
@@ -169,8 +171,8 @@ impl FxBus {
     }
 
     pub fn process_frame(&mut self, input: FxInput, fx: &FxParams, bpm: f32) -> FxOutput {
-        // 1. Sidechain envelope follower keyed from Bass Drum
-        let key = input.bd_env.clamp(0.0, 1.0);
+        // 1. Sidechain envelope follower keyed from selected rhythm source (`SŹSr`)
+        let key = input.sidechain_key.clamp(0.0, 1.0);
         if key > self.sc_env {
             let atk = 1.0 - (-1.0 / (0.002 * self.sample_rate)).exp();
             self.sc_env += (key - self.sc_env) * atk;
@@ -182,12 +184,14 @@ impl FxBus {
         let sc_depth = fx.sidechain_depth.clamp(0.0, 1.0);
         let sidechain_gain = (1.0 - self.sc_env * sc_depth * 0.85).clamp(0.12, 1.0);
 
-        // Apply sidechain ducking to the TB-303 bass signal
+        // Apply sidechain ducking to the TB-303 bass and optionally MIX IN external audio
         let ducked_bass = input.bass * sidechain_gain;
+        let mix_gain = fx.mix_in_level.clamp(0.0, 1.5)
+            * if fx.mix_in_sidechain { sidechain_gain } else { 1.0 };
 
         // 2. Dry sum + Master Overdrive with tone filter
-        let mut dry_l = input.drums_l + ducked_bass;
-        let mut dry_r = input.drums_r + ducked_bass;
+        let mut dry_l = input.drums_l + ducked_bass + input.mix_in_l * mix_gain;
+        let mut dry_r = input.drums_r + ducked_bass + input.mix_in_r * mix_gain;
 
         let drive_amt = fx.overdrive_drive.clamp(0.0, 1.0);
         if drive_amt > 1e-4 {
@@ -286,7 +290,7 @@ mod tests {
 
         // Baseline without kick
         let clean = bus.process_frame(
-            FxInput { bass: 0.6, bd_env: 0.0, ..Default::default() },
+            FxInput { bass: 0.6, sidechain_key: 0.0, ..Default::default() },
             &fx,
             120.0,
         );
@@ -296,7 +300,7 @@ mod tests {
         let mut min_gain = 1.0_f32;
         for _ in 0..400 {
             let out = bus.process_frame(
-                FxInput { bass: 0.6, bd_env: 1.0, ..Default::default() },
+                FxInput { bass: 0.6, sidechain_key: 1.0, ..Default::default() },
                 &fx,
                 120.0,
             );
@@ -308,7 +312,7 @@ mod tests {
         let mut end_gain = 0.0_f32;
         for _ in 0..30_000 {
             end_gain = bus.process_frame(
-                FxInput { bass: 0.6, bd_env: 0.0, ..Default::default() },
+                FxInput { bass: 0.6, sidechain_key: 0.0, ..Default::default() },
                 &fx,
                 120.0,
             ).sidechain_gain;

@@ -13,17 +13,23 @@ use syntec_dsp::{EngineCommand, PatternBank, SynthEngine, TelemetrySnapshot};
 pub struct AtomicTelemetry {
     playing: AtomicBool,
     current_step: AtomicUsize,
+    bass_step: AtomicUsize,
     active_pattern: AtomicUsize,
     bpm_bits: AtomicU32,
     peak_left_bits: AtomicU32,
     peak_right_bits: AtomicU32,
     sidechain_gain_bits: AtomicU32,
+    fill_active: AtomicBool,
+    chain_pos_plus_one: AtomicUsize,
+    mix_in_loaded: AtomicBool,
+    mix_in_playing: AtomicBool,
 }
 
 impl AtomicTelemetry {
     pub fn store(&self, snap: TelemetrySnapshot) {
         self.playing.store(snap.playing, Ordering::Relaxed);
         self.current_step.store(snap.current_step, Ordering::Relaxed);
+        self.bass_step.store(snap.bass_step, Ordering::Relaxed);
         self.active_pattern
             .store(snap.active_pattern, Ordering::Relaxed);
         self.bpm_bits.store(snap.bpm.to_bits(), Ordering::Relaxed);
@@ -33,17 +39,32 @@ impl AtomicTelemetry {
             .store(snap.peak_right.to_bits(), Ordering::Relaxed);
         self.sidechain_gain_bits
             .store(snap.sidechain_gain.to_bits(), Ordering::Relaxed);
+        self.fill_active.store(snap.fill_active, Ordering::Relaxed);
+        self.chain_pos_plus_one.store(
+            snap.chain_pos.map(|p| p + 1).unwrap_or(0),
+            Ordering::Relaxed,
+        );
+        self.mix_in_loaded
+            .store(snap.mix_in_loaded, Ordering::Relaxed);
+        self.mix_in_playing
+            .store(snap.mix_in_playing, Ordering::Relaxed);
     }
 
     pub fn load(&self) -> TelemetrySnapshot {
+        let cp = self.chain_pos_plus_one.load(Ordering::Relaxed);
         TelemetrySnapshot {
             playing: self.playing.load(Ordering::Relaxed),
             current_step: self.current_step.load(Ordering::Relaxed),
+            bass_step: self.bass_step.load(Ordering::Relaxed),
             active_pattern: self.active_pattern.load(Ordering::Relaxed),
             bpm: f32::from_bits(self.bpm_bits.load(Ordering::Relaxed)),
             peak_left: f32::from_bits(self.peak_left_bits.load(Ordering::Relaxed)),
             peak_right: f32::from_bits(self.peak_right_bits.load(Ordering::Relaxed)),
             sidechain_gain: f32::from_bits(self.sidechain_gain_bits.load(Ordering::Relaxed)),
+            fill_active: self.fill_active.load(Ordering::Relaxed),
+            chain_pos: if cp == 0 { None } else { Some(cp - 1) },
+            mix_in_loaded: self.mix_in_loaded.load(Ordering::Relaxed),
+            mix_in_playing: self.mix_in_playing.load(Ordering::Relaxed),
         }
     }
 }

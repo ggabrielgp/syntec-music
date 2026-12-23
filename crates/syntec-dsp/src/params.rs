@@ -4,10 +4,30 @@ pub const NUM_DRUM_TRACKS: usize = 6;
 pub const MAX_STEPS: usize = 32;
 pub const NUM_PATTERNS: usize = 64;
 
+fn default_one() -> f32 {
+    1.0
+}
+fn default_half() -> f32 {
+    0.5
+}
+fn default_hundred_u8() -> u8 {
+    100
+}
+fn default_sixteen() -> usize {
+    16
+}
+fn default_true() -> bool {
+    true
+}
+fn default_mix_in_level() -> f32 {
+    0.85
+}
+
 /// The 6 TR-heritage rhythm tracks on the Roland AIRA Compact T-8.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum DrumTrack {
+    #[default]
     Bd = 0,
     Sd = 1,
     Tom = 2,
@@ -35,16 +55,36 @@ impl DrumTrack {
     }
 }
 
-/// Alternate voice modes available on T-8 drum channels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Alternate voice models available on T-8 drum channels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DrumVoiceModel {
+    #[default]
     Tr909,
     Tr808,
     Tr606,
 }
 
-/// Per-track sound shaping parameters (normalized 0.0..=1.0 unless noted).
+/// Official T-8 TOM character switch (`tON1` / `tON2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TomMode {
+    #[default]
+    Tom1,
+    Tom2,
+}
+
+/// Official T-8 Hand Clap channel alternate voice modes (`HC` / `Noise Tom` / `High Tom`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum HcMode {
+    #[default]
+    HandClap,
+    NoiseTom,
+    HighTom,
+}
+
+/// Per-track sound shaping parameters (official T-8 v1.02 menu + panel controls).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DrumVoiceParams {
     pub level: f32,
@@ -56,32 +96,71 @@ pub struct DrumVoiceParams {
     pub reverb_send: f32,
     pub muted: bool,
     pub model: DrumVoiceModel,
+    /// Official T-8 `GAIn` (0..200% mapped to 0.0..=2.0).
+    #[serde(default = "default_one")]
+    pub gain: f32,
+    /// Official T-8 BD `AtK` (0..255 mapped to 0.0..=1.0).
+    #[serde(default = "default_half")]
+    pub attack: f32,
+    /// Official T-8 SD `SnPy` (0..255 mapped to 0.0..=1.0).
+    #[serde(default = "default_half")]
+    pub snappy: f32,
+    /// Official T-8 TOM `CoLr` noise color (0.0..=1.0).
+    #[serde(default = "default_half")]
+    pub color: f32,
+    /// Official T-8 TOM `tON1` / `tON2`.
+    #[serde(default)]
+    pub tom_mode: TomMode,
+    /// Official T-8 HC alternate voices (`HandClap`, `NoiseTom`, `HighTom`).
+    #[serde(default)]
+    pub hc_mode: HcMode,
+    /// Per-instrument overdrive send (`OdLv`, 0.0..=1.0).
+    #[serde(default)]
+    pub overdrive_send: f32,
 }
 
 impl DrumVoiceParams {
     pub fn default_for(track: DrumTrack) -> Self {
+        let base = Self {
+            level: 0.75,
+            tune: 0.50,
+            decay: 0.48,
+            tone: 0.55,
+            pan: 0.0,
+            delay_send: 0.10,
+            reverb_send: 0.18,
+            muted: false,
+            model: DrumVoiceModel::Tr808,
+            gain: 1.0,
+            attack: 0.55,
+            snappy: 0.65,
+            color: 0.42,
+            tom_mode: TomMode::Tom1,
+            hc_mode: HcMode::HandClap,
+            overdrive_send: 0.0,
+        };
         match track {
             DrumTrack::Bd => Self {
                 level: 0.90,
                 tune: 0.42,
                 decay: 0.55,
                 tone: 0.50,
-                pan: 0.0,
                 delay_send: 0.0,
                 reverb_send: 0.05,
-                muted: false,
                 model: DrumVoiceModel::Tr909,
+                attack: 0.62,
+                ..base
             },
             DrumTrack::Sd => Self {
                 level: 0.80,
                 tune: 0.50,
                 decay: 0.45,
                 tone: 0.60,
-                pan: 0.0,
                 delay_send: 0.12,
                 reverb_send: 0.25,
-                muted: false,
                 model: DrumVoiceModel::Tr606,
+                snappy: 0.72,
+                ..base
             },
             DrumTrack::Tom => Self {
                 level: 0.72,
@@ -91,8 +170,9 @@ impl DrumVoiceParams {
                 pan: -0.15,
                 delay_send: 0.10,
                 reverb_send: 0.20,
-                muted: false,
                 model: DrumVoiceModel::Tr808,
+                color: 0.35,
+                ..base
             },
             DrumTrack::Hc => Self {
                 level: 0.75,
@@ -102,8 +182,9 @@ impl DrumVoiceParams {
                 pan: 0.12,
                 delay_send: 0.22,
                 reverb_send: 0.30,
-                muted: false,
                 model: DrumVoiceModel::Tr808,
+                hc_mode: HcMode::HandClap,
+                ..base
             },
             DrumTrack::Ch => Self {
                 level: 0.65,
@@ -113,8 +194,8 @@ impl DrumVoiceParams {
                 pan: -0.18,
                 delay_send: 0.08,
                 reverb_send: 0.10,
-                muted: false,
                 model: DrumVoiceModel::Tr606,
+                ..base
             },
             DrumTrack::Oh => Self {
                 level: 0.62,
@@ -124,8 +205,8 @@ impl DrumVoiceParams {
                 pan: 0.18,
                 delay_send: 0.14,
                 reverb_send: 0.18,
-                muted: false,
                 model: DrumVoiceModel::Tr606,
+                ..base
             },
         }
     }
@@ -194,7 +275,7 @@ impl Default for BassParams {
     }
 }
 
-/// Master and send effects parameters matching the AIRA Compact T-8.
+/// Master and send effects parameters matching the AIRA Compact T-8 v1.02.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct FxParams {
     pub master_volume: f32,
@@ -207,6 +288,18 @@ pub struct FxParams {
     pub reverb_decay: f32,
     pub sidechain_depth: f32,
     pub sidechain_release: f32,
+    /// Official T-8 `SŹSr`: rhythm track that keys the sidechain compressor.
+    #[serde(default)]
+    pub sidechain_source: DrumTrack,
+    /// Official T-8 Master Probability (0..=100%).
+    #[serde(default = "default_hundred_u8")]
+    pub master_probability: u8,
+    /// MIX IN external audio blend level (0.0..=1.5).
+    #[serde(default = "default_mix_in_level")]
+    pub mix_in_level: f32,
+    /// Route MIX IN through the sidechain ducking bus.
+    #[serde(default = "default_true")]
+    pub mix_in_sidechain: bool,
 }
 
 impl Default for FxParams {
@@ -216,17 +309,93 @@ impl Default for FxParams {
             overdrive_drive: 0.18,
             overdrive_tone: 0.65,
             delay_level: 0.30,
-            delay_time_steps: 3.0, // dotted-eighth style (3 sixteenth steps)
+            delay_time_steps: 3.0,
             delay_feedback: 0.38,
             reverb_level: 0.26,
             reverb_decay: 0.52,
             sidechain_depth: 0.42,
             sidechain_release: 0.35,
+            sidechain_source: DrumTrack::Bd,
+            master_probability: 100,
+            mix_in_level: 0.85,
+            mix_in_sidechain: true,
         }
     }
 }
 
-/// Sub-step subdivisions supported by T-8 TR-REC (1 = normal, 2/3/4 = ratchet, 0 = flam).
+/// Automatable Motion Recording parameters per step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotionParam {
+    Cutoff,
+    Resonance,
+    EnvMod,
+    BassDecay,
+    BdTune,
+    BdDecay,
+    SdTune,
+    SdDecay,
+    DelayLevel,
+    ReverbLevel,
+}
+
+/// Optional per-step parameter locks / motion recording snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct StepMotion {
+    #[serde(default)]
+    pub cutoff: Option<f32>,
+    #[serde(default)]
+    pub resonance: Option<f32>,
+    #[serde(default)]
+    pub env_mod: Option<f32>,
+    #[serde(default)]
+    pub bass_decay: Option<f32>,
+    #[serde(default)]
+    pub bd_tune: Option<f32>,
+    #[serde(default)]
+    pub bd_decay: Option<f32>,
+    #[serde(default)]
+    pub sd_tune: Option<f32>,
+    #[serde(default)]
+    pub sd_decay: Option<f32>,
+    #[serde(default)]
+    pub delay_level: Option<f32>,
+    #[serde(default)]
+    pub reverb_level: Option<f32>,
+}
+
+impl StepMotion {
+    pub fn set(&mut self, param: MotionParam, value: Option<f32>) {
+        let v = value.map(|x| x.clamp(0.0, 1.0));
+        match param {
+            MotionParam::Cutoff => self.cutoff = v,
+            MotionParam::Resonance => self.resonance = v,
+            MotionParam::EnvMod => self.env_mod = v,
+            MotionParam::BassDecay => self.bass_decay = v,
+            MotionParam::BdTune => self.bd_tune = v,
+            MotionParam::BdDecay => self.bd_decay = v,
+            MotionParam::SdTune => self.sd_tune = v,
+            MotionParam::SdDecay => self.sd_decay = v,
+            MotionParam::DelayLevel => self.delay_level = v,
+            MotionParam::ReverbLevel => self.reverb_level = v,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cutoff.is_none()
+            && self.resonance.is_none()
+            && self.env_mod.is_none()
+            && self.bass_decay.is_none()
+            && self.bd_tune.is_none()
+            && self.bd_decay.is_none()
+            && self.sd_tune.is_none()
+            && self.sd_decay.is_none()
+            && self.delay_level.is_none()
+            && self.reverb_level.is_none()
+    }
+}
+
+/// Sub-step subdivisions supported by T-8 TR-REC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubStepMode {
@@ -252,9 +421,9 @@ impl SubStepMode {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct DrumStep {
     pub active: bool,
-    pub velocity: f32,    // 0.0..=1.0
+    pub velocity: f32,
     pub accent: bool,
-    pub probability: u8,  // 0..=100
+    pub probability: u8,
     pub sub_step: SubStepMode,
 }
 
@@ -273,11 +442,11 @@ impl Default for DrumStep {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BassStep {
     pub active: bool,
-    pub note: u8,         // MIDI note number, e.g. 36 (C2) .. 72 (C5)
+    pub note: u8,
     pub accent: bool,
     pub slide: bool,
-    pub probability: u8,  // 0..=100
-    pub gate: f32,        // 0.1..=1.0
+    pub probability: u8,
+    pub gate: f32,
 }
 
 impl Default for BassStep {
@@ -293,12 +462,29 @@ impl Default for BassStep {
     }
 }
 
+fn default_motion_steps() -> [StepMotion; MAX_STEPS] {
+    [StepMotion::default(); MAX_STEPS]
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pattern {
     pub name: String,
     pub bpm: f32,
-    pub shuffle: f32,         // -0.5..=0.5 (0.0 = straight)
-    pub last_step: usize,     // 1..=32
+    pub shuffle: f32,
+    /// Rhythm last step (1..=32).
+    pub last_step: usize,
+    /// Independent Bass last step (1..=32) for authentic T-8 polyrhythms.
+    #[serde(default = "default_sixteen")]
+    pub bass_last_step: usize,
+    /// Designated Fill-In pattern index (0..64) used by FILL TRG / FILL PTN.
+    #[serde(default)]
+    pub fill_pattern: Option<usize>,
+    /// Enable/bypass recorded Motion automation lanes.
+    #[serde(default = "default_true")]
+    pub motion_enabled: bool,
+    /// Per-step Motion parameter automation overrides.
+    #[serde(default = "default_motion_steps")]
+    pub motion_steps: [StepMotion; MAX_STEPS],
     pub drum_steps: [[DrumStep; MAX_STEPS]; NUM_DRUM_TRACKS],
     pub bass_steps: [BassStep; MAX_STEPS],
     pub kit: KitParams,
@@ -313,6 +499,10 @@ impl Default for Pattern {
             bpm: 124.0,
             shuffle: 0.0,
             last_step: 16,
+            bass_last_step: 16,
+            fill_pattern: None,
+            motion_enabled: true,
+            motion_steps: [StepMotion::default(); MAX_STEPS],
             drum_steps: [[DrumStep::default(); MAX_STEPS]; NUM_DRUM_TRACKS],
             bass_steps: [BassStep::default(); MAX_STEPS],
             kit: KitParams::default(),
@@ -330,6 +520,8 @@ impl Pattern {
             bpm: 124.0,
             shuffle: 0.08,
             last_step: 16,
+            bass_last_step: 16,
+            fill_pattern: Some(2), // Pattern 03 is a ready-to-use Fill-In roll!
             ..Self::default()
         };
         for s in [0, 4, 8, 12] {
@@ -354,7 +546,6 @@ impl Pattern {
             p.drum_steps[DrumTrack::Oh.index()][s].active = true;
             p.drum_steps[DrumTrack::Oh.index()][s].velocity = 0.72;
         }
-        // Iconic acid bassline
         let bass_line: &[(usize, u8, bool, bool)] = &[
             (0, 36, true, false),
             (2, 36, false, true),
@@ -389,6 +580,8 @@ impl Pattern {
             bpm: 128.0,
             shuffle: 0.04,
             last_step: 32,
+            bass_last_step: 32,
+            fill_pattern: Some(2),
             ..Self::default()
         };
         p.kit.voices[DrumTrack::Bd.index()].model = DrumVoiceModel::Tr808;
@@ -439,12 +632,57 @@ impl Pattern {
         }
         p
     }
+
+    /// Factory Preset 3: Ready-made Snare/Tom/Clap Roll Fill-In (Pattern A03)
+    pub fn factory_fill_roll() -> Self {
+        let mut p = Self {
+            name: "Acid Fill".to_string(),
+            bpm: 124.0,
+            shuffle: 0.0,
+            last_step: 16,
+            bass_last_step: 16,
+            ..Self::default()
+        };
+        for s in [0, 4, 8, 12, 14] {
+            p.drum_steps[DrumTrack::Bd.index()][s].active = true;
+        }
+        for s in [8, 10, 12, 13, 14, 15] {
+            p.drum_steps[DrumTrack::Sd.index()][s] = DrumStep {
+                active: true,
+                velocity: 0.55 + (s - 8) as f32 * 0.06,
+                accent: s >= 14,
+                probability: 100,
+                sub_step: if s == 15 { SubStepMode::Double } else { SubStepMode::Off },
+            };
+        }
+        for s in [9, 11, 13, 15] {
+            p.drum_steps[DrumTrack::Tom.index()][s].active = true;
+        }
+        p.drum_steps[DrumTrack::Hc.index()][12].active = true;
+        p.drum_steps[DrumTrack::Hc.index()][15].active = true;
+        p.drum_steps[DrumTrack::Oh.index()][14].active = true;
+        for (i, &note) in [36_u8, 39, 43, 48].iter().enumerate() {
+            let s = 12 + i;
+            p.bass_steps[s] = BassStep {
+                active: true,
+                note,
+                accent: i >= 2,
+                slide: i == 1 || i == 2,
+                probability: 100,
+                gate: 0.75,
+            };
+        }
+        p
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PatternBank {
     pub active_pattern: usize,
     pub patterns: Vec<Pattern>,
+    /// Optional Pattern Chain sequence (e.g. [0, 0, 1, 2]). Empty = loop active pattern.
+    #[serde(default)]
+    pub chain: Vec<usize>,
 }
 
 impl Default for PatternBank {
@@ -452,7 +690,8 @@ impl Default for PatternBank {
         let mut patterns = Vec::with_capacity(NUM_PATTERNS);
         patterns.push(Pattern::factory_acid_house());
         patterns.push(Pattern::factory_electro_808());
-        for i in 2..NUM_PATTERNS {
+        patterns.push(Pattern::factory_fill_roll());
+        for i in 3..NUM_PATTERNS {
             let mut p = Pattern::default();
             p.name = format!("Pattern {:02}", i + 1);
             patterns.push(p);
@@ -460,11 +699,12 @@ impl Default for PatternBank {
         Self {
             active_pattern: 0,
             patterns,
+            chain: Vec::new(),
         }
     }
 }
 
-/// Commands pushed from the UI/Tauri thread to the real-time audio thread via lock-free SPSC queue.
+/// Commands pushed from UI/Tauri/WASM to the real-time audio engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EngineCommand {
@@ -472,9 +712,17 @@ pub enum EngineCommand {
     SetBpm { bpm: f32 },
     SetShuffle { shuffle: f32 },
     SetLastStep { last_step: usize },
+    SetBassLastStep { last_step: usize },
     SetStepLoop { start: Option<usize>, length: usize },
     SelectPattern { index: usize },
     LoadPattern { index: usize, pattern: Box<Pattern> },
+    SetFillPattern { pattern_index: Option<usize> },
+    TriggerFill,
+    SetPatternChain { chain: Vec<usize> },
+    SetMasterProbability { probability: u8 },
+    SetMotionEnabled { enabled: bool },
+    SetMotionStep { step: usize, param: MotionParam, value: Option<f32> },
+    ClearMotion,
     SetDrumStep { track: DrumTrack, step: usize, value: DrumStep },
     SetBassStep { step: usize, value: BassStep },
     SetDrumVoice { track: DrumTrack, params: DrumVoiceParams },
@@ -483,6 +731,9 @@ pub enum EngineCommand {
     TriggerDrum { track: DrumTrack, velocity: f32, accent: bool },
     TriggerBassNote { note: u8, accent: bool, slide: bool },
     ReleaseBassNote,
+    LoadMixIn { samples_l: Vec<f32>, samples_r: Vec<f32>, looping: bool },
+    SetMixInPlaying { playing: bool },
+    ClearMixIn,
 }
 
 /// Real-time telemetry read by UI (~30-60 Hz) without locking audio.
@@ -490,9 +741,14 @@ pub enum EngineCommand {
 pub struct TelemetrySnapshot {
     pub playing: bool,
     pub current_step: usize,
+    pub bass_step: usize,
     pub active_pattern: usize,
     pub bpm: f32,
     pub peak_left: f32,
     pub peak_right: f32,
     pub sidechain_gain: f32,
+    pub fill_active: bool,
+    pub chain_pos: Option<usize>,
+    pub mix_in_loaded: bool,
+    pub mix_in_playing: bool,
 }

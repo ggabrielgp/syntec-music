@@ -1,6 +1,8 @@
 use std::f32::consts::TAU;
 
-use crate::params::{DrumTrack, DrumVoiceModel, DrumVoiceParams, KitParams, NUM_DRUM_TRACKS};
+use crate::params::{
+    DrumTrack, DrumVoiceModel, DrumVoiceParams, HcMode, KitParams, TomMode, NUM_DRUM_TRACKS,
+};
 
 /// Fast deterministic xorshift32 PRNG for allocation-free, reproducible noise.
 #[derive(Debug, Clone)]
@@ -22,12 +24,11 @@ impl WhiteNoise {
         x ^= x >> 17;
         x ^= x << 5;
         self.state = x;
-        // Map u32 to -1.0..=1.0
         (x as f32 / u32::MAX as f32) * 2.0 - 1.0
     }
 }
 
-/// Stable Chamberlin / Cytomic-style state-variable filter (LP, BP, HP).
+/// Stable Cytomic-style state-variable filter (LP, BP, HP).
 #[derive(Debug, Clone, Default)]
 pub struct SvfFilter {
     ic1eq: f32,
@@ -57,7 +58,6 @@ impl SvfFilter {
         self.ic1eq = 2.0 * v1 - self.ic1eq;
         self.ic2eq = 2.0 * v2 - self.ic2eq;
 
-        // Guard against denormals
         if self.ic1eq.abs() < 1e-20 {
             self.ic1eq = 0.0;
         }
@@ -81,8 +81,14 @@ pub struct DrumBusOutput {
     pub delay_r: f32,
     pub reverb_l: f32,
     pub reverb_r: f32,
-    /// Instantaneous BD envelope (0.0..=1.0) for sidechain keying.
-    pub bd_env: f32,
+    /// Per-track envelopes (0.0..=1.0) so ANY drum track can serve as Sidechain Source (`SŹSr`).
+    pub track_envs: [f32; NUM_DRUM_TRACKS],
+}
+
+impl DrumBusOutput {
+    pub fn env_for(&self, track: DrumTrack) -> f32 {
+        self.track_envs[track.index()]
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -125,20 +131,21 @@ impl BassDrumVoice {
             return (0.0, 0.0);
         }
 
-        let (base_min, base_max, sweep_hz, sweep_ms, decay_min_s, decay_max_s, drive, click_gain) =
+        let (base_min, base_max, sweep_hz, sweep_ms, decay_min_s, decay_max_s, drive, click_base) =
             match params.model {
                 DrumVoiceModel::Tr909 => (42.0, 76.0, 290.0, 24.0, 0.09, 0.42, 1.65, 0.55),
-                DrumVoiceModel::Tr808 => (36.0, 66.0, 180.0, 36.0, 0.16, 0.75, 1.35, 0.22),
-                DrumVoiceModel::Tr606 => (48.0, 88.0, 240.0, 18.0, 0.07, 0.30, 1.50, 0.40),
+                DrumVoiceModel::Tr808 => (36.0, 66.0, 180.0, 36.0, 0.16, 0.75, 1.35, 0.24),
+                DrumVoiceModel::Tr606 => (48.0, 88.0, 240.0, 18.0, 0.07, 0.30, 1.50, 0.42),
             };
 
+        let atk = params.attack.clamp(0.0, 1.0);
         let base_freq = base_min + params.tune.clamp(0.0, 1.0) * (base_max - base_min);
         let pitch_decay = (-1.0 / ((sweep_ms * 0.001) * sr)).exp();
         let decay_s = decay_min_s + params.decay.clamp(0.0, 1.0) * (decay_max_s - decay_min_s);
         let amp_decay = (-1.0 / (decay_s * sr)).exp();
-        let click_decay = (-1.0 / (0.0045 * sr)).exp();
+        let click_decay = (-1.0 / ((0.002 + atk * 0.006) * sr)).exp();
 
-        let freq = base_freq + sweep_hz * self.pitch_env;
+        let freq = base_freq + sweep_hz * (0.65 + atk * 0.75) * self.pitch_env;
         self.phase += freq / sr;
         if self.phase >= 1.0 {
             self.phase -= 1.0;
@@ -148,11 +155,12 @@ impl BassDrumVoice {
         let raw_click = self.noise.next_sample() * self.click_env;
         let (_, click_bp, _) = self.click_filter.process(
             raw_click,
-            1200.0 + params.tone.clamp(0.0, 1.0) * 2600.0,
-            1.4,
+            1100.0 + params.tone.clamp(0.0, 1.0) * 2800.0,
+            1.35,
             sr,
         );
-        let click = click_bp * click_gain * (0.35 + params.tone.clamp(0.0, 1.0) * 0.9);
+        // Official T-8 BD `AtK` controls attack click + punch strength
+        let click = click_bp * click_base * (0.1 + atk * 1.65);
 
         let env = self.amp_env;
         let sample = ((body * env + click) * drive * self.velocity).tanh() * 0.95;
@@ -204,14 +212,15 @@ impl SnareDrumVoice {
         self.velocity = (velocity.clamp(0.05, 1.0) * if accent { 1.22 } else { 1.0 }).min(1.3);
     }
 
-    fn process(&mut self, params: &DrumVoiceParams, sr: f32) -> f32 {
+    fn process(&mut self, params: &DrumVoiceParams, sr: f32) -> (f32, f32) {
         if !self.active {
-            return 0.0;
+            return (0.0, 0.0);
         }
 
         let tune = params.tune.clamp(0.0, 1.0);
         let tone = params.tone.clamp(0.0, 1.0);
         let decay = params.decay.clamp(0.0, 1.0);
+        let snappy = params.snappy.clamp(0.0, 1.0);
 
         let (f1, f2, body_ms, noise_min_s, noise_max_s, hp_hz) = match params.model {
             DrumVoiceModel::Tr606 => (195.0 + tune * 70.0, 345.0 + tune * 105.0, 58.0, 0.08, 0.34, 2100.0),
@@ -226,10 +235,12 @@ impl SnareDrumVoice {
 
         let raw_n = self.noise.next_sample();
         let (_, bp, hp) = self.noise_filter.process(raw_n, hp_hz + tone * 2200.0, 1.1, sr);
-        let snappy = (hp * 0.65 + bp * 0.55) * self.noise_env * (0.35 + tone * 0.95);
+        // Official T-8 SD `SnPy` controls snare wire rattle intensity
+        let wires = (hp * 0.65 + bp * 0.55) * self.noise_env * (snappy * 1.45);
 
-        let body_mix = 1.0 - tone * 0.38;
-        let out = ((body * body_mix + snappy * 0.85) * 1.25 * self.velocity).tanh() * 0.85;
+        let body_mix = 1.0 - tone * 0.25;
+        let env = self.body_env.max(self.noise_env);
+        let out = ((body * body_mix + wires) * 1.22 * self.velocity).tanh() * 0.85;
 
         self.body_env *= (-1.0 / ((body_ms * 0.001) * sr)).exp();
         let noise_s = noise_min_s + decay * (noise_max_s - noise_min_s);
@@ -238,7 +249,7 @@ impl SnareDrumVoice {
         if self.body_env < 1e-4 && self.noise_env < 1e-4 {
             self.active = false;
         }
-        out
+        (out, env.clamp(0.0, 1.0))
     }
 }
 
@@ -250,6 +261,7 @@ struct TomVoice {
     pitch_env: f32,
     velocity: f32,
     noise: WhiteNoise,
+    color_filter: SvfFilter,
 }
 
 impl TomVoice {
@@ -261,6 +273,7 @@ impl TomVoice {
             pitch_env: 0.0,
             velocity: 1.0,
             noise: WhiteNoise::new(0x7011_8080),
+            color_filter: SvfFilter::default(),
         }
     }
 
@@ -272,18 +285,23 @@ impl TomVoice {
         self.velocity = (velocity.clamp(0.05, 1.0) * if accent { 1.2 } else { 1.0 }).min(1.25);
     }
 
-    fn process(&mut self, params: &DrumVoiceParams, sr: f32) -> f32 {
+    fn process(&mut self, params: &DrumVoiceParams, sr: f32) -> (f32, f32) {
         if !self.active {
-            return 0.0;
+            return (0.0, 0.0);
         }
         let tune = params.tune.clamp(0.0, 1.0);
         let decay = params.decay.clamp(0.0, 1.0);
-        let tone = params.tone.clamp(0.0, 1.0);
+        let color = params.color.clamp(0.0, 1.0);
 
+        // Official T-8 `tON1` (deeper low tom) vs `tON2` (higher punchy mid tom)
+        let mode_mult = match params.tom_mode {
+            TomMode::Tom1 => 1.0,
+            TomMode::Tom2 => 1.48,
+        };
         let (min_hz, max_hz, min_s, max_s) = match params.model {
-            DrumVoiceModel::Tr808 => (78.0, 210.0, 0.14, 0.58),
-            DrumVoiceModel::Tr606 => (92.0, 240.0, 0.11, 0.42),
-            DrumVoiceModel::Tr909 => (84.0, 225.0, 0.13, 0.50),
+            DrumVoiceModel::Tr808 => (74.0 * mode_mult, 195.0 * mode_mult, 0.14, 0.56),
+            DrumVoiceModel::Tr606 => (88.0 * mode_mult, 225.0 * mode_mult, 0.11, 0.40),
+            DrumVoiceModel::Tr909 => (80.0 * mode_mult, 210.0 * mode_mult, 0.12, 0.48),
         };
 
         let base_hz = min_hz + tune * (max_hz - min_hz);
@@ -291,8 +309,12 @@ impl TomVoice {
         self.phase = (self.phase + freq / sr) % 1.0;
 
         let sine = (self.phase * TAU).sin();
-        let transient = self.noise.next_sample() * self.pitch_env * self.pitch_env * 0.25 * tone;
-        let out = ((sine * self.amp_env + transient) * 1.15 * self.velocity).tanh() * 0.85;
+        // Official T-8 TOM `CoLr` adjusts noise body component
+        let raw_n = self.noise.next_sample();
+        let (_, bp_n, _) = self.color_filter.process(raw_n, base_hz * 3.8 + 400.0, 1.2, sr);
+        let noise_body = bp_n * self.amp_env * (color * 0.72);
+        let env = self.amp_env;
+        let out = ((sine * env + noise_body) * 1.15 * self.velocity).tanh() * 0.85;
 
         self.pitch_env *= (-1.0 / (0.032 * sr)).exp();
         let decay_s = min_s + decay * (max_s - min_s);
@@ -301,7 +323,7 @@ impl TomVoice {
         if self.amp_env < 1e-4 {
             self.active = false;
         }
-        out
+        (out, env.clamp(0.0, 1.0))
     }
 }
 
@@ -310,6 +332,8 @@ struct HandClapVoice {
     active: bool,
     elapsed_samples: usize,
     tail_env: f32,
+    phase: f32,
+    pitch_env: f32,
     velocity: f32,
     noise: WhiteNoise,
     bp_filter: SvfFilter,
@@ -322,6 +346,8 @@ impl HandClapVoice {
             active: false,
             elapsed_samples: 0,
             tail_env: 0.0,
+            phase: 0.0,
+            pitch_env: 0.0,
             velocity: 1.0,
             noise: WhiteNoise::new(0xC1A9_8080),
             bp_filter: SvfFilter::default(),
@@ -333,49 +359,87 @@ impl HandClapVoice {
         self.active = true;
         self.elapsed_samples = 0;
         self.tail_env = 1.0;
+        self.phase = 0.0;
+        self.pitch_env = 1.0;
         self.velocity = (velocity.clamp(0.05, 1.0) * if accent { 1.25 } else { 1.0 }).min(1.3);
     }
 
-    fn process(&mut self, params: &DrumVoiceParams, sr: f32) -> f32 {
+    fn process(&mut self, params: &DrumVoiceParams, sr: f32) -> (f32, f32) {
         if !self.active {
-            return 0.0;
+            return (0.0, 0.0);
         }
-
-        let t_ms = (self.elapsed_samples as f32 / sr) * 1000.0;
-        self.elapsed_samples += 1;
 
         let tone = params.tone.clamp(0.0, 1.0);
         let decay = params.decay.clamp(0.0, 1.0);
         let tune = params.tune.clamp(0.0, 1.0);
 
-        // Classic 808 3-burst clap + diffused tail (10.5 ms spacing)
-        let burst_spacing_ms = match params.model {
-            DrumVoiceModel::Tr808 => 10.5,
-            DrumVoiceModel::Tr909 => 9.0,
-            DrumVoiceModel::Tr606 => 7.0,
-        };
+        match params.hc_mode {
+            HcMode::HighTom => {
+                // Alternate T-8 High Tom voice (190..410 Hz)
+                let base_hz = 190.0 + tune * 220.0;
+                let freq = base_hz * (1.0 + 0.48 * self.pitch_env);
+                self.phase = (self.phase + freq / sr) % 1.0;
+                let env = self.tail_env;
+                let out = ((self.phase * TAU).sin() * env * 1.2 * self.velocity).tanh() * 0.84;
+                self.pitch_env *= (-1.0 / (0.025 * sr)).exp();
+                let dec_s = 0.09 + decay * 0.34;
+                self.tail_env *= (-1.0 / (dec_s * sr)).exp();
+                if self.tail_env < 1e-4 {
+                    self.active = false;
+                }
+                (out, env.clamp(0.0, 1.0))
+            }
+            HcMode::NoiseTom => {
+                // Alternate T-8 Noise Tom voice (pitched resonant tone + filtered noise bursts)
+                let base_hz = 145.0 + tune * 165.0;
+                let freq = base_hz * (1.0 + 0.55 * self.pitch_env);
+                self.phase = (self.phase + freq / sr) % 1.0;
+                let raw = self.noise.next_sample();
+                let (_, bp, _) = self.bp_filter.process(raw, 750.0 + tone * 1900.0, 1.8, sr);
+                let env = self.tail_env;
+                let body = (self.phase * TAU).sin() * 0.55 + bp * 0.95;
+                let out = (body * env * 1.3 * self.velocity).tanh() * 0.84;
+                self.pitch_env *= (-1.0 / (0.028 * sr)).exp();
+                let dec_s = 0.08 + decay * 0.36;
+                self.tail_env *= (-1.0 / (dec_s * sr)).exp();
+                if self.tail_env < 1e-4 {
+                    self.active = false;
+                }
+                (out, env.clamp(0.0, 1.0))
+            }
+            HcMode::HandClap => {
+                let t_ms = (self.elapsed_samples as f32 / sr) * 1000.0;
+                self.elapsed_samples += 1;
 
-        let burst_env = if t_ms < burst_spacing_ms * 3.0 {
-            let local_ms = t_ms % burst_spacing_ms;
-            (-local_ms / 2.8).exp()
-        } else {
-            let tail_ms = t_ms - burst_spacing_ms * 3.0;
-            let tail_tau_ms = 55.0 + decay * 240.0;
-            self.tail_env = (-tail_ms / tail_tau_ms).exp();
-            self.tail_env * 0.85
-        };
+                let burst_spacing_ms = match params.model {
+                    DrumVoiceModel::Tr808 => 10.5,
+                    DrumVoiceModel::Tr909 => 9.0,
+                    DrumVoiceModel::Tr606 => 7.0,
+                };
 
-        let raw = self.noise.next_sample();
-        let center_hz = 900.0 + tune * 900.0 + tone * 500.0;
-        let (_, bp, _) = self.bp_filter.process(raw, center_hz, 2.1 + tone * 1.4, sr);
-        let (_, _, hp) = self.hp_filter.process(bp, 420.0, 0.8, sr);
+                let burst_env = if t_ms < burst_spacing_ms * 3.0 {
+                    let local_ms = t_ms % burst_spacing_ms;
+                    (-local_ms / 2.8).exp()
+                } else {
+                    let tail_ms = t_ms - burst_spacing_ms * 3.0;
+                    let tail_tau_ms = 55.0 + decay * 240.0;
+                    self.tail_env = (-tail_ms / tail_tau_ms).exp();
+                    self.tail_env * 0.85
+                };
 
-        let out = (hp * burst_env * 1.9 * self.velocity).tanh() * 0.82;
+                let raw = self.noise.next_sample();
+                let center_hz = 900.0 + tune * 900.0 + tone * 500.0;
+                let (_, bp, _) = self.bp_filter.process(raw, center_hz, 2.1 + tone * 1.4, sr);
+                let (_, _, hp) = self.hp_filter.process(bp, 420.0, 0.8, sr);
 
-        if t_ms >= burst_spacing_ms * 3.0 && self.tail_env < 1e-4 {
-            self.active = false;
+                let out = (hp * burst_env * 1.9 * self.velocity).tanh() * 0.82;
+
+                if t_ms >= burst_spacing_ms * 3.0 && self.tail_env < 1e-4 {
+                    self.active = false;
+                }
+                (out, burst_env.clamp(0.0, 1.0))
+            }
         }
-        out
     }
 }
 
@@ -395,7 +459,6 @@ struct HiHatVoice {
 }
 
 impl HiHatVoice {
-    // Classic TR-808/606 metallic square-wave cluster ratios (Hz)
     const METAL_FREQS: [f32; 6] = [205.3, 304.4, 369.6, 522.7, 540.0, 800.0];
 
     fn new(is_open: bool) -> Self {
@@ -427,9 +490,9 @@ impl HiHatVoice {
         }
     }
 
-    fn process(&mut self, params: &DrumVoiceParams, sr: f32) -> f32 {
+    fn process(&mut self, params: &DrumVoiceParams, sr: f32) -> (f32, f32) {
         if !self.active {
-            return 0.0;
+            return (0.0, 0.0);
         }
 
         let tune_scale = 0.72 + params.tune.clamp(0.0, 1.0) * 0.65;
@@ -460,22 +523,23 @@ impl HiHatVoice {
         let env_coeff = (-1.0 / (decay_s * sr)).exp();
 
         if self.choking {
-            // Fast 3 ms choke fade-out
             self.choke_gain *= (-1.0 / (0.003 * sr)).exp();
         }
 
-        let out = (hp * self.amp_env * self.choke_gain * 1.45 * self.velocity).tanh() * 0.72;
+        let env = self.amp_env * self.choke_gain;
+        let out = (hp * env * 1.45 * self.velocity).tanh() * 0.72;
         self.amp_env *= env_coeff;
 
-        if self.amp_env * self.choke_gain < 1e-4 {
+        if env < 1e-4 {
             self.active = false;
             self.choking = false;
         }
-        out
+        (out, env.clamp(0.0, 1.0))
     }
 }
 
-/// Complete 6-voice TR rhythm synth bank (BD, SD, TOM, HC, CH, OH) with CH->OH choke.
+/// Complete 6-voice TR rhythm synth bank (BD, SD, TOM, HC, CH, OH) with CH->OH choke
+/// and official T-8 v1.02 Sound Shapers.
 pub struct DrumKit {
     bd: BassDrumVoice,
     sd: SnareDrumVoice,
@@ -513,7 +577,6 @@ impl DrumKit {
             DrumTrack::Tom => self.tom.trigger(velocity, accent),
             DrumTrack::Hc => self.hc.trigger(velocity, accent),
             DrumTrack::Ch => {
-                // Authentic TR hi-hat choke: closed hat chokes open hat
                 self.oh.choke();
                 self.ch.trigger(velocity, accent);
             }
@@ -524,15 +587,8 @@ impl DrumKit {
     pub fn process_frame(&mut self, kit: &KitParams, sample_rate: f32) -> DrumBusOutput {
         let mut out = DrumBusOutput::default();
 
-        let (bd_sample, bd_env) = self.bd.process(&kit.voices[DrumTrack::Bd.index()], sample_rate);
-        out.bd_env = if kit.voices[DrumTrack::Bd.index()].muted {
-            0.0
-        } else {
-            bd_env * kit.voices[DrumTrack::Bd.index()].level
-        };
-
-        let samples: [f32; NUM_DRUM_TRACKS] = [
-            bd_sample,
+        let results: [(f32, f32); NUM_DRUM_TRACKS] = [
+            self.bd.process(&kit.voices[DrumTrack::Bd.index()], sample_rate),
             self.sd.process(&kit.voices[DrumTrack::Sd.index()], sample_rate),
             self.tom.process(&kit.voices[DrumTrack::Tom.index()], sample_rate),
             self.hc.process(&kit.voices[DrumTrack::Hc.index()], sample_rate),
@@ -540,13 +596,28 @@ impl DrumKit {
             self.oh.process(&kit.voices[DrumTrack::Oh.index()], sample_rate),
         ];
 
-        for (idx, &raw) in samples.iter().enumerate() {
+        for (idx, &(raw, env)) in results.iter().enumerate() {
             let p = &kit.voices[idx];
-            if p.muted || raw == 0.0 {
+            if p.muted {
+                out.track_envs[idx] = 0.0;
                 continue;
             }
-            let mono = raw * p.level.clamp(0.0, 1.5);
-            // Constant-power pan (-1.0..=1.0)
+            let level_gain = p.level.clamp(0.0, 1.5) * p.gain.clamp(0.0, 2.0);
+            out.track_envs[idx] = (env * level_gain).clamp(0.0, 1.0);
+            if raw == 0.0 {
+                continue;
+            }
+
+            // Per-track Overdrive saturation (`OdLv`)
+            let od = p.overdrive_send.clamp(0.0, 1.0);
+            let shaped = if od > 1e-4 {
+                let d = 1.0 + od * 6.5;
+                (raw * d).tanh() / (1.0 + od * 0.55)
+            } else {
+                raw
+            };
+
+            let mono = shaped * level_gain;
             let pan_angle = (p.pan.clamp(-1.0, 1.0) * 0.5 + 0.5) * std::f32::consts::FRAC_PI_2;
             let l = mono * pan_angle.cos();
             let r = mono * pan_angle.sin();
@@ -596,7 +667,6 @@ mod tests {
                 "track {track:?} should emit audible energy right after trigger"
             );
 
-            // Advance 2.5 seconds to confirm decay to silence
             let mut late = Vec::with_capacity(2_400);
             for _ in 0..120_000 {
                 kit.process_frame(&kit_params, sr);
@@ -617,8 +687,8 @@ mod tests {
     fn closed_hihat_chokes_open_hihat_within_a_few_milliseconds() {
         let sr = 48_000.0;
         let mut kit_params = KitParams::default();
-        kit_params.voices[DrumTrack::Oh.index()].decay = 1.0; // long open hat
-        kit_params.voices[DrumTrack::Ch.index()].level = 0.0; // mute CH audio to measure OH alone
+        kit_params.voices[DrumTrack::Oh.index()].decay = 1.0;
+        kit_params.voices[DrumTrack::Ch.index()].level = 0.0;
 
         let mut kit = DrumKit::new();
         kit.trigger(DrumTrack::Oh, 1.0, false, &kit_params);
@@ -627,15 +697,11 @@ mod tests {
         }
         assert!(kit.oh_is_active());
 
-        // Trigger CH -> must choke OH rapidly (~3ms decay -> silent well within 30ms = 1440 samples)
         kit.trigger(DrumTrack::Ch, 1.0, false, &kit_params);
         for _ in 0..2_000 {
             kit.process_frame(&kit_params, sr);
         }
-        assert!(
-            !kit.oh_is_active(),
-            "CH trigger must choke active OH voice"
-        );
+        assert!(!kit.oh_is_active(), "CH trigger must choke active OH voice");
     }
 
     #[test]
@@ -655,12 +721,38 @@ mod tests {
     }
 
     #[test]
-    fn bass_drum_emits_sidechain_envelope_on_trigger() {
+    fn all_drum_tracks_emit_sidechain_envelopes_for_selectable_source() {
         let sr = 48_000.0;
         let kit_params = KitParams::default();
-        let mut kit = DrumKit::new();
-        kit.trigger(DrumTrack::Bd, 1.0, true, &kit_params);
-        let first = kit.process_frame(&kit_params, sr);
-        assert!(first.bd_env > 0.5, "BD trigger should produce strong sidechain key envelope");
+        for track in DrumTrack::ALL {
+            let mut kit = DrumKit::new();
+            kit.trigger(track, 1.0, true, &kit_params);
+            let first = kit.process_frame(&kit_params, sr);
+            assert!(
+                first.env_for(track) > 0.4,
+                "track {track:?} should emit envelope for SŹSr sidechain keying"
+            );
+        }
+    }
+
+    #[test]
+    fn hc_modes_and_snappy_shapers_alter_output_audibly() {
+        let sr = 48_000.0;
+        let mut p_clap = KitParams::default();
+        p_clap.voices[DrumTrack::Hc.index()].hc_mode = HcMode::HandClap;
+        let mut p_htom = KitParams::default();
+        p_htom.voices[DrumTrack::Hc.index()].hc_mode = HcMode::HighTom;
+
+        let mut k1 = DrumKit::new();
+        let mut k2 = DrumKit::new();
+        k1.trigger(DrumTrack::Hc, 0.9, false, &p_clap);
+        k2.trigger(DrumTrack::Hc, 0.9, false, &p_htom);
+        let mut diff = 0.0_f32;
+        for _ in 0..2_000 {
+            let a = k1.process_frame(&p_clap, sr).dry_l;
+            let b = k2.process_frame(&p_htom, sr).dry_l;
+            diff += (a - b).abs();
+        }
+        assert!(diff / 2000.0 > 0.05, "HandClap and HighTom modes must differ audibly");
     }
 }

@@ -10,6 +10,10 @@ Stack: Rust + Tauri v2 + `syntec-dsp` (pure real-time DSP) + `cpal` (WASAPI lock
 - **S4**: Sound engine: "Síntesis DSP pura en tiempo real" — zero external sample dependencies; real-time Rust DSP synthesis for the 6 TR-heritage drum tracks (`BD`, `SD`, `TOM`, `HC`, `CH`, `OH` with CH→OH choke) and the `BASS` TB-303 synth track (Saw/Square, Pitch, Cutoff, Resonance, Decay, Env Mod, Accent, Slide).
 - **S5**: Full T-8 parity scope: "Paridad completa del T-8" — 32 steps per pattern (2 pages of 16), 64 user patterns (persisted locally), TR-REC step sequencer + live KYBD play/rec, Sub-steps (flam/ratchet), Probability (0–100%), Velocity/Accent, Slide, Step Loop, Mute, Shuffle/Swing, Last Step, Overdrive, Delay, Reverb, Sidechain compressor (keyed from BD), and offline WAV export.
 - **S6**: Toolchain & repo setup: "Rustup + MSVC Build Tools (Recomendado)" and "Repo Git independiente (Recomendado)" inside `C:/Code/pi-sonterdev/syntec-music`.
+- **S7**: Real T-8 Sound Shapers & Sidechain Source (per official manual v1.02): BD Attack (`0–255`), SD Snappy (`0–255`), TOM Color + `tON1/tON2`, HC alternate voices (`Hand Clap` / `Noise Tom` / `High Tom`), per-track `GAIn` (`0–200`), per-track `OdLv` overdrive send, selectable Sidechain Source (`BD/SD/HC/TOM/CH/OH`), and digital `MIX IN` external audio bus routed through Sidechain & Master FX.
+- **S8**: Real T-8 Sequencer Parity: independent `rhythm_last_step` & `bass_last_step` (polyrhythms), tactile `STEP LOOP` (loops drums while bass continues), real `FILL TRG` / `FILL PTN` (plays fill pattern at end of bar and returns), `PATTERN CHAIN`, Master Probability, and `MOTION` knob automation recording/playback.
+- **S9**: Multi-track Mixer & Studio Menu UI: 7-track visual Mixer (`LEVEL`, `GAIN`, `PAN`, `DLY`, `REV`, `OD`, `MUTE` + 7×16 multi-track step matrix), `SOUND`, `SONG/FILL/MIX IN` tabs, and direct hardware gestures (`REC` motion recording, `SHIFT + FILL TRG/PTN`, `STEP LOOP` hold).
+- **S10**: Publishable Web Version: compile pure Rust `syntec-dsp` to WebAssembly (`crates/syntec-wasm`) running inside a real-time Web Audio `AudioWorklet`, with `localStorage` 64-pattern persistence, browser WAV export download, and static hosting config (`pnpm build:web`).
 
 ## Tasks
 
@@ -20,6 +24,11 @@ Stack: Rust + Tauri v2 + `syntec-dsp` (pure real-time DSP) + `cpal` (WASAPI lock
 - [x] **T5** (`S5`, inline): Implement stereo FX Bus (Overdrive, tempo-synced Delay, Reverb, BD-keyed Sidechain) + offline `hound` WAV exporter in `syntec-dsp` with unit tests — commit: `c1fc8fb`
 - [x] **T6** (`S3, S5`, inline): Build Tauri v2 IPC commands/events + faithful Roland AIRA Compact T-8 web faceplate UI (knobs, 16-pad grid, 32-step paging, KYBD, 64 patterns, FX controls, WAV export) — commit: `a48877d`
 - [x] **T7** (`S1-S6`, verify): Run full Rust/frontend test suites, Tauri build check, and visual/interactive verification of the app — verified: `cargo test --workspace` (23/23 ok, 0.23s), `cargo build --manifest-path src-tauri/Cargo.toml` (`target/debug/syntec-music.exe` 14M ok), `pnpm build` (`tsc && vite build` ok)
+- [ ] **T8** (`S7`, inline): Implement T-8 v1.02 Sound Shapers (`BD Attack`, `SD Snappy`, `TOM Color/tON1-2`, `HC Clap/NoiseTom/HighTom`), per-track `Gain`/`Overdrive`, selectable `Sidechain Source`, and `MIX IN` stereo buffer in `syntec-dsp` with unit tests — commit: pending
+- [ ] **T9** (`S8`, inline): Implement independent Rhythm/Bass `Last Step`, real `Step Loop` (drums only), `Fill TRG/PTN`, `Pattern Chain`, Master Probability, and smoothed `Motion` automation in `syntec-dsp` with unit tests — commit: pending
+- [ ] **T10** (`S9`, inline): Build tabbed `MIXER / STEP / SOUND / SONG+MIX IN` studio drawer (with 7×16 multi-track matrix) and wire real T-8 hardware gestures (`MOTION REC`, `STEP LOOP`, `FILL`) in React UI + Tauri IPC — commit: pending
+- [ ] **T11** (`S10`, inline): Create `crates/syntec-wasm` + Web Audio `AudioWorklet` engine + browser storage/WAV export so Syntec T-8 runs natively in any web browser and deploys statically — commit: pending
+- [ ] **T12** (`S7-S10`, verify): Run full verification (`cargo test --workspace`, `wasm-pack` / WASM build, `cargo build` Tauri, `pnpm build`) — commit: pending
 
 ## Log
 
@@ -39,3 +48,4 @@ Stack: Rust + Tauri v2 + `syntec-dsp` (pure real-time DSP) + `cpal` (WASAPI lock
   - Work-unit commits on `feat/syntec-t8`: `fa7945c` (T1), `455faa5` (T2), `f3ba79b` (T3), `a2ee711` (T4), `c1fc8fb` (T5), `a48877d` (T6).
   - Full checks passed: `cargo test --workspace` (23 passed, 0 failed, 0.23s), `cargo build --manifest-path src-tauri/Cargo.toml` (14M desktop binary built), `pnpm build` (0 TS errors, built in 1.99s).
   - Risk: item 4 (lock-free SPSC ring buffer & real-time WASAPI audio callback thread in `src-tauri/src/audio.rs`).
+- **L5 (2026-12-23)**: User asked for web deployability + official Roland T-8 manual audit and approved option 1 ("dale con el 1"): full real T-8 v1.02 parity first (T8–T10), then publishable Web WASM + AudioWorklet version (T11–T12).
