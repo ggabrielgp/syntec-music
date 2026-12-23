@@ -4,6 +4,8 @@ import { Display7Seg } from "./components/Display7Seg";
 import { Knob } from "./components/Knob";
 import { DrawerTab, StudioMenuDrawer } from "./components/StudioMenuDrawer";
 import { useT8Engine } from "./hooks/useT8Engine";
+import { useViewportLayout } from "./hooks/useViewportLayout";
+import { clonePresetPattern, T8Preset } from "./presets/t8Presets";
 import {
   BassParams,
   createEmptyPattern,
@@ -78,6 +80,7 @@ export default function App() {
   const [accentMode, setAccentMode] = useState<boolean>(false);
   const [recMode, setRecMode] = useState<boolean>(false);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const { portraitLock, compactLandscape } = useViewportLayout(menuOpen);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
   const [view3D, setView3D] = useState<boolean>(true);
   const [patternBankIdx, setPatternBankIdx] = useState<number>(0);
@@ -351,6 +354,19 @@ export default function App() {
     setStatusMessage(`Cleared ${selectedTrack} steps`);
   };
 
+  const handleLoadPreset = (preset: T8Preset) => {
+    const next = clonePresetPattern(preset);
+    replacePattern(bank.active_pattern, next);
+    if (next.last_step <= 16) {
+      setPage(0);
+      setSelectedStep((s) => s % 16);
+    }
+    flashDisplay(next.bpm.toFixed(1));
+    setStatusMessage(
+      `Loaded ${preset.name} · ${preset.bpm} BPM into ${patternCode(bank.active_pattern)}`
+    );
+  };
+
   const handleStepKeyDown = (localIdx: number) => {
     // Authentic T-8 SHIFT + bottom silkscreen functions
     if (shiftHeld) {
@@ -533,7 +549,18 @@ export default function App() {
       : activePattern.bpm.toFixed(1));
 
   return (
-    <div className="t8-desk">
+    <div className={`t8-desk ${compactLandscape ? "is-compact-landscape" : ""} ${portraitLock ? "is-portrait-lock" : ""}`}>
+      {portraitLock && (
+        <div className="t8-rotate-overlay" role="dialog" aria-label="Rotate to landscape">
+          <div className="t8-rotate-card">
+            <div className="t8-rotate-phone" aria-hidden="true">
+              <span />
+            </div>
+            <h1>Rotate to landscape</h1>
+            <p>Syntec T-8 is a hardware panel. Turn your phone sideways to play the full mixer, knobs, and 16 step keys.</p>
+          </div>
+        </div>
+      )}
       {/* SUBTLE DESK UTILITY BAR */}
       <div className="t8-top-status">
         <div className="t8-top-status-left">
@@ -546,7 +573,7 @@ export default function App() {
         </div>
         <div className="t8-top-status-right">
           <button
-            className={`t8-desk-pill ${view3D ? "is-active" : ""}`}
+            className={`t8-desk-pill t8-view-toggle ${view3D ? "is-active" : ""}`}
             onClick={() => setView3D((v) => !v)}
             title="Alternar entre perspectiva 3D diagonal y vista superior plana"
           >
@@ -585,7 +612,8 @@ export default function App() {
       {/* ================================================================
           3D STUDIO STAGE — PHOTOREALISTIC ROLAND AIRA COMPACT T-8
           ================================================================ */}
-      <div className={`t8-stage ${view3D ? "is-3d" : "is-flat"}`}>
+      <div className="t8-stage-slot">
+      <div className={`t8-stage ${view3D && !compactLandscape ? "is-3d" : "is-flat"}`}>
         <div className="t8-rig">
           <div className="t8-desk-shadow" aria-hidden="true" />
           <main className="t8-hardware">
@@ -1103,8 +1131,14 @@ export default function App() {
                           isFocused ? "is-focused" : "",
                           isOut ? "is-out" : "",
                         ].join(" ")}
-                        onPointerDown={() => handleStepKeyDown(localIdx)}
-                        onPointerUp={() => handleStepKeyRelease(localIdx)}
+                        onPointerDown={(e) => {
+                          if (e.button !== 0) return;
+                          handleStepKeyDown(localIdx);
+                        }}
+                        onPointerUp={(e) => {
+                          if (e.button !== 0) return;
+                          handleStepKeyRelease(localIdx);
+                        }}
                         onPointerLeave={() => {
                           if (
                             (deckMode === "KYBD" && pressedMidi !== null) ||
@@ -1220,6 +1254,7 @@ export default function App() {
           <div className="t8-orange-base" aria-hidden="true" />
         </div>
       </div>
+      </div>
 
       {/* TABBED STUDIO MENU DRAWER (MIXER / STEP & MOTION / SOUND SHAPERS / FILL, CHAIN & MIX IN) */}
       {menuOpen && (
@@ -1242,6 +1277,8 @@ export default function App() {
           updateBass={updateBass}
           updateFx={updateFx}
           onLoadMixIn={loadMixInFile}
+          onLoadPreset={handleLoadPreset}
+          onClose={() => setMenuOpen(false)}
         />
       )}
     </div>

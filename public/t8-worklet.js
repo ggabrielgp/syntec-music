@@ -1,6 +1,13 @@
 import "./t8-worklet-polyfills.js";
 import { initSync, WasmT8Engine } from "./wasm/syntec_wasm.js";
 
+function sanitizeSample(value) {
+  if (!Number.isFinite(value)) return 0;
+  if (value > 1) return 1;
+  if (value < -1) return -1;
+  return value;
+}
+
 class SyntecT8Processor extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -14,13 +21,14 @@ class SyntecT8Processor extends AudioWorkletProcessor {
       if (msg.type === "init") {
         try {
           initSync({ module: msg.wasmBytes });
-          this.engine = new WasmT8Engine(sampleRate);
+          const sr = sampleRate || msg.sampleRate || 48000;
+          this.engine = new WasmT8Engine(sr);
           if (msg.bankJson) {
             this.engine.load_bank_json(msg.bankJson);
           }
           this.port.postMessage({
             type: "ready",
-            sampleRate,
+            sampleRate: sr,
             bankJson: this.engine.get_bank_json(),
             telemetryJson: this.engine.get_telemetry_json(),
           });
@@ -75,6 +83,10 @@ class SyntecT8Processor extends AudioWorkletProcessor {
 
     if (this.engine) {
       this.engine.process_block(outL, outR);
+      for (let i = 0; i < outL.length; i++) {
+        outL[i] = sanitizeSample(outL[i]);
+        if (outR !== outL) outR[i] = sanitizeSample(outR[i]);
+      }
       // Emit telemetry at ~30 Hz (every 12 quanta of 128 samples @ 48kHz)
       this.frameTick += 1;
       if (this.frameTick >= 12) {
