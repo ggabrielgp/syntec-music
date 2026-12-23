@@ -842,7 +842,7 @@ body,
   inset: 0;
   border-radius: 50%;
   transform: translateZ(var(--knob-z, 0px));
-  transform-style: preserve-3d;
+  transform-style: flat;
   pointer-events: auto;
   background:
     var(--panel-grain),
@@ -858,7 +858,7 @@ body,
   position: absolute;
   inset: 0;
   pointer-events: none;
-  transform-style: preserve-3d;
+  transform-style: flat;
   z-index: 2;
 }
 
@@ -972,7 +972,7 @@ body,
   position: absolute;
   left: 50%;
   top: 50%;
-  transform: translate(-50%, -50%) translateZ(1.4px);
+  transform: translate(-50%, -50%);
   z-index: 5;
   pointer-events: none;
   white-space: nowrap;
