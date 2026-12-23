@@ -19,9 +19,9 @@ interface KnobProps {
 
 const COLLAR_HEX: Record<KnobCollar, string> = {
   red: "#d92222",
-  orange: "#e86f18",
-  yellow: "#e5c122",
-  white: "#e6e9ee",
+  orange: "#f07216",
+  yellow: "#ebd026",
+  white: "#eceff4",
   none: "transparent",
 };
 
@@ -87,6 +87,7 @@ export const Knob: React.FC<KnobProps> = ({
   const tooltip =
     title ?? `${label ?? "Knob"}: ${fmt(clamped)} (arrastra arriba/abajo · Shift fino · doble clic reset)`;
 
+  // Circular raised DECAY pad/dial (under BASS DRUM and SNARE DRUM)
   if (variant === "decay-dial") {
     return (
       <div className="t8k-wrap t8k-wrap--decay">
@@ -112,11 +113,12 @@ export const Knob: React.FC<KnobProps> = ({
     );
   }
 
+  // Big protruding 3D TEMPO / VALUE cylinder encoder
   if (variant === "encoder") {
     return (
       <div className="t8k-wrap t8k-wrap--encoder">
         <div
-          className="t8k-encoder"
+          className="t8k-encoder-3d"
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -125,7 +127,9 @@ export const Knob: React.FC<KnobProps> = ({
           onDoubleClick={onDoubleClick}
           title={tooltip}
         >
-          <div className="t8k-encoder-cap" style={{ transform: `rotate(${angle}deg)` }}>
+          <div className="t8k-encoder-shadow" />
+          <div className="t8k-encoder-barrel" />
+          <div className="t8k-encoder-top" style={{ transform: `rotate(${angle}deg)` }}>
             <span className="t8k-encoder-dimple" />
           </div>
         </div>
@@ -139,15 +143,7 @@ export const Knob: React.FC<KnobProps> = ({
   return (
     <div className={`t8k-wrap ${isHalo ? "t8k-wrap--halo" : "t8k-wrap--mini"}`}>
       <div
-        className={`t8k-pot ${isHalo ? "t8k-pot--halo" : "t8k-pot--mini"}`}
-        style={
-          isHalo && collar !== "none"
-            ? {
-                background: `radial-gradient(circle at 35% 28%, ${COLLAR_HEX[collar]} 0%, ${COLLAR_HEX[collar]} 62%, #111 100%)`,
-                boxShadow: `0 4px 10px rgba(0,0,0,0.85), inset 0 1px 2px rgba(255,255,255,0.35), 0 0 0 1px rgba(0,0,0,0.7)`,
-              }
-            : undefined
-        }
+        className={`t8k-pot3d ${isHalo ? "t8k-pot3d--halo" : "t8k-pot3d--mini"}`}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -156,13 +152,34 @@ export const Knob: React.FC<KnobProps> = ({
         onDoubleClick={onDoubleClick}
         title={tooltip}
       >
+        {/* Base collar / colored halo ring flush on the faceplate */}
         <div
-          className={`t8k-cap ${isHalo ? "t8k-cap--halo" : "t8k-cap--mini"}`}
+          className={`t8k-collar ${isHalo ? "t8k-collar--halo" : "t8k-collar--mini"}`}
+          style={
+            isHalo && collar !== "none"
+              ? {
+                  borderColor: COLLAR_HEX[collar],
+                  boxShadow: `0 0 8px ${COLLAR_HEX[collar]}55, inset 0 1px 2px rgba(255,255,255,0.28)`,
+                }
+              : undefined
+          }
+        />
+
+        {/* Cast shadow onto the faceplate */}
+        <div className="t8k-cast-shadow" />
+
+        {/* Protruding 3D fluted cylindrical shaft */}
+        <div className={`t8k-barrel ${isHalo ? "t8k-barrel--halo" : "t8k-barrel--mini"}`} />
+
+        {/* Circular chamfered top cap with rotating pointer */}
+        <div
+          className={`t8k-topcap ${isHalo ? "t8k-topcap--halo" : "t8k-topcap--mini"}`}
           style={{ transform: `rotate(${angle}deg)` }}
         >
           <span className="t8k-pointer" />
         </div>
       </div>
+
       <div className="t8k-dots" aria-hidden="true">
         <span />
         <span />

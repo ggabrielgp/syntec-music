@@ -92,6 +92,7 @@ export default function App() {
   const [accentMode, setAccentMode] = useState<boolean>(false);
   const [recMode, setRecMode] = useState<boolean>(false);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const [view3D, setView3D] = useState<boolean>(true);
   const [patternBankIdx, setPatternBankIdx] = useState<number>(0);
   const [displayOverride, setDisplayOverride] = useState<string | null>(null);
   const [exportBars, setExportBars] = useState<number>(4);
@@ -458,6 +459,13 @@ export default function App() {
         </div>
         <div className="t8-top-status-right">
           <button
+            className={`t8-desk-pill ${view3D ? "is-active" : ""}`}
+            onClick={() => setView3D((v) => !v)}
+            title="Alternar entre perspectiva 3D diagonal y vista superior plana"
+          >
+            {view3D ? "3D VIEW" : "TOP VIEW"}
+          </button>
+          <button
             className={`t8-desk-pill ${menuOpen ? "is-active" : ""}`}
             onClick={() => setMenuOpen((o) => !o)}
           >
@@ -488,10 +496,12 @@ export default function App() {
       </div>
 
       {/* ================================================================
-          PHOTOREALISTIC ROLAND AIRA COMPACT T-8 HARDWARE UNIT
+          3D STUDIO STAGE — PHOTOREALISTIC ROLAND AIRA COMPACT T-8
           ================================================================ */}
-      <main className="t8-hardware">
-        <span className="t8-power-nub" aria-hidden="true" />
+      <div className={`t8-stage ${view3D ? "is-3d" : "is-flat"}`}>
+        <div className="t8-rig">
+          <div className="t8-desk-shadow" aria-hidden="true" />
+          <main className="t8-hardware">
 
         {/* TOP HEADER BEZEL: BRAND + CHARGE + SYNC/MIX 3.5mm JACKS + VOLUME */}
         <header className="t8-bezel-header">
@@ -1054,7 +1064,10 @@ export default function App() {
             <span className="t8-key-sublabel" />
           </div>
         </div>
-      </main>
+          </main>
+          <div className="t8-orange-base" aria-hidden="true" />
+        </div>
+      </div>
 
       {/* COLLAPSIBLE DIGITAL MENU DRAWER (OPEN VIA MENU/EDIT OR RIGHT-CLICK ON ANY STEP) */}
       {menuOpen && (
