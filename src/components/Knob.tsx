@@ -55,7 +55,8 @@ const KnobCylinder: React.FC<{
   angle: number;
   capClassName: string;
   children?: React.ReactNode;
-}> = ({ spec, angle, capClassName, children }) => {
+  overlay?: React.ReactNode;
+}> = ({ spec, angle, capClassName, children, overlay }) => {
   const { diameter, height, faces, kind } = spec;
   const radius = diameter / 2;
   const faceW = diameter * Math.sin(Math.PI / faces) + 0.85;
@@ -91,13 +92,13 @@ const KnobCylinder: React.FC<{
     >
       <span className="t8k-cyl-bottom" />
       {wall}
-      <div
-        className={`t8k-topcap ${capClassName}`}
-        style={{ transform: `translateZ(${height}px) rotateZ(${angle}deg)` }}
-      >
+      <div className={`t8k-topcap ${capClassName}`}>
         <span className="t8k-cap-bevel" />
         <span className="t8k-cap-spec" />
-        {children}
+        <div className="t8k-cap-rotor" style={{ transform: `rotateZ(${angle}deg)` }}>
+          {children}
+        </div>
+        {overlay}
       </div>
     </div>
   );
@@ -185,14 +186,15 @@ export const Knob: React.FC<KnobProps> = ({
         >
           <div className="t8k-cast-shadow t8k-cast-shadow--decay" />
           <div className="t8k-skirt t8k-skirt--decay" />
-          <KnobCylinder spec={CYLINDER["decay-dial"]} angle={0} capClassName="t8k-topcap--decay">
-            <span
-              className="t8k-decay-indicator"
-              style={{ transform: `rotate(${angle}deg)` }}
-            >
+          <KnobCylinder
+            spec={CYLINDER["decay-dial"]}
+            angle={angle}
+            capClassName="t8k-topcap--decay"
+            overlay={<span className="t8k-decay-text">{label ?? "DECAY"}</span>}
+          >
+            <span className="t8k-decay-indicator">
               <i />
             </span>
-            <span className="t8k-decay-text">{label ?? "DECAY"}</span>
           </KnobCylinder>
         </div>
       </div>
