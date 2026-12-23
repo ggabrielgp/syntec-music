@@ -1,18 +1,20 @@
 pub mod bass303;
 pub mod drums;
+pub mod fx;
 pub mod params;
+pub mod sequencer;
 
 pub use bass303::{Bass303, BassOutput};
 pub use drums::{DrumBusOutput, DrumKit};
 pub use params::*;
+pub use sequencer::{Sequencer, SequencerEvents};
 
-/// Real-time audio engine root (expanded incrementally across Slices 1-5).
+/// Real-time audio engine root combining TR-REC sequencer, 6 drum voices, TB-303 bass, and FX.
 pub struct SynthEngine {
     sample_rate: f32,
     playing: bool,
-    current_step: usize,
-    sample_counter: u64,
     bank: PatternBank,
+    sequencer: Sequencer,
     drums: DrumKit,
     bass: Bass303,
     peak_l: f32,
@@ -24,9 +26,8 @@ impl SynthEngine {
         Self {
             sample_rate: sample_rate.max(8_000.0),
             playing: false,
-            current_step: 0,
-            sample_counter: 0,
             bank: PatternBank::default(),
+            sequencer: Sequencer::new(),
             drums: DrumKit::new(),
             bass: Bass303::new(),
             peak_l: 0.0,
@@ -55,8 +56,8 @@ impl SynthEngine {
             EngineCommand::SetPlaying { playing } => {
                 self.playing = playing;
                 if !playing {
-                    self.current_step = 0;
-                    self.sample_counter = 0;
+                    self.sequencer.reset();
+                    self.bass.note_off();
                 }
             }
             EngineCommand::SetBpm { bpm } => {
@@ -107,30 +108,29 @@ impl SynthEngine {
             EngineCommand::ReleaseBassNote => {
                 self.bass.note_off();
             }
-            EngineCommand::SetStepLoop { .. } => {}
+            EngineCommand::SetStepLoop { start, length } => {
+                self.sequencer.set_step_loop(start, length);
+            }
         }
     }
 
     pub fn process_frame(&mut self) -> (f32, f32) {
         if self.playing {
-            let bpm = self.active_pattern().bpm.max(40.0);
-            let samples_per_step = ((60.0 / bpm / 4.0) * self.sample_rate).max(1.0) as u64;
-            if self.sample_counter == 0 {
-                let step = self.current_step;
-                let kit = self.active_pattern().kit.clone();
-                let drum_steps = self.active_pattern().drum_steps;
-                for track in DrumTrack::ALL {
-                    let s = drum_steps[track.index()][step];
-                    if s.active {
-                        self.drums.trigger(track, s.velocity, s.accent, &kit);
-                    }
+            let events = {
+                let pat = &self.bank.patterns[self.bank.active_pattern];
+                self.sequencer.advance_sample(pat, self.sample_rate)
+            };
+            let kit = self.bank.patterns[self.bank.active_pattern].kit.clone();
+            for track in DrumTrack::ALL {
+                if let Some((vel, acc)) = events.drum_triggers[track.index()] {
+                    self.drums.trigger(track, vel, acc, &kit);
                 }
             }
-            self.sample_counter += 1;
-            if self.sample_counter >= samples_per_step {
-                self.sample_counter = 0;
-                let last = self.active_pattern().last_step.clamp(1, MAX_STEPS);
-                self.current_step = (self.current_step + 1) % last;
+            if let Some((note, accent, slide)) = events.bass_note_on {
+                self.bass.note_on(note, accent, slide);
+            }
+            if events.bass_note_off {
+                self.bass.note_off();
             }
         }
         let pat = &self.bank.patterns[self.bank.active_pattern];
@@ -147,7 +147,7 @@ impl SynthEngine {
     pub fn telemetry(&self) -> TelemetrySnapshot {
         TelemetrySnapshot {
             playing: self.playing,
-            current_step: self.current_step,
+            current_step: self.sequencer.current_step(),
             active_pattern: self.bank.active_pattern,
             bpm: self.active_pattern().bpm,
             peak_left: self.peak_l,
@@ -174,6 +174,7 @@ mod tests {
     fn engine_advances_steps_at_configured_bpm() {
         let mut engine = SynthEngine::new(48_000.0);
         engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
         engine.apply_command(EngineCommand::SetPlaying { playing: true });
         for _ in 0..6_000 {
             engine.process_frame();
