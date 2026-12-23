@@ -1,0 +1,220 @@
+use std::sync::{
+    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+    Arc, Mutex,
+};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use rtrb::{Consumer, Producer, RingBuffer};
+use syntec_dsp::{EngineCommand, PatternBank, SynthEngine, TelemetrySnapshot};
+
+/// Lock-free atomic snapshot shared between the real-time audio callback (single writer)
+/// and UI/Tauri polling threads (readers).
+#[derive(Default)]
+pub struct AtomicTelemetry {
+    playing: AtomicBool,
+    current_step: AtomicUsize,
+    active_pattern: AtomicUsize,
+    bpm_bits: AtomicU32,
+    peak_left_bits: AtomicU32,
+    peak_right_bits: AtomicU32,
+    sidechain_gain_bits: AtomicU32,
+}
+
+impl AtomicTelemetry {
+    pub fn store(&self, snap: TelemetrySnapshot) {
+        self.playing.store(snap.playing, Ordering::Relaxed);
+        self.current_step.store(snap.current_step, Ordering::Relaxed);
+        self.active_pattern
+            .store(snap.active_pattern, Ordering::Relaxed);
+        self.bpm_bits.store(snap.bpm.to_bits(), Ordering::Relaxed);
+        self.peak_left_bits
+            .store(snap.peak_left.to_bits(), Ordering::Relaxed);
+        self.peak_right_bits
+            .store(snap.peak_right.to_bits(), Ordering::Relaxed);
+        self.sidechain_gain_bits
+            .store(snap.sidechain_gain.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn load(&self) -> TelemetrySnapshot {
+        TelemetrySnapshot {
+            playing: self.playing.load(Ordering::Relaxed),
+            current_step: self.current_step.load(Ordering::Relaxed),
+            active_pattern: self.active_pattern.load(Ordering::Relaxed),
+            bpm: f32::from_bits(self.bpm_bits.load(Ordering::Relaxed)),
+            peak_left: f32::from_bits(self.peak_left_bits.load(Ordering::Relaxed)),
+            peak_right: f32::from_bits(self.peak_right_bits.load(Ordering::Relaxed)),
+            sidechain_gain: f32::from_bits(self.sidechain_gain_bits.load(Ordering::Relaxed)),
+        }
+    }
+}
+
+/// Manages the real-time audio stream and lock-free command producer.
+pub struct AudioHost {
+    producer: Mutex<Producer<EngineCommand>>,
+    telemetry: Arc<AtomicTelemetry>,
+    sample_rate: f32,
+    _stream: Option<cpal::Stream>,
+}
+
+// cpal::Stream is kept alive inside AudioHost for the lifetime of the Tauri app.
+unsafe impl Send for AudioHost {}
+unsafe impl Sync for AudioHost {}
+
+impl AudioHost {
+    pub fn start(initial_bank: &PatternBank) -> Result<Self, String> {
+        let (mut producer, consumer) = RingBuffer::<EngineCommand>::new(1024);
+        let telemetry = Arc::new(AtomicTelemetry::default());
+
+        // Pre-seed the audio engine with the loaded pattern bank via commands before stream starts
+        // or directly inside the engine constructor.
+        let host = cpal::default_host();
+        let Some(device) = host.default_output_device() else {
+            // Headless / CI fallback: keep queue & telemetry active without a hardware stream
+            let mut engine = SynthEngine::new(48_000.0);
+            load_bank_into_engine(&mut engine, initial_bank);
+            telemetry.store(engine.telemetry());
+            return Ok(Self {
+                producer: Mutex::new(producer),
+                telemetry,
+                sample_rate: 48_000.0,
+                _stream: None,
+            });
+        };
+
+        let supported_config = device
+            .default_output_config()
+            .map_err(|e| format!("Failed to read default output config: {e}"))?;
+        let sample_rate = supported_config.sample_rate().0 as f32;
+        let channels = supported_config.channels() as usize;
+
+        let mut engine = SynthEngine::new(sample_rate);
+        load_bank_into_engine(&mut engine, initial_bank);
+        telemetry.store(engine.telemetry());
+
+        let telemetry_cb = Arc::clone(&telemetry);
+        let err_fn = |err| {
+            eprintln!("[syntec-audio] stream error: {err}");
+        };
+
+        let config: cpal::StreamConfig = supported_config.clone().into();
+        let stream = match supported_config.sample_format() {
+            cpal::SampleFormat::F32 => build_stream::<f32>(
+                &device,
+                &config,
+                channels,
+                engine,
+                consumer,
+                telemetry_cb,
+                err_fn,
+            ),
+            cpal::SampleFormat::I16 => build_stream::<i16>(
+                &device,
+                &config,
+                channels,
+                engine,
+                consumer,
+                telemetry_cb,
+                err_fn,
+            ),
+            cpal::SampleFormat::U16 => build_stream::<u16>(
+                &device,
+                &config,
+                channels,
+                engine,
+                consumer,
+                telemetry_cb,
+                err_fn,
+            ),
+            other => {
+                let _ = producer.push(EngineCommand::SetPlaying { playing: false });
+                return Err(format!("Unsupported sample format: {other:?}"));
+            }
+        }?;
+
+        stream
+            .play()
+            .map_err(|e| format!("Failed to start audio stream: {e}"))?;
+
+        Ok(Self {
+            producer: Mutex::new(producer),
+            telemetry,
+            sample_rate,
+            _stream: Some(stream),
+        })
+    }
+
+    pub fn push_command(&self, cmd: EngineCommand) -> Result<(), String> {
+        let mut guard = self
+            .producer
+            .lock()
+            .map_err(|_| "Command producer lock poisoned".to_string())?;
+        guard
+            .push(cmd)
+            .map_err(|_| "Audio command ring buffer full".to_string())
+    }
+
+    pub fn telemetry(&self) -> TelemetrySnapshot {
+        self.telemetry.load()
+    }
+
+    pub fn sample_rate(&self) -> f32 {
+        self.sample_rate
+    }
+}
+
+fn load_bank_into_engine(engine: &mut SynthEngine, bank: &PatternBank) {
+    for (idx, pattern) in bank.patterns.iter().enumerate() {
+        engine.apply_command(EngineCommand::LoadPattern {
+            index: idx,
+            pattern: Box::new(pattern.clone()),
+        });
+    }
+    engine.apply_command(EngineCommand::SelectPattern {
+        index: bank.active_pattern,
+    });
+}
+
+fn build_stream<T>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    channels: usize,
+    mut engine: SynthEngine,
+    mut consumer: Consumer<EngineCommand>,
+    telemetry: Arc<AtomicTelemetry>,
+    err_fn: impl FnMut(cpal::StreamError) + Send + 'static,
+) -> Result<cpal::Stream, String>
+where
+    T: cpal::SizedSample + cpal::FromSample<f32>,
+{
+    device
+        .build_output_stream(
+            config,
+            move |data: &mut [T], _| {
+                // Drain all pending UI commands without blocking or allocating
+                while let Ok(cmd) = consumer.pop() {
+                    engine.apply_command(cmd);
+                }
+
+                let ch = channels.max(1);
+                for frame in data.chunks_mut(ch) {
+                    let (l, r) = engine.process_frame();
+                    let l_s = T::from_sample(l.clamp(-1.0, 1.0));
+                    let r_s = T::from_sample(r.clamp(-1.0, 1.0));
+                    if ch == 1 {
+                        frame[0] = T::from_sample(((l + r) * 0.5).clamp(-1.0, 1.0));
+                    } else {
+                        frame[0] = l_s;
+                        frame[1] = r_s;
+                        for extra in &mut frame[2..] {
+                            *extra = T::from_sample(0.0);
+                        }
+                    }
+                }
+
+                telemetry.store(engine.telemetry());
+            },
+            err_fn,
+            None,
+        )
+        .map_err(|e| format!("Failed to build audio output stream: {e}"))
+}
