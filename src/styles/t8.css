@@ -1,18 +1,24 @@
 :root {
-  --desk-bg: #111317;
+  --desk-bg: #101215;
   --body-matte: #232528;
-  --body-dark: #17191c;
-  --faceplate: #0e1012;
-  --silk: #e4e7ec;
+  --body-dark: #16181b;
+  --faceplate: #0d0f11;
+  --silk: #e6e9ef;
   --silk-muted: #9aa1ab;
-  --divider: rgba(255, 255, 255, 0.34);
-  --tr-orange: #ff7b1c;
-  --tr-orange-glow: rgba(255, 118, 24, 0.72);
-  --shell-orange-top: #ff7814;
-  --shell-orange-mid: #f25e04;
-  --shell-orange-bot: #c94600;
+  --divider: rgba(235, 240, 248, 0.36);
+  --tr-orange: #ff7a1c;
+  --tr-orange-glow: rgba(255, 118, 24, 0.78);
+  --shell-orange-top: #ff7c18;
+  --shell-orange-mid: #f35e04;
+  --shell-orange-bot: #c24200;
   --tr-red: #ff2544;
   --tr-green: #16d668;
+  --ca-red: rgba(255, 50, 75, 0.42);
+  --ca-cyan: rgba(45, 225, 255, 0.42);
+  /* Fine bead-blasted matte ABS polymer micro-grain (inline SVG fractalNoise) */
+  --abs-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.92' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.22'/%3E%3C/svg%3E");
+  /* Finer satin polycarbonate grain for the recessed black faceplate */
+  --panel-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='p'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.35' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23p)' opacity='0.14'/%3E%3C/svg%3E");
   --font-silk: "Inter", "DIN Alternate", "Helvetica Neue", Arial, sans-serif;
   --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
 }
@@ -29,21 +35,35 @@ body,
   padding: 0;
   min-height: 100vh;
   background:
-    radial-gradient(ellipse at 50% 42%, #2c3037 0%, #171a1f 52%, #0c0d10 100%);
+    radial-gradient(ellipse at 50% 34%, #2d3139 0%, #171a1f 52%, #090b0d 100%);
   color: var(--silk);
   font-family: var(--font-silk);
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
-/* Studio desk container centering the physical 3D T-8 */
+/* Subtle photographic lens vignette & micro film grain over the studio desk */
 .t8-desk {
   min-height: 100vh;
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 10px 20px 18px;
   gap: 8px;
+}
+
+.t8-desk::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 50% 45%, transparent 56%, rgba(0, 0, 0, 0.52) 100%),
+    var(--abs-grain);
+  opacity: 0.35;
+  z-index: 20;
 }
 
 /* Minimal translucent status line above the unit */
@@ -55,7 +75,7 @@ body,
   justify-content: space-between;
   font-family: var(--font-mono);
   font-size: 11px;
-  color: #8f96a0;
+  color: #939aa6;
   padding: 0 8px;
   z-index: 5;
 }
@@ -73,8 +93,8 @@ body,
   gap: 5px;
   padding: 4px 9px;
   border-radius: 5px;
-  border: 1px solid #2e3239;
-  background: rgba(20, 22, 26, 0.92);
+  border: 1px solid #30353d;
+  background: rgba(18, 20, 24, 0.92);
   color: #cdd3dc;
   font-family: var(--font-mono);
   font-size: 10px;
@@ -94,8 +114,8 @@ body,
 }
 
 .t8-desk-select {
-  background: rgba(20, 22, 26, 0.92);
-  border: 1px solid #2e3239;
+  background: rgba(18, 20, 24, 0.92);
+  border: 1px solid #30353d;
   border-radius: 5px;
   color: #cdd3dc;
   font-family: var(--font-mono);
@@ -112,9 +132,9 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
-  perspective: 1450px;
-  perspective-origin: 50% 34%;
-  padding: 4px 0 18px;
+  perspective: 1380px;
+  perspective-origin: 50% 30%;
+  padding: 6px 0 22px;
 }
 
 .t8-rig {
@@ -124,82 +144,117 @@ body,
   transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-/* Authentic diagonal 3/4-front elevated desk camera angle (exact photo match!) */
+/* Exact diagonal camera tilt matching the studio product photo */
 .t8-stage.is-3d .t8-rig {
-  transform: rotateX(21deg) translateY(-4px);
+  transform: rotateX(23deg) translateY(-4px);
 }
 
 .t8-stage.is-flat .t8-rig {
   transform: rotateX(0deg);
 }
 
-/* Soft desk contact ambient occlusion shadow underneath the orange chassis */
+/* Desk contact shadow + subtle warm orange bounce reflection on the desk! */
 .t8-desk-shadow {
   position: absolute;
-  left: 3.5%;
-  right: 3.5%;
-  bottom: -36px;
-  height: 44px;
+  left: 2%;
+  right: 2%;
+  bottom: -44px;
+  height: 54px;
   border-radius: 50%;
-  background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.45) 55%, transparent 78%);
-  filter: blur(10px);
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(255, 108, 18, 0.24) 0%, rgba(0, 0, 0, 0.88) 42%, rgba(0, 0, 0, 0.5) 66%, transparent 84%);
+  filter: blur(11px);
   pointer-events: none;
   z-index: 0;
 }
 
 /* ================================================================
-   REALISTIC ROLAND AIRA COMPACT T-8 UPPER MATTE-BLACK DECK
+   MATTE TEXTURED ABS UPPER DECK WITH STUDIO SOFTBOX & CA RIM
    ================================================================ */
 .t8-hardware {
   width: 100%;
   position: relative;
   z-index: 2;
-  border-radius: 24px 24px 18px 18px;
-  padding: 15px 24px 18px;
+  border-radius: 26px 26px 18px 18px;
+  padding: 15px 25px 24px;
+  /* Layered matte ABS grain + studio overhead softbox reflection */
   background:
-    radial-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 0) 0 0 / 4px 4px,
-    linear-gradient(180deg, #32353a 0%, #24272b 8%, #1c1e22 86%, #141619 100%);
-  border: 1.5px solid #353941;
-  border-bottom: 2px solid #0b0c0e;
+    var(--abs-grain),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.015) 36%, transparent 60%),
+    linear-gradient(180deg, #35383e 0%, #24272c 6%, #1c1e22 83%, #2a2d33 94%, #15171a 100%);
+  border: 1.5px solid #393e46;
+  border-bottom: 2.5px solid #0b0c0e;
+  /* Subtle optical chromatic aberration micro-fringe on the outer chassis edges */
   box-shadow:
-    inset 0 2px 1.5px rgba(255, 255, 255, 0.2),
-    inset 0 -3px 6px rgba(0, 0, 0, 0.8),
-    inset 2px 0 3px rgba(255, 255, 255, 0.06),
-    inset -2px 0 3px rgba(255, 255, 255, 0.06);
+    -1px 0 1px rgba(45, 225, 255, 0.14),
+    1px 0 1px rgba(255, 50, 75, 0.14),
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.22),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.82),
+    inset 3px 0 4px rgba(255, 255, 255, 0.05),
+    inset -3px 0 4px rgba(255, 255, 255, 0.05);
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-/* Iconic Roland AIRA Compact T-8 BRIGHT ORANGE LOWER CHASSIS BASE! */
+/* Satin light catch along the chamfered front lip right above the orange base */
+.t8-hardware::after {
+  content: "";
+  position: absolute;
+  left: 24px;
+  right: 24px;
+  bottom: 5px;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.18) 15%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(255, 255, 255, 0.18) 85%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+/* Iconic Roland AIRA Compact T-8 TEXTURED VIBRANT ORANGE LOWER SHELL */
 .t8-orange-base {
   position: relative;
   z-index: 1;
   width: 97.6%;
-  margin: -10px auto 0;
-  height: 30px;
-  border-radius: 0 0 22px 22px;
-  background: linear-gradient(
-    180deg,
-    #d65100 0%,
-    var(--shell-orange-top) 16%,
-    var(--shell-orange-mid) 68%,
-    var(--shell-orange-bot) 100%
-  );
+  margin: -11px auto 0;
+  height: 34px;
+  border-radius: 0 0 24px 24px;
+  background:
+    var(--abs-grain),
+    linear-gradient(
+      90deg,
+      rgba(255, 198, 120, 0.16) 0%,
+      transparent 12%,
+      rgba(255, 210, 145, 0.12) 48%,
+      transparent 88%,
+      rgba(120, 34, 0, 0.25) 100%
+    ),
+    linear-gradient(
+      180deg,
+      #cf4b00 0%,
+      var(--shell-orange-top) 15%,
+      var(--shell-orange-mid) 68%,
+      var(--shell-orange-bot) 100%
+    );
   box-shadow:
-    inset 0 3px 5px rgba(0, 0, 0, 0.42),
-    inset 0 -2px 4px rgba(120, 32, 0, 0.65),
-    inset 14px 0 18px -12px rgba(255, 196, 130, 0.35),
-    inset -14px 0 18px -12px rgba(255, 196, 130, 0.35),
-    0 14px 28px rgba(0, 0, 0, 0.72);
-  /* Subtle tapered trapezoid sides matching the real T-8 bottom shell */
-  clip-path: polygon(0% 0%, 100% 0%, 98.4% 100%, 1.6% 100%);
+    -1px 1px 2px rgba(45, 225, 255, 0.12),
+    1px 1px 2px rgba(255, 65, 20, 0.25),
+    inset 0 3px 6px rgba(0, 0, 0, 0.48),
+    inset 0 -2px 5px rgba(105, 26, 0, 0.72),
+    0 18px 34px rgba(0, 0, 0, 0.78);
+  clip-path: polygon(0% 0%, 100% 0%, 98.2% 100%, 1.8% 100%);
   transition: height 0.28s ease, opacity 0.28s ease;
 }
 
 .t8-stage.is-flat .t8-orange-base {
   height: 8px;
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 /* ================================================================
@@ -228,31 +283,35 @@ body,
 .t8-roland-glyph {
   width: 24px;
   height: 18px;
-  border: 2px solid #e7eaef;
+  border: 2px solid #eceff5;
   border-radius: 3px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 11px;
   font-weight: 900;
-  color: #e7eaef;
+  color: #eceff5;
   line-height: 1;
+  box-shadow: -0.6px 0 0 var(--ca-cyan), 0.6px 0 0 var(--ca-red);
 }
 
 .t8-roland-word {
   font-size: 21px;
   font-weight: 800;
   letter-spacing: 0.03em;
-  color: #eceff4;
+  color: #eef1f6;
   line-height: 1;
+  /* Delicate macro-lens chromatic aberration on bright white silkscreen */
+  text-shadow: -0.65px 0 0 var(--ca-cyan), 0.65px 0 0 var(--ca-red);
 }
 
 .t8-model-name {
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.06em;
-  color: #dde2e8;
+  color: #dfe4ec;
   margin-top: 2px;
+  text-shadow: -0.45px 0 0 var(--ca-cyan), 0.45px 0 0 var(--ca-red);
 }
 
 .t8-charge-indicator {
@@ -267,9 +326,12 @@ body,
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #55ff9a 0%, #10b857 65%, #074722 100%);
-  border: 1.5px solid #121417;
-  box-shadow: 0 0 8px rgba(22, 214, 104, 0.65);
+  background: radial-gradient(circle at 35% 35%, #75ffad 0%, #10b857 65%, #074722 100%);
+  border: 1.5px solid #101215;
+  box-shadow:
+    0 0 8px rgba(22, 214, 104, 0.7),
+    -0.6px 0 1px rgba(45, 225, 255, 0.35),
+    0.6px 0 1px rgba(255, 50, 75, 0.35);
 }
 
 .t8-charge-label {
@@ -279,7 +341,7 @@ body,
   color: #cfd5de;
 }
 
-/* Realistic 3.5mm TRS Recessed Audio/Sync Jacks */
+/* Realistic Metallic-Collar 3.5mm TRS Recessed Audio/Sync Jacks */
 .t8-jacks-bank {
   display: flex;
   align-items: flex-start;
@@ -300,14 +362,15 @@ body,
 }
 
 .t8-trs-jack {
-  width: 32px;
+  width: 33px;
   height: 30px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 28%, #484d55 0%, #1d2024 55%, #08090b 100%);
-  border: 2px solid #101215;
+  background:
+    conic-gradient(from 40deg, #565c66, #1c1f24, #494e57, #14161a, #565c66);
+  border: 2px solid #0e1013;
   box-shadow:
-    inset 0 2px 4px rgba(255, 255, 255, 0.18),
-    0 3px 6px rgba(0, 0, 0, 0.8);
+    inset 0 2px 3px rgba(255, 255, 255, 0.22),
+    0 3px 7px rgba(0, 0, 0, 0.88);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -317,8 +380,8 @@ body,
   width: 15px;
   height: 14px;
   border-radius: 50%;
-  background: radial-gradient(circle at 45% 40%, #020203 55%, #2b2f35 100%);
-  box-shadow: inset 0 2px 5px #000;
+  background: radial-gradient(circle at 46% 36%, #010102 52%, #3a404a 92%, #111316 100%);
+  box-shadow: inset 0 3px 6px #000;
 }
 
 .t8-jack-caption {
@@ -343,16 +406,19 @@ body,
 }
 
 /* ================================================================
-   RECESSED JET-BLACK INNER FACEPLATE
+   RECESSED SATIN-BLACK POLYCARBONATE INNER FACEPLATE
    ================================================================ */
 .t8-faceplate {
-  background: linear-gradient(180deg, #0d0f11 0%, #08090b 100%);
+  background:
+    var(--panel-grain),
+    linear-gradient(160deg, rgba(255, 255, 255, 0.035) 0%, transparent 45%),
+    linear-gradient(180deg, #0e1013 0%, #090a0c 100%);
   border-radius: 8px;
-  border: 1.5px solid #111316;
+  border: 1.5px solid #101215;
   box-shadow:
-    inset 0 4px 12px rgba(0, 0, 0, 0.95),
-    0 1px 0 rgba(255, 255, 255, 0.12);
-  padding: 18px 16px 12px;
+    inset 0 5px 14px rgba(0, 0, 0, 0.96),
+    0 1.5px 0 rgba(255, 255, 255, 0.14);
+  padding: 20px 16px 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -373,7 +439,7 @@ body,
   align-items: center;
   justify-content: space-between;
   padding: 6px 8px 6px;
-  gap: 12px;
+  gap: 13px;
   position: relative;
 }
 
@@ -385,6 +451,7 @@ body,
   bottom: 4px;
   width: 1px;
   background: var(--divider);
+  box-shadow: -0.5px 0 0 rgba(45, 225, 255, 0.14), 0.5px 0 0 rgba(255, 50, 75, 0.14);
 }
 
 .t8-col-transport {
@@ -393,20 +460,35 @@ body,
   gap: 12px;
 }
 
-/* 4-Digit Glowing Red 7-Segment Display */
+/* 4-Digit Glowing Red 7-Segment Display with Smoked Acrylic Glass Glare & Optical CA */
 .t8-seg-window {
   width: 100%;
   height: 54px;
-  background: linear-gradient(180deg, #080406 0%, #14080d 100%);
-  border: 1px solid #26292e;
+  background:
+    radial-gradient(ellipse at 50% 50%, #1c090e 0%, #080406 85%);
+  border: 1px solid #282c33;
   border-radius: 5px;
-  box-shadow: inset 0 4px 14px rgba(0, 0, 0, 0.96);
+  box-shadow:
+    inset 0 4px 14px rgba(0, 0, 0, 0.96),
+    0 1px 0 rgba(255, 255, 255, 0.08);
   position: relative;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   padding: 0 10px;
   overflow: hidden;
+}
+
+.t8-seg-glare {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    148deg,
+    rgba(255, 255, 255, 0.1) 0%,
+    rgba(255, 255, 255, 0.03) 34%,
+    transparent 36%
+  );
+  pointer-events: none;
 }
 
 .t8-seg-ghost,
@@ -420,16 +502,19 @@ body,
 }
 
 .t8-seg-ghost {
-  color: rgba(255, 37, 68, 0.11);
+  color: rgba(255, 42, 72, 0.12);
 }
 
 .t8-seg-value {
   position: absolute;
   right: 10px;
-  color: #ff1e42;
+  color: #ff2246;
+  /* Genuine macro-lens optical chromatic dispersion around bright crimson LEDs */
   text-shadow:
-    0 0 12px rgba(255, 30, 66, 0.9),
-    0 0 3px rgba(255, 145, 160, 0.95);
+    -0.85px 0 0 rgba(45, 210, 255, 0.35),
+    0.85px 0 0 rgba(255, 25, 55, 0.65),
+    0 0 14px rgba(255, 30, 66, 0.92),
+    0 0 3px rgba(255, 165, 178, 0.95);
 }
 
 .t8-transport-2x2 {
@@ -492,7 +577,7 @@ body,
 }
 
 /* ================================================================
-   TRUE 3D PROTRUDING CYLINDRICAL ROLAND T-8 KNOBS!
+   TALL FLUTED 3D PROTRUDING CYLINDRICAL ROLAND T-8 KNOBS!
    ================================================================ */
 .t8k-wrap {
   display: flex;
@@ -511,114 +596,127 @@ body,
 
 .t8k-pot3d--halo {
   width: 48px;
-  height: 44px;
+  height: 46px;
 }
 
 .t8k-pot3d--mini {
   width: 38px;
-  height: 36px;
+  height: 38px;
 }
 
 /* Base colored halo ring flush on the faceplate */
 .t8k-collar {
   position: absolute;
-  bottom: 1px;
+  bottom: 0;
   left: 50%;
   transform: translateX(-50%);
   border-radius: 50%;
-  background: #090a0c;
+  background: #08090b;
 }
 
 .t8k-collar--halo {
   width: 46px;
-  height: 36px;
-  border: 4.5px solid #e6e9ee;
+  height: 34px;
+  border: 4.5px solid #eceff4;
 }
 
 .t8k-collar--mini {
   width: 34px;
-  height: 26px;
+  height: 24px;
   border: 2px solid #2b2f36;
   box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.14);
 }
 
-/* Soft studio shadow cast onto the faceplate behind/below the cylinder */
+/* Directional studio softbox cast shadow behind/right of each knob stalk */
 .t8k-cast-shadow {
   position: absolute;
-  bottom: -2px;
-  left: 52%;
+  bottom: -4px;
+  left: 55%;
   transform: translateX(-50%);
-  width: 82%;
-  height: 14px;
+  width: 90%;
+  height: 15px;
   border-radius: 50%;
-  background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.92) 0%, transparent 72%);
+  background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.96) 0%, transparent 74%);
   pointer-events: none;
 }
 
-/* Protruding vertical black cylindrical shaft (rises UP toward the viewer!) */
+/* Tall protruding fluted vertical cylindrical barrel (matches photo's tall stalks!) */
 .t8k-barrel {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  border-radius: 14px / 8px;
-  background: linear-gradient(
-    90deg,
-    #0a0b0d 0%,
-    #25292f 18%,
-    #3d434c 30%,
-    #191c20 52%,
-    #0e1013 72%,
-    #2b3037 88%,
-    #090a0c 100%
-  );
-  border-left: 1px solid rgba(255, 255, 255, 0.12);
-  border-right: 1px solid rgba(0, 0, 0, 0.85);
-  box-shadow: inset 0 -4px 6px rgba(0, 0, 0, 0.85);
+  border-radius: 14px / 7px;
+  /* Realistic micro-fluted cylindrical vertical ribbing + studio rim light */
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.065) 0px,
+      rgba(255, 255, 255, 0.065) 1.5px,
+      rgba(0, 0, 0, 0.42) 1.5px,
+      rgba(0, 0, 0, 0.42) 3.5px
+    ),
+    linear-gradient(
+      90deg,
+      #060708 0%,
+      #23272e 16%,
+      #424852 28%,
+      #1a1d22 48%,
+      #0b0d10 72%,
+      #2d323a 88%,
+      #070809 100%
+    );
+  border-left: 1px solid rgba(255, 255, 255, 0.14);
+  border-right: 1px solid rgba(0, 0, 0, 0.9);
+  box-shadow:
+    inset 0 -5px 8px rgba(0, 0, 0, 0.9),
+    -0.5px 0 0 rgba(45, 225, 255, 0.12),
+    0.5px 0 0 rgba(255, 50, 75, 0.12);
   pointer-events: none;
   transition: height 0.25s ease, bottom 0.25s ease;
 }
 
 .t8k-barrel--halo {
-  width: 28px;
-  height: 28px;
-  bottom: 8px;
+  width: 26px;
+  height: 36px;
+  bottom: 7px;
 }
 
 .t8k-barrel--mini {
-  width: 24px;
-  height: 24px;
+  width: 23px;
+  height: 32px;
   bottom: 5px;
 }
 
-/* Circular chamfered top cap perched on top of the 3D shaft */
+/* Circular chamfered top cap perched at the top of the tall cylinder */
 .t8k-topcap {
   position: absolute;
   left: 50%;
-  margin-left: -14px;
   border-radius: 50%;
-  background: radial-gradient(circle at 38% 30%, #3d424a 0%, #1c1f24 62%, #0e1013 100%);
-  border: 1.5px solid #484e57;
+  background:
+    var(--panel-grain),
+    radial-gradient(circle at 36% 28%, #424852 0%, #1d2025 60%, #0d0f12 100%);
+  border: 1.5px solid #4e5560;
   box-shadow:
-    inset 0 1.5px 2px rgba(255, 255, 255, 0.25),
-    0 2px 3px rgba(0, 0, 0, 0.8);
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.3),
+    0 2px 4px rgba(0, 0, 0, 0.88);
   transition: top 0.25s ease;
 }
 
 .t8k-topcap--halo {
-  width: 28px;
-  height: 24px;
-  margin-left: -14px;
-  top: -8px;
+  width: 26px;
+  height: 21px;
+  margin-left: -13px;
+  top: -14px;
 }
 
 .t8k-topcap--mini {
-  width: 24px;
-  height: 20px;
-  margin-left: -12px;
-  top: -5px;
+  width: 23px;
+  height: 19px;
+  margin-left: -11.5px;
+  top: -12px;
 }
 
-/* Flat view collapses the barrel extrusion cleanly back to top-down */
+/* Flat TOP VIEW collapses the barrel extrusion smoothly */
 .t8-stage.is-flat .t8k-collar--halo {
   height: 46px;
 }
@@ -630,12 +728,12 @@ body,
   opacity: 0;
 }
 .t8-stage.is-flat .t8k-topcap--halo {
-  height: 28px;
-  top: 7px;
+  height: 26px;
+  top: 10px;
 }
 .t8-stage.is-flat .t8k-topcap--mini {
-  height: 24px;
-  top: 5px;
+  height: 23px;
+  top: 7px;
 }
 
 .t8k-pointer {
@@ -646,27 +744,27 @@ body,
   width: 2.5px;
   height: 8px;
   border-radius: 1.5px;
-  background: #f0f4fa;
-  box-shadow: 0 0 3px rgba(255, 255, 255, 0.7);
+  background: #f4f7fc;
+  box-shadow: 0 0 3px rgba(255, 255, 255, 0.78);
 }
 
-/* Big protruding 3D TEMPO / VALUE cylinder encoder */
+/* Big protruding 3D TEMPO / VALUE smooth matte encoder */
 .t8k-encoder-3d {
   width: 54px;
-  height: 50px;
+  height: 52px;
   position: relative;
   cursor: ns-resize;
 }
 
 .t8k-encoder-shadow {
   position: absolute;
-  bottom: -2px;
-  left: 50%;
+  bottom: -4px;
+  left: 54%;
   transform: translateX(-50%);
-  width: 54px;
-  height: 20px;
+  width: 58px;
+  height: 22px;
   border-radius: 50%;
-  background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.95) 0%, transparent 74%);
+  background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.96) 0%, transparent 74%);
 }
 
 .t8k-encoder-barrel {
@@ -675,35 +773,37 @@ body,
   left: 50%;
   transform: translateX(-50%);
   width: 46px;
-  height: 36px;
-  border-radius: 23px / 11px;
+  height: 42px;
+  border-radius: 23px / 10px;
   background: linear-gradient(
     90deg,
-    #08090b 0%,
-    #24282e 20%,
-    #3b4048 34%,
+    #060708 0%,
+    #252930 18%,
+    #424852 32%,
     #181b1f 55%,
-    #0c0e11 76%,
-    #282c32 90%,
-    #07080a 100%
+    #0b0d10 76%,
+    #2b3038 90%,
+    #060708 100%
   );
-  box-shadow: inset 0 -4px 7px rgba(0, 0, 0, 0.88);
+  box-shadow: inset 0 -5px 8px rgba(0, 0, 0, 0.9);
   transition: height 0.25s ease;
 }
 
 .t8k-encoder-top {
   position: absolute;
-  top: -6px;
+  top: -12px;
   left: 50%;
   margin-left: -23px;
   width: 46px;
-  height: 38px;
+  height: 36px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 28%, #3c414a 0%, #1b1e23 64%, #0f1114 100%);
-  border: 2px solid #525863;
+  background:
+    var(--panel-grain),
+    radial-gradient(circle at 35% 28%, #424852 0%, #1b1e23 64%, #0e1013 100%);
+  border: 2px solid #565d68;
   box-shadow:
-    inset 0 2px 3px rgba(255, 255, 255, 0.22),
-    0 2px 5px rgba(0, 0, 0, 0.85);
+    inset 0 2px 3px rgba(255, 255, 255, 0.28),
+    0 2px 5px rgba(0, 0, 0, 0.88);
   transition: top 0.25s ease;
 }
 
@@ -724,20 +824,22 @@ body,
   width: 4.5px;
   height: 4.5px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.45);
 }
 
 /* Raised 3D Circular DECAY Dial (Under BD and SD) */
 .t8k-decay-dial {
   width: 46px;
-  height: 42px;
+  height: 40px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 28%, #2e3239 0%, #191b1f 64%, #0f1114 100%);
-  border: 1.5px solid #353a43;
+  background:
+    var(--panel-grain),
+    radial-gradient(circle at 35% 28%, #31363e 0%, #191b1f 64%, #0f1114 100%);
+  border: 1.5px solid #383e47;
   box-shadow:
-    0 6px 0 #090a0c,
-    0 8px 12px rgba(0, 0, 0, 0.9),
-    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.18);
+    0 7px 0 #090a0c,
+    0 10px 14px rgba(0, 0, 0, 0.92),
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.2);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -758,7 +860,7 @@ body,
   border-radius: 2px;
   background: var(--tr-orange);
   margin: 0 auto;
-  box-shadow: 0 0 5px var(--tr-orange-glow);
+  box-shadow: 0 0 6px var(--tr-orange-glow);
 }
 
 .t8k-decay-text {
@@ -766,7 +868,10 @@ body,
   font-weight: 800;
   letter-spacing: 0.04em;
   color: var(--tr-orange);
-  text-shadow: 0 0 8px rgba(255, 123, 28, 0.48);
+  text-shadow:
+    -0.45px 0 0 rgba(45, 225, 255, 0.25),
+    0.45px 0 0 rgba(255, 55, 30, 0.45),
+    0 0 8px rgba(255, 123, 28, 0.55);
 }
 
 /* Iconic Roland 2 White Min/Max Dots under each knob */
@@ -781,18 +886,19 @@ body,
   width: 2.5px;
   height: 2.5px;
   border-radius: 50%;
-  background: #d8dde5;
-  opacity: 0.85;
+  background: #dde2ea;
+  opacity: 0.88;
 }
 
 .t8k-label {
   font-size: 9.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
-  color: #e2e6ec;
+  color: #e4e8ee;
   text-transform: uppercase;
   line-height: 1.1;
   text-align: center;
+  text-shadow: -0.4px 0 0 rgba(45, 225, 255, 0.2), 0.4px 0 0 rgba(255, 50, 75, 0.2);
 }
 
 .t8k-label--wide {
@@ -807,9 +913,11 @@ body,
   width: 58px;
   height: 32px;
   border-radius: 5px;
-  border: 1px solid #323740;
-  background: linear-gradient(180deg, #2b2f36 0%, #1c1f24 58%, #14161a 100%);
-  color: #69717d;
+  border: 1px solid #353b44;
+  background:
+    var(--panel-grain),
+    linear-gradient(180deg, #2d323a 0%, #1c1f25 58%, #14161a 100%);
+  color: #6b7380;
   font-family: var(--font-silk);
   font-size: 9px;
   font-weight: 800;
@@ -825,14 +933,13 @@ body,
   position: relative;
   z-index: 1;
   box-shadow:
-    0 5px 0 #0a0b0d,
-    0 7px 10px rgba(0, 0, 0, 0.9),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.16),
+    0 6px 0 #090a0c,
+    0 9px 12px rgba(0, 0, 0, 0.92),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.18),
     inset 0 -1px 2px rgba(0, 0, 0, 0.65);
   transition: transform 0.05s ease, box-shadow 0.08s ease, color 0.1s ease, background 0.1s ease, border-color 0.1s ease;
 }
 
-/* Built-in horizontal LED bar at top edge of every backlit hardware button */
 .t8-btn-led {
   position: absolute;
   top: 3px;
@@ -853,44 +960,49 @@ body,
 .t8-rubber-btn:active {
   transform: translateY(3px);
   box-shadow:
-    0 2px 0 #0a0b0d,
+    0 2px 0 #090a0c,
     0 3px 5px rgba(0, 0, 0, 0.9),
     inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 .t8-rubber-btn.is-outlined {
   box-shadow:
-    0 5px 0 #0a0b0d,
-    0 7px 10px rgba(0, 0, 0, 0.9),
-    inset 0 0 0 1.2px rgba(255, 255, 255, 0.52);
+    0 6px 0 #090a0c,
+    0 9px 12px rgba(0, 0, 0, 0.92),
+    inset 0 0 0 1.2px rgba(255, 255, 255, 0.54);
 }
 
-/* Instrument has active steps in the pattern (ON / ARMED steady backlit glow) */
+/* Active in pattern (steady backlit glow) */
 .t8-rubber-btn.is-armed {
-  color: #f79d4e;
-  border-color: rgba(255, 128, 32, 0.45);
-  background: radial-gradient(ellipse at 50% 45%, rgba(255, 118, 24, 0.2) 0%, #1d1a18 68%, #151414 100%);
-  text-shadow: 0 0 8px rgba(255, 123, 28, 0.65);
+  color: #f8a152;
+  border-color: rgba(255, 128, 32, 0.48);
+  background: radial-gradient(ellipse at 50% 45%, rgba(255, 118, 24, 0.22) 0%, #1d1a18 68%, #151414 100%);
+  text-shadow:
+    -0.45px 0 0 rgba(45, 225, 255, 0.22),
+    0.45px 0 0 rgba(255, 60, 20, 0.4),
+    0 0 8px rgba(255, 123, 28, 0.7);
 }
 
 .t8-rubber-btn.is-armed .t8-btn-led {
   background: #ff8c2e;
-  box-shadow: 0 0 7px rgba(255, 123, 28, 0.85);
+  box-shadow: 0 0 7px rgba(255, 123, 28, 0.9);
 }
 
-/* Currently selected / active backlit button (UNMISTAKABLE glowing Roland orange!) */
+/* Selected / Editing (strong backlit Roland orange!) */
 .t8-rubber-btn.is-lit-orange {
-  color: #ffd5a6;
-  border-color: #ff8a2b;
-  background: radial-gradient(ellipse at 50% 42%, rgba(255, 130, 30, 0.48) 0%, rgba(168, 62, 10, 0.42) 60%, #24160e 100%);
+  color: #ffd7ab;
+  border-color: #ff8e32;
+  background: radial-gradient(ellipse at 50% 42%, rgba(255, 134, 34, 0.52) 0%, rgba(168, 62, 10, 0.44) 60%, #24160e 100%);
   text-shadow:
+    -0.55px 0 0 rgba(45, 225, 255, 0.28),
+    0.55px 0 0 rgba(255, 50, 25, 0.55),
     0 0 10px rgba(255, 150, 48, 0.95),
-    0 0 3px rgba(255, 224, 180, 0.85);
+    0 0 3px rgba(255, 224, 180, 0.88);
   box-shadow:
-    0 5px 0 #471c06,
-    0 0 16px rgba(255, 122, 24, 0.55),
-    0 7px 10px rgba(0, 0, 0, 0.9),
-    inset 0 1.5px 4px rgba(255, 210, 155, 0.55);
+    0 6px 0 #471c06,
+    0 0 18px rgba(255, 122, 24, 0.58),
+    0 9px 12px rgba(0, 0, 0, 0.92),
+    inset 0 1.5px 4px rgba(255, 210, 155, 0.58);
 }
 
 .t8-rubber-btn.is-lit-orange .t8-btn-led {
@@ -898,17 +1010,21 @@ body,
   box-shadow: 0 0 10px #ff8c2e, 0 0 4px #ffffff;
 }
 
-/* Live beat hit flash while sequencer plays or pad is tapped */
+/* Live beat hit pulse */
 .t8-rubber-btn.is-hitting {
   color: #ffffff;
-  border-color: #ffc880;
-  background: radial-gradient(ellipse at 50% 45%, rgba(255, 175, 78, 0.72) 0%, rgba(235, 95, 16, 0.58) 65%, #381808 100%);
-  text-shadow: 0 0 12px #ffffff, 0 0 6px #ffae42;
+  border-color: #ffcf8c;
+  background: radial-gradient(ellipse at 50% 45%, rgba(255, 178, 82, 0.76) 0%, rgba(235, 95, 16, 0.6) 65%, #381808 100%);
+  text-shadow:
+    -0.7px 0 0 rgba(45, 225, 255, 0.4),
+    0.7px 0 0 rgba(255, 65, 30, 0.65),
+    0 0 12px #ffffff,
+    0 0 6px #ffae42;
   box-shadow:
-    0 5px 0 #5c2408,
-    0 0 22px rgba(255, 145, 40, 0.85),
-    0 7px 10px rgba(0, 0, 0, 0.9),
-    inset 0 1.5px 6px rgba(255, 244, 220, 0.85);
+    0 6px 0 #5c2408,
+    0 0 24px rgba(255, 145, 40, 0.88),
+    0 9px 12px rgba(0, 0, 0, 0.92),
+    inset 0 1.5px 6px rgba(255, 244, 220, 0.88);
 }
 
 .t8-rubber-btn.is-hitting .t8-btn-led {
@@ -919,13 +1035,13 @@ body,
 .t8-rubber-btn.is-lit-green {
   color: #9effc4;
   border-color: #1ee06e;
-  background: radial-gradient(ellipse at 50% 45%, rgba(30, 224, 110, 0.36) 0%, #102619 72%, #0c1711 100%);
-  text-shadow: 0 0 10px rgba(45, 240, 124, 0.9);
+  background: radial-gradient(ellipse at 50% 45%, rgba(30, 224, 110, 0.38) 0%, #102619 72%, #0c1711 100%);
+  text-shadow: 0 0 10px rgba(45, 240, 124, 0.92);
   box-shadow:
-    0 5px 0 #072b16,
-    0 0 16px rgba(30, 224, 110, 0.52),
-    0 7px 10px rgba(0, 0, 0, 0.9),
-    inset 0 1.5px 4px rgba(160, 255, 200, 0.45);
+    0 6px 0 #072b16,
+    0 0 18px rgba(30, 224, 110, 0.56),
+    0 9px 12px rgba(0, 0, 0, 0.92),
+    inset 0 1.5px 4px rgba(160, 255, 200, 0.48);
 }
 
 .t8-rubber-btn.is-lit-green .t8-btn-led {
@@ -936,13 +1052,13 @@ body,
 .t8-rubber-btn.is-lit-red {
   color: #ffadb8;
   border-color: #ff3a58;
-  background: radial-gradient(ellipse at 50% 45%, rgba(255, 46, 76, 0.42) 0%, #2a1016 72%, #180a0d 100%);
-  text-shadow: 0 0 10px rgba(255, 58, 88, 0.9);
+  background: radial-gradient(ellipse at 50% 45%, rgba(255, 46, 76, 0.44) 0%, #2a1016 72%, #180a0d 100%);
+  text-shadow: 0 0 10px rgba(255, 58, 88, 0.92);
   box-shadow:
-    0 5px 0 #3d0912,
-    0 0 16px rgba(255, 46, 76, 0.55),
-    0 7px 10px rgba(0, 0, 0, 0.9),
-    inset 0 1.5px 4px rgba(255, 170, 185, 0.45);
+    0 6px 0 #3d0912,
+    0 0 18px rgba(255, 46, 76, 0.58),
+    0 9px 12px rgba(0, 0, 0, 0.92),
+    inset 0 1.5px 4px rgba(255, 170, 185, 0.48);
 }
 
 .t8-rubber-btn.is-lit-red .t8-btn-led {
@@ -969,11 +1085,11 @@ body,
   border-top: 5.5px solid transparent;
   border-bottom: 5.5px solid transparent;
   border-left: 11px solid #1ee06e;
-  filter: drop-shadow(0 0 5px rgba(30, 224, 110, 0.65));
+  filter: drop-shadow(0 0 5px rgba(30, 224, 110, 0.7));
 }
 
 .t8-play-tri.is-playing {
-  border-left-color: #6cffaa;
+  border-left-color: #7affb5;
   filter: drop-shadow(0 0 10px #2df07c);
 }
 
@@ -982,7 +1098,7 @@ body,
   height: 10px;
   border-radius: 50%;
   background: #e82c3e;
-  box-shadow: 0 0 6px rgba(232, 44, 62, 0.65);
+  box-shadow: 0 0 6px rgba(232, 44, 62, 0.7);
 }
 
 .t8-rec-dot.is-rec {
@@ -1003,11 +1119,12 @@ body,
 .t8-stripes span {
   display: block;
   height: 1.5px;
-  background: rgba(226, 232, 240, 0.62);
+  background: rgba(230, 235, 244, 0.65);
+  box-shadow: 0 -0.4px 0 rgba(45, 225, 255, 0.14), 0 0.4px 0 rgba(255, 50, 75, 0.14);
 }
 
 /* ================================================================
-   16 RAISED 3D TRANSLUCENT BACKLIT SILICONE STEP KEYS
+   16 SUBSURFACE-LIT 3D FROSTED SILICONE STEP KEYS (EXACT PHOTO!)
    ================================================================ */
 .t8-keys-row {
   display: grid;
@@ -1025,10 +1142,10 @@ body,
 
 .t8-silicone-key {
   width: 100%;
-  height: 54px;
+  height: 56px;
   border-radius: 5px;
   padding: 4px 2px 3px;
-  border: 1.5px solid #262b32;
+  border: 2px solid #1d2026;
   cursor: pointer;
   display: flex;
   flex-direction: column;
@@ -1036,20 +1153,22 @@ body,
   justify-content: flex-end;
   position: relative;
   overflow: hidden;
-  /* Inactive 3D translucent frosted silicone block */
-  background: linear-gradient(
-    180deg,
-    #d6dae0 0%,
-    #a2a8b2 28%,
-    #525861 58%,
-    #252930 100%
-  );
-  /* 3D raised physical key skirt */
+  /* Real two-zone frosted milky-white upper lens + dark matte legend skirt (exact photo!) */
+  background:
+    var(--panel-grain),
+    linear-gradient(
+      180deg,
+      #e2e6ec 0%,
+      #b7bdc7 26%,
+      #737a85 48%,
+      #272b32 54%,
+      #1a1d22 100%
+    );
   box-shadow:
-    0 6px 0 #14171c,
-    0 8px 10px rgba(0, 0, 0, 0.92),
-    inset 0 2px 2px rgba(255, 255, 255, 0.7),
-    inset 0 -3px 6px rgba(0, 0, 0, 0.78);
+    0 7px 0 #101216,
+    0 10px 12px rgba(0, 0, 0, 0.95),
+    inset 0 2px 2px rgba(255, 255, 255, 0.8),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.82);
   transition: transform 0.04s ease, box-shadow 0.04s ease, filter 0.08s ease;
 }
 
@@ -1057,64 +1176,76 @@ body,
 .t8-silicone-key.is-pressed {
   transform: translateY(3px);
   box-shadow:
-    0 2px 0 #14171c,
-    0 4px 6px rgba(0, 0, 0, 0.9);
+    0 3px 0 #101216,
+    0 5px 7px rgba(0, 0, 0, 0.92);
 }
 
-/* Active step: Luminous TR-808 Warm Amber-Orange 3D Silicone Glow */
+/* Active step: Subsurface glowing TR-808 Warm Amber-Orange Silicone + Optical CA Bloom */
 .t8-silicone-key.is-orange {
-  border-color: #522910;
-  background: linear-gradient(
-    180deg,
-    #ffc278 0%,
-    #ff7c20 34%,
-    #db500c 66%,
-    #612208 100%
-  );
+  border-color: #4a230d;
+  background:
+    var(--panel-grain),
+    linear-gradient(
+      180deg,
+      #ffd294 0%,
+      #ff8624 30%,
+      #e6560c 50%,
+      #421a08 56%,
+      #241007 100%
+    );
   box-shadow:
-    0 6px 0 #6e2908,
-    0 0 16px rgba(255, 118, 24, 0.6),
-    0 8px 10px rgba(0, 0, 0, 0.9),
-    inset 0 2px 4px rgba(255, 236, 200, 0.9),
-    inset 0 -3px 6px rgba(80, 20, 0, 0.7);
+    0 7px 0 #592006,
+    -1px 0 3px rgba(45, 225, 255, 0.22),
+    1px 0 3px rgba(255, 45, 30, 0.35),
+    0 0 18px rgba(255, 118, 24, 0.65),
+    0 10px 12px rgba(0, 0, 0, 0.92),
+    inset 0 2px 4px rgba(255, 242, 212, 0.95);
 }
 
-/* Accented step: Intense Red-Orange 3D Glow */
+/* Accented step: Intense Crimson-Orange Subsurface Glow */
 .t8-silicone-key.is-accent {
-  border-color: #63181c;
-  background: linear-gradient(
-    180deg,
-    #ffa07c 0%,
-    #ff4524 35%,
-    #cc1f14 68%,
-    #570c0c 100%
-  );
+  border-color: #5e1518;
+  background:
+    var(--panel-grain),
+    linear-gradient(
+      180deg,
+      #ffb190 0%,
+      #ff4c24 30%,
+      #cf1e14 52%,
+      #450c0b 58%,
+      #26090a 100%
+    );
   box-shadow:
-    0 6px 0 #59110c,
-    0 0 20px rgba(255, 58, 30, 0.78),
-    0 8px 10px rgba(0, 0, 0, 0.9),
-    inset 0 2px 4px rgba(255, 226, 212, 0.92);
+    0 7px 0 #4d0d0a,
+    -1px 0 4px rgba(45, 225, 255, 0.25),
+    1px 0 4px rgba(255, 30, 40, 0.45),
+    0 0 22px rgba(255, 58, 30, 0.82),
+    0 10px 12px rgba(0, 0, 0, 0.92),
+    inset 0 2px 4px rgba(255, 232, 220, 0.95);
 }
 
-/* Playhead: Intense White-Amber Flash */
+/* Playhead: Crisp White-Amber Flash */
 .t8-silicone-key.is-playhead {
   border-color: #ffffff;
   background: linear-gradient(
     180deg,
     #ffffff 0%,
-    #ffe6b3 38%,
-    #ff9436 76%,
-    #8c380a 100%
+    #ffebbf 34%,
+    #ff9838 56%,
+    #662809 64%,
+    #361608 100%
   );
   box-shadow:
-    0 6px 0 #8c3d0c,
-    0 0 22px rgba(255, 218, 145, 0.95),
+    0 7px 0 #783308,
+    -1.2px 0 4px rgba(45, 225, 255, 0.45),
+    1.2px 0 4px rgba(255, 50, 75, 0.45),
+    0 0 24px rgba(255, 222, 155, 0.96),
     0 0 8px #ffffff,
     inset 0 2px 4px #ffffff;
 }
 
 .t8-silicone-key.is-focused {
-  outline: 1.5px solid rgba(255, 255, 255, 0.85);
+  outline: 1.5px solid rgba(255, 255, 255, 0.88);
   outline-offset: 2px;
 }
 
@@ -1124,22 +1255,21 @@ body,
 
 .t8-key-face-note {
   font-family: var(--font-silk);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
   letter-spacing: -0.02em;
   line-height: 1;
-  background: rgba(18, 20, 24, 0.72);
-  color: #d8dee6;
-  padding: 2px 4px;
-  border-radius: 2px;
-  width: 90%;
+  color: #d6dce4;
+  padding: 2px 3px;
+  width: 92%;
   text-align: center;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
 .t8-silicone-key.is-orange .t8-key-face-note,
 .t8-silicone-key.is-accent .t8-key-face-note {
-  background: rgba(48, 16, 4, 0.68);
-  color: #ffe8cc;
+  color: #ffead0;
+  text-shadow: 0 0 6px rgba(255, 140, 40, 0.85);
 }
 
 .t8-key-badge-dot {
@@ -1150,7 +1280,7 @@ body,
   font-size: 7.5px;
   font-weight: 900;
   color: #121417;
-  background: rgba(255, 255, 255, 0.84);
+  background: rgba(255, 255, 255, 0.88);
   border-radius: 2px;
   padding: 0 2px;
 }
@@ -1160,10 +1290,11 @@ body,
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: #d4dae2;
+  color: #d8dee6;
   text-align: center;
   line-height: 1.1;
   white-space: nowrap;
+  text-shadow: -0.35px 0 0 rgba(45, 225, 255, 0.2), 0.35px 0 0 rgba(255, 50, 75, 0.2);
 }
 
 .t8-bracket-row {
@@ -1183,7 +1314,7 @@ body,
   font-size: 8.5px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: #bfc6d0;
+  color: #c6cdd7;
 }
 
 .t8-bracket-span::before,
@@ -1191,15 +1322,16 @@ body,
   content: "";
   flex: 1;
   height: 1px;
-  background: rgba(212, 218, 226, 0.55);
+  background: rgba(212, 218, 226, 0.58);
 }
 
 .t8-bracket-single {
   font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.05em;
-  color: #d4dae2;
+  color: #d8dee6;
   text-align: center;
+  text-shadow: -0.35px 0 0 rgba(45, 225, 255, 0.2), 0.35px 0 0 rgba(255, 50, 75, 0.2);
 }
 
 /* ================================================================
