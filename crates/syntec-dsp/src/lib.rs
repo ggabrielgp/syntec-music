@@ -1,5 +1,7 @@
+pub mod drums;
 pub mod params;
 
+pub use drums::{DrumBusOutput, DrumKit};
 pub use params::*;
 
 /// Real-time audio engine root (expanded incrementally across Slices 1-5).
@@ -9,6 +11,7 @@ pub struct SynthEngine {
     current_step: usize,
     sample_counter: u64,
     bank: PatternBank,
+    drums: DrumKit,
     peak_l: f32,
     peak_r: f32,
 }
@@ -21,6 +24,7 @@ impl SynthEngine {
             current_step: 0,
             sample_counter: 0,
             bank: PatternBank::default(),
+            drums: DrumKit::new(),
             peak_l: 0.0,
             peak_r: 0.0,
         }
@@ -89,8 +93,11 @@ impl SynthEngine {
             EngineCommand::SetFxParams { params } => {
                 self.active_pattern_mut().fx = params;
             }
+            EngineCommand::TriggerDrum { track, velocity, accent } => {
+                let kit = self.active_pattern().kit.clone();
+                self.drums.trigger(track, velocity, accent, &kit);
+            }
             EngineCommand::SetStepLoop { .. }
-            | EngineCommand::TriggerDrum { .. }
             | EngineCommand::TriggerBassNote { .. }
             | EngineCommand::ReleaseBassNote => {}
         }
@@ -100,6 +107,17 @@ impl SynthEngine {
         if self.playing {
             let bpm = self.active_pattern().bpm.max(40.0);
             let samples_per_step = ((60.0 / bpm / 4.0) * self.sample_rate).max(1.0) as u64;
+            if self.sample_counter == 0 {
+                let step = self.current_step;
+                let kit = self.active_pattern().kit.clone();
+                let drum_steps = self.active_pattern().drum_steps;
+                for track in DrumTrack::ALL {
+                    let s = drum_steps[track.index()][step];
+                    if s.active {
+                        self.drums.trigger(track, s.velocity, s.accent, &kit);
+                    }
+                }
+            }
             self.sample_counter += 1;
             if self.sample_counter >= samples_per_step {
                 self.sample_counter = 0;
@@ -107,7 +125,11 @@ impl SynthEngine {
                 self.current_step = (self.current_step + 1) % last;
             }
         }
-        let (l, r) = (0.0_f32, 0.0_f32);
+        let kit = &self.bank.patterns[self.bank.active_pattern].kit;
+        let master = self.bank.patterns[self.bank.active_pattern].fx.master_volume;
+        let drum_out = self.drums.process_frame(kit, self.sample_rate);
+        let l = (drum_out.dry_l * master).tanh();
+        let r = (drum_out.dry_r * master).tanh();
         self.peak_l = (self.peak_l * 0.9995).max(l.abs());
         self.peak_r = (self.peak_r * 0.9995).max(r.abs());
         (l, r)
@@ -144,7 +166,6 @@ mod tests {
         let mut engine = SynthEngine::new(48_000.0);
         engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
         engine.apply_command(EngineCommand::SetPlaying { playing: true });
-        // At 120 BPM, 16th note = 0.125s = 6000 samples at 48kHz
         for _ in 0..6_000 {
             engine.process_frame();
         }
