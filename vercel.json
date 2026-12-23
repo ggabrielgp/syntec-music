@@ -12,7 +12,7 @@
       ]
     },
     {
-      "source": "/t8-worklet.js",
+      "source": "/t8-worklet(.*)\\.js",
       "headers": [
         { "key": "Content-Type", "value": "application/javascript; charset=utf-8" },
         { "key": "Cache-Control", "value": "no-cache" }
@@ -20,6 +20,6 @@
     }
   ],
   "rewrites": [
-    { "source": "/((?!wasm/|assets/|t8-worklet\\.js).*)", "destination": "/index.html" }
+    { "source": "/((?!wasm/|assets/|t8-worklet).*)", "destination": "/index.html" }
   ]
 }

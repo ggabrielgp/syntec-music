@@ -61,7 +61,7 @@ export class WebT8AudioBridge {
 
         const [wasmResp] = await Promise.all([
           fetch("/wasm/syntec_wasm_bg.wasm"),
-          ctx.audioWorklet.addModule("/t8-worklet.js"),
+          ctx.audioWorklet.addModule("/t8-worklet.js?v=2"),
         ]);
         if (!wasmResp.ok) {
           throw new Error(`Failed to fetch WASM DSP module (${wasmResp.status})`);
