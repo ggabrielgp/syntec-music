@@ -14,7 +14,7 @@ Stack: Rust + Tauri v2 + `syntec-dsp` (pure real-time DSP) + `cpal` (WASAPI lock
 ## Tasks
 
 - [x] **T1** (`S1, S2, S6`, inline): Install Rustup + MSVC C++ Build Tools, initialize independent Git repo (`feat/syntec-t8`), scaffold Tauri v2 + `syntec-dsp` Cargo workspace + lock-free `cpal` audio engine — commit: `fa7945c` (Slice 1 boundary recorded: 1,268 authored lines including scaffold)
-- [ ] **T2** (`S4`, inline): Implement 6 real-time TR drum DSP voices (`BD`, `SD`, `TOM`, `HC`, `CH`, `OH` + choke) in `syntec-dsp` with deterministic unit tests — commit: pending
+- [x] **T2** (`S4`, inline): Implement 6 real-time TR drum DSP voices (`BD`, `SD`, `TOM`, `HC`, `CH`, `OH` + choke) in `syntec-dsp` with deterministic unit tests — commit: `455faa5`
 - [ ] **T3** (`S4`, inline): Implement TB-303 acid bass synth DSP (PolyBLEP Saw/Square, resonant diode/ladder filter, Cutoff/Resonance/Decay/EnvMod, Accent, Slide) in `syntec-dsp` with unit tests — commit: pending
 - [ ] **T4** (`S5`, inline): Implement full TR-REC 32-step / 64-pattern sequencer (sub-steps, probability, velocity, slide, step loop, mute, shuffle, last step, KYBD trigger) + JSON persistence with unit tests — commit: pending
 - [ ] **T5** (`S5`, inline): Implement stereo FX Bus (Overdrive, tempo-synced Delay, Reverb, BD-keyed Sidechain) + offline `hound` WAV exporter in `syntec-dsp` with unit tests — commit: pending

@@ -1,6 +1,8 @@
+pub mod bass303;
 pub mod drums;
 pub mod params;
 
+pub use bass303::{Bass303, BassOutput};
 pub use drums::{DrumBusOutput, DrumKit};
 pub use params::*;
 
@@ -12,6 +14,7 @@ pub struct SynthEngine {
     sample_counter: u64,
     bank: PatternBank,
     drums: DrumKit,
+    bass: Bass303,
     peak_l: f32,
     peak_r: f32,
 }
@@ -25,6 +28,7 @@ impl SynthEngine {
             sample_counter: 0,
             bank: PatternBank::default(),
             drums: DrumKit::new(),
+            bass: Bass303::new(),
             peak_l: 0.0,
             peak_r: 0.0,
         }
@@ -97,9 +101,13 @@ impl SynthEngine {
                 let kit = self.active_pattern().kit.clone();
                 self.drums.trigger(track, velocity, accent, &kit);
             }
-            EngineCommand::SetStepLoop { .. }
-            | EngineCommand::TriggerBassNote { .. }
-            | EngineCommand::ReleaseBassNote => {}
+            EngineCommand::TriggerBassNote { note, accent, slide } => {
+                self.bass.note_on(note, accent, slide);
+            }
+            EngineCommand::ReleaseBassNote => {
+                self.bass.note_off();
+            }
+            EngineCommand::SetStepLoop { .. } => {}
         }
     }
 
@@ -125,11 +133,12 @@ impl SynthEngine {
                 self.current_step = (self.current_step + 1) % last;
             }
         }
-        let kit = &self.bank.patterns[self.bank.active_pattern].kit;
-        let master = self.bank.patterns[self.bank.active_pattern].fx.master_volume;
-        let drum_out = self.drums.process_frame(kit, self.sample_rate);
-        let l = (drum_out.dry_l * master).tanh();
-        let r = (drum_out.dry_r * master).tanh();
+        let pat = &self.bank.patterns[self.bank.active_pattern];
+        let drum_out = self.drums.process_frame(&pat.kit, self.sample_rate);
+        let bass_out = self.bass.process_frame(&pat.bass, self.sample_rate);
+        let master = pat.fx.master_volume;
+        let l = ((drum_out.dry_l + bass_out.dry) * master).tanh();
+        let r = ((drum_out.dry_r + bass_out.dry) * master).tanh();
         self.peak_l = (self.peak_l * 0.9995).max(l.abs());
         self.peak_r = (self.peak_r * 0.9995).max(r.abs());
         (l, r)
