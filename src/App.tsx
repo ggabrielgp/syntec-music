@@ -94,6 +94,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [view3D, setView3D] = useState<boolean>(true);
   const [patternBankIdx, setPatternBankIdx] = useState<number>(0);
+  const [flashingTrack, setFlashingTrack] = useState<SelectedTrack | null>(null);
   const [displayOverride, setDisplayOverride] = useState<string | null>(null);
   const [exportBars, setExportBars] = useState<number>(4);
 
@@ -129,6 +130,58 @@ export default function App() {
     window.setTimeout(() => {
       setDisplayOverride((cur) => (cur === text ? null : cur));
     }, ms);
+  };
+
+  const triggerTrackFlash = (track: SelectedTrack) => {
+    setFlashingTrack(track);
+    window.setTimeout(() => {
+      setFlashingTrack((cur) => (cur === track ? null : cur));
+    }, 110);
+  };
+
+  const drumButtonClass = (track: DrumTrack) => {
+    const idx = trackIndex(track);
+    const muted = activePattern.kit.voices[idx].muted;
+    const isSel = selectedTrack === track;
+    const hasSteps = activePattern.drum_steps[idx]
+      .slice(0, activePattern.last_step)
+      .some((s) => s.active);
+    const isHitting =
+      !muted &&
+      (flashingTrack === track ||
+        (telemetry.playing && Boolean(activePattern.drum_steps[idx][telemetry.current_step]?.active)));
+
+    return [
+      "t8-rubber-btn",
+      muted ? "is-muted" : "",
+      !muted && hasSteps && !isSel ? "is-armed" : "",
+      !muted && isSel ? "is-lit-orange" : "",
+      isHitting ? "is-hitting" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  };
+
+  const bassButtonClass = () => {
+    const muted = activePattern.bass.muted;
+    const hasSteps = activePattern.bass_steps
+      .slice(0, activePattern.last_step)
+      .some((s) => s.active);
+    const isHitting =
+      !muted &&
+      (pressedMidi !== null ||
+        flashingTrack === "BASS" ||
+        (telemetry.playing && Boolean(activePattern.bass_steps[telemetry.current_step]?.active)));
+
+    return [
+      "t8-rubber-btn",
+      muted ? "is-muted" : "",
+      !muted && hasSteps && !isBass ? "is-armed" : "",
+      !muted && isBass ? "is-lit-orange" : "",
+      isHitting ? "is-hitting" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
   };
 
   const triggerKybdNote = (semitone: number) => {
@@ -214,6 +267,7 @@ export default function App() {
     if (track === "HC" || track === "TOM") setCol4Track(track);
     if (track === "CH" || track === "OH") setCol5Track(track);
     if (deckMode === "KYBD") setDeckMode("STEP");
+    triggerTrackFlash(track);
     sendCommand({ type: "trigger_drum", track, velocity: 0.94, accent: accentMode });
 
     // Real-time live drum recording when REC + PLAY are active
@@ -583,6 +637,7 @@ export default function App() {
                     onClick={() => setShiftHeld((s) => !s)}
                     title="SHIFT: activa funciones secundarias (serigrafía inferior y mute)"
                   >
+                    <span className="t8-btn-led" />
                     SHIFT
                   </button>
                 </div>
@@ -603,6 +658,7 @@ export default function App() {
                     }}
                     title="PATTERN (con SHIFT activa STEP LOOP)"
                   >
+                    <span className="t8-btn-led" />
                     PATTERN
                   </button>
                   <span className="t8-sub-caption">STEP LOOP</span>
@@ -614,6 +670,7 @@ export default function App() {
                     onClick={togglePlay}
                     title="Play / Stop (Espacio)"
                   >
+                    <span className="t8-btn-led" />
                     <span className={`t8-play-tri ${telemetry.playing ? "is-playing" : ""}`} />
                   </button>
                 </div>
@@ -627,6 +684,7 @@ export default function App() {
                     }}
                     title="Grabación en tiempo real (toca pads o KYBD)"
                   >
+                    <span className="t8-btn-led" />
                     <span className={`t8-rec-dot ${recMode ? "is-rec" : ""}`} />
                   </button>
                 </div>
@@ -661,11 +719,10 @@ export default function App() {
                 onPreview={setDisplayOverride}
               />
               <button
-                className={`t8-rubber-btn ${selectedTrack === "BD" ? "is-lit-orange" : ""} ${
-                  bdParams.muted ? "is-muted" : ""
-                }`}
+                className={drumButtonClass("BD")}
                 onClick={() => handleSelectDrum("BD")}
               >
+                <span className="t8-btn-led" />
                 BASS<br />DRUM
               </button>
             </div>
@@ -698,11 +755,10 @@ export default function App() {
                 onPreview={setDisplayOverride}
               />
               <button
-                className={`t8-rubber-btn ${selectedTrack === "SD" ? "is-lit-orange" : ""} ${
-                  sdParams.muted ? "is-muted" : ""
-                }`}
+                className={drumButtonClass("SD")}
                 onClick={() => handleSelectDrum("SD")}
               >
+                <span className="t8-btn-led" />
                 SNARE<br />DRUM
               </button>
             </div>
@@ -729,19 +785,17 @@ export default function App() {
                 title={`TUNE (${col4Track})`}
               />
               <button
-                className={`t8-rubber-btn ${selectedTrack === "HC" ? "is-lit-orange" : ""} ${
-                  activePattern.kit.voices[trackIndex("HC")].muted ? "is-muted" : ""
-                }`}
+                className={drumButtonClass("HC")}
                 onClick={() => handleSelectDrum("HC")}
               >
+                <span className="t8-btn-led" />
                 HAND<br />CLAP
               </button>
               <button
-                className={`t8-rubber-btn ${selectedTrack === "TOM" ? "is-lit-orange" : ""} ${
-                  activePattern.kit.voices[trackIndex("TOM")].muted ? "is-muted" : ""
-                }`}
+                className={drumButtonClass("TOM")}
                 onClick={() => handleSelectDrum("TOM")}
               >
+                <span className="t8-btn-led" />
                 TOM
               </button>
             </div>
@@ -768,19 +822,17 @@ export default function App() {
                 title={`DECAY (${col5Track})`}
               />
               <button
-                className={`t8-rubber-btn ${selectedTrack === "CH" ? "is-lit-orange" : ""} ${
-                  activePattern.kit.voices[trackIndex("CH")].muted ? "is-muted" : ""
-                }`}
+                className={drumButtonClass("CH")}
                 onClick={() => handleSelectDrum("CH")}
               >
+                <span className="t8-btn-led" />
                 CLOSED<br />HIHAT
               </button>
               <button
-                className={`t8-rubber-btn ${selectedTrack === "OH" ? "is-lit-orange" : ""} ${
-                  activePattern.kit.voices[trackIndex("OH")].muted ? "is-muted" : ""
-                }`}
+                className={drumButtonClass("OH")}
                 onClick={() => handleSelectDrum("OH")}
               >
+                <span className="t8-btn-led" />
                 OPEN<br />HIHAT
               </button>
             </div>
@@ -845,19 +897,19 @@ export default function App() {
 
                 <div className="t8-bass-bottom-pair">
                   <button
-                    className={`t8-rubber-btn ${isBass ? "is-lit-orange" : ""} ${
-                      activePattern.bass.muted ? "is-muted" : ""
-                    }`}
+                    className={bassButtonClass()}
                     onClick={() => {
                       if (shiftHeld) {
                         updateBass({ muted: !activePattern.bass.muted });
                         flashDisplay(!activePattern.bass.muted ? "MUTE" : "BASS");
                       } else {
                         setSelectedTrack("BASS");
+                        triggerTrackFlash("BASS");
                         if (deckMode === "PATTERN") setDeckMode("STEP");
                       }
                     }}
                   >
+                    <span className="t8-btn-led" />
                     BASS
                   </button>
                   <button
@@ -867,6 +919,7 @@ export default function App() {
                       setDeckMode((m) => (m === "KYBD" ? "STEP" : "KYBD"));
                     }}
                   >
+                    <span className="t8-btn-led" />
                     KYBD
                   </button>
                 </div>
@@ -911,6 +964,7 @@ export default function App() {
                 }}
                 title="ACCENT: al estar activo, pulsar pasos alterna acentos"
               >
+                <span className="t8-btn-led" />
                 ACCENT
               </button>
             </div>

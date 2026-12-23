@@ -801,15 +801,15 @@ body,
 }
 
 /* ================================================================
-   3D RAISED RUBBER HARDWARE BUTTONS (PHYSICAL FRONT SKIRT!)
+   3D RAISED BACKLIT RUBBER HARDWARE BUTTONS (PHYSICAL FRONT SKIRT!)
    ================================================================ */
 .t8-rubber-btn {
   width: 58px;
-  height: 30px;
+  height: 32px;
   border-radius: 5px;
   border: 1px solid #323740;
-  background: linear-gradient(180deg, #2d3138 0%, #1d2025 58%, #15171b 100%);
-  color: #707884;
+  background: linear-gradient(180deg, #2b2f36 0%, #1c1f24 58%, #14161a 100%);
+  color: #69717d;
   font-family: var(--font-silk);
   font-size: 9px;
   font-weight: 800;
@@ -821,20 +821,33 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 2px 3px;
+  padding: 5px 3px 2px;
   position: relative;
   z-index: 1;
-  /* Physical 3D extruded front wall + desk shadow */
   box-shadow:
     0 5px 0 #0a0b0d,
     0 7px 10px rgba(0, 0, 0, 0.9),
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.18),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.16),
     inset 0 -1px 2px rgba(0, 0, 0, 0.65);
-  transition: transform 0.05s ease, box-shadow 0.05s ease, color 0.1s ease;
+  transition: transform 0.05s ease, box-shadow 0.08s ease, color 0.1s ease, background 0.1s ease, border-color 0.1s ease;
+}
+
+/* Built-in horizontal LED bar at top edge of every backlit hardware button */
+.t8-btn-led {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 18px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: #23272e;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.9);
+  transition: background 0.08s ease, box-shadow 0.08s ease;
 }
 
 .t8-rubber-btn:hover {
-  color: #cfd5de;
+  color: #d6dce4;
 }
 
 .t8-rubber-btn:active {
@@ -849,31 +862,105 @@ body,
   box-shadow:
     0 5px 0 #0a0b0d,
     0 7px 10px rgba(0, 0, 0, 0.9),
-    inset 0 0 0 1.2px rgba(255, 255, 255, 0.58);
+    inset 0 0 0 1.2px rgba(255, 255, 255, 0.52);
 }
 
+/* Instrument has active steps in the pattern (ON / ARMED steady backlit glow) */
+.t8-rubber-btn.is-armed {
+  color: #f79d4e;
+  border-color: rgba(255, 128, 32, 0.45);
+  background: radial-gradient(ellipse at 50% 45%, rgba(255, 118, 24, 0.2) 0%, #1d1a18 68%, #151414 100%);
+  text-shadow: 0 0 8px rgba(255, 123, 28, 0.65);
+}
+
+.t8-rubber-btn.is-armed .t8-btn-led {
+  background: #ff8c2e;
+  box-shadow: 0 0 7px rgba(255, 123, 28, 0.85);
+}
+
+/* Currently selected / active backlit button (UNMISTAKABLE glowing Roland orange!) */
 .t8-rubber-btn.is-lit-orange {
-  color: #ff9438;
-  border-color: rgba(255, 123, 28, 0.65);
-  text-shadow: 0 0 10px rgba(255, 123, 28, 0.8);
+  color: #ffd5a6;
+  border-color: #ff8a2b;
+  background: radial-gradient(ellipse at 50% 42%, rgba(255, 130, 30, 0.48) 0%, rgba(168, 62, 10, 0.42) 60%, #24160e 100%);
+  text-shadow:
+    0 0 10px rgba(255, 150, 48, 0.95),
+    0 0 3px rgba(255, 224, 180, 0.85);
+  box-shadow:
+    0 5px 0 #471c06,
+    0 0 16px rgba(255, 122, 24, 0.55),
+    0 7px 10px rgba(0, 0, 0, 0.9),
+    inset 0 1.5px 4px rgba(255, 210, 155, 0.55);
+}
+
+.t8-rubber-btn.is-lit-orange .t8-btn-led {
+  background: #ffd194;
+  box-shadow: 0 0 10px #ff8c2e, 0 0 4px #ffffff;
+}
+
+/* Live beat hit flash while sequencer plays or pad is tapped */
+.t8-rubber-btn.is-hitting {
+  color: #ffffff;
+  border-color: #ffc880;
+  background: radial-gradient(ellipse at 50% 45%, rgba(255, 175, 78, 0.72) 0%, rgba(235, 95, 16, 0.58) 65%, #381808 100%);
+  text-shadow: 0 0 12px #ffffff, 0 0 6px #ffae42;
+  box-shadow:
+    0 5px 0 #5c2408,
+    0 0 22px rgba(255, 145, 40, 0.85),
+    0 7px 10px rgba(0, 0, 0, 0.9),
+    inset 0 1.5px 6px rgba(255, 244, 220, 0.85);
+}
+
+.t8-rubber-btn.is-hitting .t8-btn-led {
+  background: #ffffff;
+  box-shadow: 0 0 12px #ffffff, 0 0 8px #ff962e;
 }
 
 .t8-rubber-btn.is-lit-green {
-  color: #2df07c;
-  border-color: rgba(45, 240, 124, 0.6);
-  text-shadow: 0 0 10px rgba(45, 240, 124, 0.75);
+  color: #9effc4;
+  border-color: #1ee06e;
+  background: radial-gradient(ellipse at 50% 45%, rgba(30, 224, 110, 0.36) 0%, #102619 72%, #0c1711 100%);
+  text-shadow: 0 0 10px rgba(45, 240, 124, 0.9);
+  box-shadow:
+    0 5px 0 #072b16,
+    0 0 16px rgba(30, 224, 110, 0.52),
+    0 7px 10px rgba(0, 0, 0, 0.9),
+    inset 0 1.5px 4px rgba(160, 255, 200, 0.45);
+}
+
+.t8-rubber-btn.is-lit-green .t8-btn-led {
+  background: #7dffb2;
+  box-shadow: 0 0 10px #1ee06e;
 }
 
 .t8-rubber-btn.is-lit-red {
-  color: #ff3a58;
-  border-color: rgba(255, 58, 88, 0.68);
-  text-shadow: 0 0 10px rgba(255, 58, 88, 0.8);
+  color: #ffadb8;
+  border-color: #ff3a58;
+  background: radial-gradient(ellipse at 50% 45%, rgba(255, 46, 76, 0.42) 0%, #2a1016 72%, #180a0d 100%);
+  text-shadow: 0 0 10px rgba(255, 58, 88, 0.9);
+  box-shadow:
+    0 5px 0 #3d0912,
+    0 0 16px rgba(255, 46, 76, 0.55),
+    0 7px 10px rgba(0, 0, 0, 0.9),
+    inset 0 1.5px 4px rgba(255, 170, 185, 0.45);
+}
+
+.t8-rubber-btn.is-lit-red .t8-btn-led {
+  background: #ff6b81;
+  box-shadow: 0 0 10px #ff2e4c;
 }
 
 .t8-rubber-btn.is-muted {
-  color: #ff3a58;
-  opacity: 0.55;
+  color: #b84254;
+  border-color: rgba(255, 58, 88, 0.45);
+  background: linear-gradient(180deg, #1f1618 0%, #141012 100%);
   text-decoration: line-through;
+  opacity: 0.78;
+}
+
+.t8-rubber-btn.is-muted .t8-btn-led {
+  background: #ff2e4c;
+  box-shadow: 0 0 6px rgba(255, 46, 76, 0.75);
 }
 
 .t8-play-tri {
