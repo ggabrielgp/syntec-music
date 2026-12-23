@@ -1,0 +1,22 @@
+# Rust / Cargo
+target/
+Cargo.lock
+
+# Node / Frontend
+node_modules/
+dist/
+*.local
+
+# Tauri
+src-tauri/gen/
+
+# Exports & local audio
+*.wav
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.atl/
+.codegraph/
