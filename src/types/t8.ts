@@ -6,6 +6,10 @@ export type SelectedTrack = DrumTrack | "BASS";
 
 export type DrumVoiceModel = "tr909" | "tr808" | "tr606";
 
+export type TomMode = "tom1" | "tom2";
+
+export type HcMode = "hand_clap" | "noise_tom" | "high_tom";
+
 export interface DrumVoiceParams {
   level: number;
   tune: number;
@@ -16,6 +20,13 @@ export interface DrumVoiceParams {
   reverb_send: number;
   muted: boolean;
   model: DrumVoiceModel;
+  gain: number;
+  attack: number;
+  snappy: number;
+  color: number;
+  tom_mode: TomMode;
+  hc_mode: HcMode;
+  overdrive_send: number;
 }
 
 export interface KitParams {
@@ -50,6 +61,35 @@ export interface FxParams {
   reverb_decay: number;
   sidechain_depth: number;
   sidechain_release: number;
+  sidechain_source: DrumTrack;
+  master_probability: number;
+  mix_in_level: number;
+  mix_in_sidechain: boolean;
+}
+
+export type MotionParam =
+  | "cutoff"
+  | "resonance"
+  | "env_mod"
+  | "bass_decay"
+  | "bd_tune"
+  | "bd_decay"
+  | "sd_tune"
+  | "sd_decay"
+  | "delay_level"
+  | "reverb_level";
+
+export interface StepMotion {
+  cutoff?: number | null;
+  resonance?: number | null;
+  env_mod?: number | null;
+  bass_decay?: number | null;
+  bd_tune?: number | null;
+  bd_decay?: number | null;
+  sd_tune?: number | null;
+  sd_decay?: number | null;
+  delay_level?: number | null;
+  reverb_level?: number | null;
 }
 
 export type SubStepMode = "off" | "flam" | "double" | "triple" | "quad";
@@ -76,6 +116,10 @@ export interface Pattern {
   bpm: number;
   shuffle: number;
   last_step: number;
+  bass_last_step: number;
+  fill_pattern: number | null;
+  motion_enabled: boolean;
+  motion_steps: StepMotion[];
   drum_steps: DrumStep[][];
   bass_steps: BassStep[];
   kit: KitParams;
@@ -86,16 +130,22 @@ export interface Pattern {
 export interface PatternBank {
   active_pattern: number;
   patterns: Pattern[];
+  chain: number[];
 }
 
 export interface TelemetrySnapshot {
   playing: boolean;
   current_step: number;
+  bass_step: number;
   active_pattern: number;
   bpm: number;
   peak_left: number;
   peak_right: number;
   sidechain_gain: number;
+  fill_active: boolean;
+  chain_pos: number | null;
+  mix_in_loaded: boolean;
+  mix_in_playing: boolean;
 }
 
 export type EngineCommand =
@@ -103,9 +153,17 @@ export type EngineCommand =
   | { type: "set_bpm"; bpm: number }
   | { type: "set_shuffle"; shuffle: number }
   | { type: "set_last_step"; last_step: number }
+  | { type: "set_bass_last_step"; last_step: number }
   | { type: "set_step_loop"; start: number | null; length: number }
   | { type: "select_pattern"; index: number }
   | { type: "load_pattern"; index: number; pattern: Pattern }
+  | { type: "set_fill_pattern"; pattern_index: number | null }
+  | { type: "trigger_fill" }
+  | { type: "set_pattern_chain"; chain: number[] }
+  | { type: "set_master_probability"; probability: number }
+  | { type: "set_motion_enabled"; enabled: boolean }
+  | { type: "set_motion_step"; step: number; param: MotionParam; value: number | null }
+  | { type: "clear_motion" }
   | { type: "set_drum_step"; track: DrumTrack; step: number; value: DrumStep }
   | { type: "set_bass_step"; step: number; value: BassStep }
   | { type: "set_drum_voice"; track: DrumTrack; params: DrumVoiceParams }
@@ -113,7 +171,10 @@ export type EngineCommand =
   | { type: "set_fx_params"; params: FxParams }
   | { type: "trigger_drum"; track: DrumTrack; velocity: number; accent: boolean }
   | { type: "trigger_bass_note"; note: number; accent: boolean; slide: boolean }
-  | { type: "release_bass_note" };
+  | { type: "release_bass_note" }
+  | { type: "load_mix_in"; samples_l: number[]; samples_r: number[]; looping: boolean }
+  | { type: "set_mix_in_playing"; playing: boolean }
+  | { type: "clear_mix_in" };
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -149,6 +210,10 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
     bpm: 124,
     shuffle: 0,
     last_step: 16,
+    bass_last_step: 16,
+    fill_pattern: 2,
+    motion_enabled: true,
+    motion_steps: Array.from({ length: 32 }, () => ({})),
     drum_steps: Array.from({ length: 6 }, makeDrumSteps),
     bass_steps: Array.from({ length: 32 }, () => ({
       active: false,
@@ -169,6 +234,13 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
         reverb_send: i === 0 ? 0.05 : 0.2,
         muted: false,
         model,
+        gain: 1.0,
+        attack: 0.58,
+        snappy: 0.68,
+        color: 0.38,
+        tom_mode: "tom1",
+        hc_mode: "hand_clap",
+        overdrive_send: 0.0,
       })),
     },
     bass: {
@@ -196,6 +268,10 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
       reverb_decay: 0.52,
       sidechain_depth: 0.42,
       sidechain_release: 0.35,
+      sidechain_source: "BD",
+      master_probability: 100,
+      mix_in_level: 0.85,
+      mix_in_sidechain: true,
     },
   };
 }
@@ -232,12 +308,40 @@ export function createFallbackBank(): PatternBank {
     [15, 34, false, false],
   ];
   for (const [step, note, accent, slide] of bassNotes) {
-    acid.bass_steps[step] = { active: true, note, accent, slide, probability: 100, gate: slide ? 0.95 : 0.55 };
+    acid.bass_steps[step] = {
+      active: true,
+      note,
+      accent,
+      slide,
+      probability: 100,
+      gate: slide ? 0.95 : 0.55,
+    };
   }
 
-  const patterns: Pattern[] = [acid];
-  for (let i = 1; i < 64; i++) {
+  const electro = createEmptyPattern("Electro 808");
+  electro.bpm = 128;
+  electro.last_step = 32;
+  electro.bass_last_step = 32;
+  [0, 6, 10, 16, 22, 26, 29].forEach((s) => {
+    electro.drum_steps[0][s].active = true;
+  });
+  [4, 12, 20, 28].forEach((s) => {
+    electro.drum_steps[1][s].active = true;
+    electro.drum_steps[3][s].active = true;
+  });
+
+  const fill = createEmptyPattern("Acid Fill");
+  [0, 4, 8, 12, 14].forEach((s) => {
+    fill.drum_steps[0][s].active = true;
+  });
+  [8, 10, 12, 13, 14, 15].forEach((s) => {
+    fill.drum_steps[1][s].active = true;
+    fill.drum_steps[1][s].accent = s >= 14;
+  });
+
+  const patterns: Pattern[] = [acid, electro, fill];
+  for (let i = 3; i < 64; i++) {
     patterns.push(createEmptyPattern(`Pattern ${(i + 1).toString().padStart(2, "0")}`));
   }
-  return { active_pattern: 0, patterns };
+  return { active_pattern: 0, patterns, chain: [] };
 }

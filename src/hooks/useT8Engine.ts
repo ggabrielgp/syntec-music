@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   createFallbackBank,
   EngineCommand,
@@ -21,11 +21,16 @@ const isTauriRuntime = () => typeof window !== "undefined" && Boolean(window.__T
 const DEFAULT_TELEMETRY: TelemetrySnapshot = {
   playing: false,
   current_step: 0,
+  bass_step: 0,
   active_pattern: 0,
   bpm: 124,
   peak_left: 0,
   peak_right: 0,
   sidechain_gain: 1,
+  fill_active: false,
+  chain_pos: null,
+  mix_in_loaded: false,
+  mix_in_playing: false,
 };
 
 function applyOptimistic(bank: PatternBank, cmd: EngineCommand): PatternBank {
@@ -48,6 +53,36 @@ function applyOptimistic(bank: PatternBank, cmd: EngineCommand): PatternBank {
       return { ...bank, patterns: nextPatterns };
     case "set_last_step":
       nextPatterns[active] = { ...cur, last_step: Math.max(1, Math.min(32, cmd.last_step)) };
+      return { ...bank, patterns: nextPatterns };
+    case "set_bass_last_step":
+      nextPatterns[active] = { ...cur, bass_last_step: Math.max(1, Math.min(32, cmd.last_step)) };
+      return { ...bank, patterns: nextPatterns };
+    case "set_fill_pattern":
+      nextPatterns[active] = { ...cur, fill_pattern: cmd.pattern_index };
+      return { ...bank, patterns: nextPatterns };
+    case "set_pattern_chain":
+      return { ...bank, chain: [...cmd.chain] };
+    case "set_master_probability":
+      nextPatterns[active] = {
+        ...cur,
+        fx: { ...cur.fx, master_probability: Math.max(0, Math.min(100, cmd.probability)) },
+      };
+      return { ...bank, patterns: nextPatterns };
+    case "set_motion_enabled":
+      nextPatterns[active] = { ...cur, motion_enabled: cmd.enabled };
+      return { ...bank, patterns: nextPatterns };
+    case "set_motion_step": {
+      const nextMotion = cur.motion_steps.map((m, i) =>
+        i === cmd.step ? { ...m, [cmd.param]: cmd.value } : m
+      );
+      nextPatterns[active] = { ...cur, motion_steps: nextMotion };
+      return { ...bank, patterns: nextPatterns };
+    }
+    case "clear_motion":
+      nextPatterns[active] = {
+        ...cur,
+        motion_steps: Array.from({ length: 32 }, () => ({})),
+      };
       return { ...bank, patterns: nextPatterns };
     case "set_drum_step": {
       const idx = trackIndex(cmd.track);
@@ -83,18 +118,18 @@ export function useT8Engine() {
   const [bank, setBank] = useState<PatternBank>(() => createFallbackBank());
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(DEFAULT_TELEMETRY);
   const [statusMessage, setStatusMessage] = useState<string>(
-    isTauriRuntime() ? "Rust DSP Audio Ready" : "Browser Preview Mode (Audio requires Tauri)"
+    isTauriRuntime() ? "Rust DSP Audio Ready" : "Web Preview Mode"
   );
   const [sampleRate, setSampleRate] = useState<number>(48000);
-  const [stepLoopLen, setStepLoopLen] = useState<number>(0); // 0 = off, 2/4/8 = active
+  const [stepLoopLen, setStepLoopLen] = useState<number>(0);
   const [loaded, setLoaded] = useState<boolean>(false);
 
   const mockPlayingRef = useRef(false);
   const mockStepRef = useRef(0);
+  const mockBassStepRef = useRef(0);
   const bankRef = useRef(bank);
   bankRef.current = bank;
 
-  // Initial load from Tauri backend
   useEffect(() => {
     let active = true;
     if (!isTauriRuntime()) {
@@ -123,26 +158,35 @@ export function useT8Engine() {
     };
   }, []);
 
-  // Poll real-time lock-free telemetry at ~30 Hz
+  // Poll lock-free telemetry at ~30 Hz (and follow live Fill / Pattern Chain switches)
   useEffect(() => {
     const id = window.setInterval(() => {
       if (isTauriRuntime()) {
         invoke<TelemetrySnapshot>("get_telemetry")
-          .then((snap) => setTelemetry(snap))
+          .then((snap) => {
+            setTelemetry(snap);
+            if (snap.active_pattern !== bankRef.current.active_pattern) {
+              setBank((prev) => ({ ...prev, active_pattern: snap.active_pattern }));
+            }
+          })
           .catch(() => {});
       } else if (mockPlayingRef.current) {
         const pat = bankRef.current.patterns[bankRef.current.active_pattern];
         const last = pat?.last_step ?? 16;
+        const bassLast = pat?.bass_last_step ?? 16;
         mockStepRef.current = (mockStepRef.current + 1) % last;
-        setTelemetry({
+        mockBassStepRef.current = (mockBassStepRef.current + 1) % bassLast;
+        setTelemetry((prev) => ({
+          ...prev,
           playing: true,
           current_step: mockStepRef.current,
+          bass_step: mockBassStepRef.current,
           active_pattern: bankRef.current.active_pattern,
           bpm: pat?.bpm ?? 124,
           peak_left: 0.45 + Math.random() * 0.35,
           peak_right: 0.45 + Math.random() * 0.35,
           sidechain_gain: mockStepRef.current % 4 === 0 ? 0.35 : 0.96,
-        });
+        }));
       }
     }, isTauriRuntime() ? 33 : 125);
     return () => window.clearInterval(id);
@@ -155,11 +199,13 @@ export function useT8Engine() {
       mockPlayingRef.current = cmd.playing;
       if (!cmd.playing) {
         mockStepRef.current = 0;
+        mockBassStepRef.current = 0;
       }
       setTelemetry((prev) => ({
         ...prev,
         playing: cmd.playing,
         current_step: cmd.playing ? prev.current_step : 0,
+        bass_step: cmd.playing ? prev.bass_step : 0,
       }));
     }
 
@@ -175,12 +221,12 @@ export function useT8Engine() {
   }, [sendCommand, telemetry.playing]);
 
   const setStepLoop = useCallback(
-    (length: number) => {
+    (length: number, customStart?: number) => {
       setStepLoopLen(length);
       if (length <= 0) {
         sendCommand({ type: "set_step_loop", start: null, length: 4 });
       } else {
-        const start = telemetry.current_step;
+        const start = customStart ?? telemetry.current_step;
         sendCommand({ type: "set_step_loop", start, length });
       }
     },
@@ -189,7 +235,7 @@ export function useT8Engine() {
 
   const saveBankToDisk = useCallback(async () => {
     if (!isTauriRuntime()) {
-      setStatusMessage("Saved in browser preview session");
+      setStatusMessage("Saved in browser storage");
       return;
     }
     try {
@@ -217,7 +263,7 @@ export function useT8Engine() {
 
   const exportWav = useCallback(async (bars: number) => {
     if (!isTauriRuntime()) {
-      setStatusMessage("WAV export runs in the desktop Tauri app");
+      setStatusMessage("WAV export ready in desktop or WASM web mode");
       return;
     }
     try {
@@ -233,6 +279,25 @@ export function useT8Engine() {
       setStatusMessage(result);
     } catch (err) {
       setStatusMessage(`Export failed: ${String(err)}`);
+    }
+  }, []);
+
+  const loadMixInFile = useCallback(async () => {
+    if (!isTauriRuntime()) {
+      setStatusMessage("MIX IN loader ready in desktop or WASM web mode");
+      return;
+    }
+    try {
+      const selected = await open({
+        multiple: false,
+        filters: [{ name: "WAV Audio", extensions: ["wav"] }],
+      });
+      if (!selected || typeof selected !== "string") return;
+      setStatusMessage("Loading MIX IN audio...");
+      const res = await invoke<string>("load_mix_in_wav", { path: selected });
+      setStatusMessage(res);
+    } catch (err) {
+      setStatusMessage(`MIX IN error: ${String(err)}`);
     }
   }, []);
 
@@ -260,6 +325,7 @@ export function useT8Engine() {
     saveBankToDisk,
     resetFactory,
     exportWav,
+    loadMixInFile,
     replacePattern,
     isTauri: isTauriRuntime(),
   };
