@@ -2,31 +2,35 @@ import React, { useRef } from "react";
 
 interface KnobProps {
   label: string;
+  subLabel?: string;
   value: number;
   min?: number;
   max?: number;
   defaultValue?: number;
-  accentColor?: "green" | "amber" | "red" | "cyan";
-  size?: "sm" | "md" | "lg";
+  ringColor?: "green" | "orange" | "white" | "red";
+  size?: "xs" | "sm" | "md" | "lg";
   formatValue?: (v: number) => string;
   onChange: (value: number) => void;
   onPreview?: (text: string | null) => void;
 }
 
-const COLOR_MAP = {
+const RING_COLORS = {
   green: "#00e676",
-  amber: "#ffab00",
+  orange: "#ff7a1a",
+  white: "#dce3ec",
   red: "#ff3d57",
-  cyan: "#26c6da",
 };
+
+const TICKS = [-135, -108, -81, -54, -27, 0, 27, 54, 81, 108, 135];
 
 export const Knob: React.FC<KnobProps> = ({
   label,
+  subLabel,
   value,
   min = 0,
   max = 1,
   defaultValue,
-  accentColor = "green",
+  ringColor = "white",
   size = "md",
   formatValue,
   onChange,
@@ -35,32 +39,21 @@ export const Knob: React.FC<KnobProps> = ({
   const dragStartRef = useRef<{ y: number; val: number } | null>(null);
   const clamped = Math.max(min, Math.min(max, value));
   const norm = max === min ? 0 : (clamped - min) / (max - min);
-
-  // -135 deg to +135 deg sweep
   const angle = -135 + norm * 270;
-  const px = size === "sm" ? 40 : size === "lg" ? 56 : 46;
-  const r = px * 0.4;
+
+  const px = size === "xs" ? 38 : size === "sm" ? 46 : size === "lg" ? 64 : 54;
   const cx = px / 2;
   const cy = px / 2;
-  const strokeColor = COLOR_MAP[accentColor];
-
-  const polarToCartesian = (deg: number) => {
-    const rad = ((deg - 90) * Math.PI) / 180;
-    return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
-  };
-
-  const describeArc = (startDeg: number, endDeg: number) => {
-    const s = polarToCartesian(startDeg);
-    const e = polarToCartesian(endDeg);
-    const largeArc = endDeg - startDeg > 180 ? 1 : 0;
-    return `M ${s.x} ${s.y} A ${r} ${r} 0 ${largeArc} 1 ${e.x} ${e.y}`;
-  };
+  const tickR1 = px * 0.43;
+  const tickR2 = px * 0.49;
+  const color = RING_COLORS[ringColor];
 
   const fmt = (v: number) =>
     formatValue ? formatValue(v) : `${Math.round(((v - min) / (max - min || 1)) * 100)}`;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
+    e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStartRef.current = { y: e.clientY, val: clamped };
     onPreview?.(fmt(clamped));
@@ -69,7 +62,7 @@ export const Knob: React.FC<KnobProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragStartRef.current) return;
     const dy = dragStartRef.current.y - e.clientY;
-    const sensitivity = e.shiftKey ? 450 : 150;
+    const sensitivity = e.shiftKey ? 450 : 140;
     const delta = (dy / sensitivity) * (max - min);
     const next = Math.max(min, Math.min(max, dragStartRef.current.val + delta));
     onChange(next);
@@ -83,13 +76,14 @@ export const Knob: React.FC<KnobProps> = ({
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const step = (max - min) * (e.shiftKey ? 0.01 : 0.03);
+    const step = (max - min) * (e.shiftKey ? 0.01 : 0.035);
     const next = Math.max(min, Math.min(max, clamped + (e.deltaY < 0 ? step : -step)));
     onChange(next);
     onPreview?.(fmt(next));
   };
 
-  const handleDoubleClick = () => {
+  const handleDoubleClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
     if (defaultValue !== undefined) {
       onChange(defaultValue);
       onPreview?.(fmt(defaultValue));
@@ -97,9 +91,10 @@ export const Knob: React.FC<KnobProps> = ({
   };
 
   return (
-    <div className={`t8-knob t8-knob--${size}`}>
+    <div className={`hw-knob hw-knob--${size}`}>
+      <span className="hw-knob-label">{label}</span>
       <div
-        className="t8-knob-dial"
+        className="hw-knob-well"
         style={{ width: px, height: px }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
@@ -107,36 +102,56 @@ export const Knob: React.FC<KnobProps> = ({
         onPointerCancel={handlePointerUp}
         onWheel={handleWheel}
         onDoubleClick={handleDoubleClick}
-        title={`${label}: ${fmt(clamped)} (drag vertically, Shift for fine, double-click to reset)`}
+        title={`${label}: ${fmt(clamped)} (arrastra verticalmente · Shift = fino · doble clic = reset)`}
       >
-        <svg width={px} height={px} viewBox={`0 0 ${px} ${px}`}>
-          <path
-            d={describeArc(-135, 135)}
-            fill="none"
-            stroke="#2a3038"
-            strokeWidth={3}
-            strokeLinecap="round"
-          />
-          {norm > 0.005 && (
-            <path
-              d={describeArc(-135, angle)}
-              fill="none"
-              stroke={strokeColor}
-              strokeWidth={3}
-              strokeLinecap="round"
-            />
-          )}
+        {/* Silkscreen radial tick marks printed on chassis */}
+        <svg className="hw-knob-ticks" width={px} height={px} viewBox={`0 0 ${px} ${px}`}>
+          {TICKS.map((deg, idx) => {
+            const rad = ((deg - 90) * Math.PI) / 180;
+            const x1 = cx + tickR1 * Math.cos(rad);
+            const y1 = cy + tickR1 * Math.sin(rad);
+            const x2 = cx + tickR2 * Math.cos(rad);
+            const y2 = cy + tickR2 * Math.sin(rad);
+            const isMajor = idx === 0 || idx === 5 || idx === 10;
+            const isLit = deg <= angle + 2;
+            return (
+              <line
+                key={deg}
+                x1={x1}
+                y1={y1}
+                x2={x2}
+                y2={y2}
+                stroke={isLit ? color : isMajor ? "#6d7580" : "#3a4049"}
+                strokeWidth={isMajor ? 1.5 : 1}
+                strokeLinecap="round"
+                opacity={isLit ? 0.95 : 0.65}
+              />
+            );
+          })}
         </svg>
+
+        {/* Physical molded Roland AIRA skirt & fluted black potentiometer cap */}
         <div
-          className="t8-knob-cap"
+          className="hw-knob-skirt"
           style={{
-            transform: `rotate(${angle}deg)`,
+            boxShadow: `0 4px 10px rgba(0,0,0,0.85), 0 0 0 1.5px ${color}66`,
           }}
         >
-          <span className="t8-knob-pointer" style={{ background: strokeColor }} />
+          <div
+            className="hw-knob-body"
+            style={{ transform: `rotate(${angle}deg)` }}
+          >
+            <span
+              className="hw-knob-notch"
+              style={{
+                background: color,
+                boxShadow: `0 0 5px ${color}aa`,
+              }}
+            />
+          </div>
         </div>
       </div>
-      <span className="t8-knob-label">{label}</span>
+      {subLabel && <span className="hw-knob-sublabel">{subLabel}</span>}
     </div>
   );
 };

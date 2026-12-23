@@ -2,15 +2,18 @@ import React from "react";
 
 interface Display7SegProps {
   value: string;
-  subtitle?: string;
+  modeTag?: string;
 }
 
-export const Display7Seg: React.FC<Display7SegProps> = ({ value, subtitle }) => {
-  const padded = value.slice(0, 5).padStart(4, " ");
+export const Display7Seg: React.FC<Display7SegProps> = ({ value, modeTag }) => {
+  const clean = value.slice(0, 4).padStart(4, " ");
   return (
-    <div className="t8-display-bezel" aria-label="T-8 LED Display">
-      <div className="t8-display-digits">{padded}</div>
-      {subtitle && <div className="t8-display-sub">{subtitle}</div>}
+    <div className="hw-lcd-bezel" aria-label="T-8 7-Segment LED Display">
+      <div className="hw-lcd-glass">
+        <span className="hw-lcd-ghost" aria-hidden="true">8888</span>
+        <span className="hw-lcd-digits">{clean}</span>
+      </div>
+      {modeTag && <span className="hw-lcd-tag">{modeTag}</span>}
     </div>
   );
 };
