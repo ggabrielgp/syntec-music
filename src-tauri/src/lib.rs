@@ -40,6 +40,9 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         EngineCommand::ShiftPattern { scope, steps } => {
             bank.patterns[active].shift_scope(*scope, *steps as i32);
         }
+        EngineCommand::ShiftTrackSteps { track, steps } => {
+            bank.patterns[active].shift_track_steps(*track, *steps);
+        }
         EngineCommand::CopyPattern { dest, scope } => {
             if *dest < bank.patterns.len() {
                 let src = bank.patterns[active].clone();
@@ -95,6 +98,15 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         EngineCommand::SetDrumStep { track, step, value } => {
             if *step < MAX_STEPS {
                 bank.patterns[active].drum_steps[track.index()][*step] = *value;
+            }
+        }
+        EngineCommand::SetRhythmAccentStep { step, accent } => {
+            if *step < MAX_STEPS {
+                let pat = &mut bank.patterns[active];
+                if pat.rhythm_accent_steps.len() < MAX_STEPS {
+                    pat.rhythm_accent_steps.resize(MAX_STEPS, false);
+                }
+                pat.rhythm_accent_steps[*step] = *accent;
             }
         }
         EngineCommand::SetBassStep { step, value } => {

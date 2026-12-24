@@ -210,6 +210,7 @@ export type EngineCommand =
   | { type: "set_bass_triplet"; enabled: boolean }
   | { type: "set_pattern_sync"; mode: PatternSync }
   | { type: "shift_pattern"; scope: PatternScope; steps: number }
+  | { type: "shift_track_steps"; track: DrumTrack | null; steps: number }
   | { type: "copy_pattern"; dest: number; scope: PatternScope }
   | { type: "reload_pattern"; scope: PatternScope }
   | { type: "commit_bank" }
@@ -224,6 +225,7 @@ export type EngineCommand =
   | { type: "set_motion_step"; step: number; param: MotionParam; value: number | null }
   | { type: "clear_motion" }
   | { type: "set_drum_step"; track: DrumTrack; step: number; value: DrumStep }
+  | { type: "set_rhythm_accent_step"; step: number; accent: boolean }
   | { type: "set_bass_step"; step: number; value: BassStep }
   | { type: "set_drum_voice"; track: DrumTrack; params: DrumVoiceParams }
   | { type: "set_kit_params"; params: KitParams }
