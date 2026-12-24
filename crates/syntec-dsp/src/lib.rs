@@ -12,6 +12,144 @@ pub use fx::{FxBus, FxInput, FxOutput};
 pub use params::*;
 pub use sequencer::{Sequencer, SequencerEvents};
 
+#[derive(Debug, Clone, Copy)]
+struct MotionSlew {
+    cutoff: f32,
+    resonance: f32,
+    env_mod: f32,
+    bass_decay: f32,
+    bd_tune: f32,
+    bd_decay: f32,
+    sd_tune: f32,
+    sd_decay: f32,
+    delay_level: f32,
+    reverb_level: f32,
+    primed: bool,
+}
+
+impl MotionSlew {
+    fn new() -> Self {
+        Self {
+            cutoff: 0.36,
+            resonance: 0.62,
+            env_mod: 0.68,
+            bass_decay: 0.45,
+            bd_tune: 0.42,
+            bd_decay: 0.55,
+            sd_tune: 0.50,
+            sd_decay: 0.45,
+            delay_level: 0.30,
+            reverb_level: 0.26,
+            primed: false,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.primed = false;
+    }
+
+    fn slew(current: f32, target: f32, coeff: f32, primed: bool) -> f32 {
+        if !primed {
+            target
+        } else {
+            let next = current + (target - current) * coeff;
+            if (next - target).abs() < 1.0e-5 {
+                target
+            } else {
+                next
+            }
+        }
+    }
+
+    fn apply(
+        &mut self,
+        enabled: bool,
+        motion: &StepMotion,
+        kit: &mut KitParams,
+        bass: &mut BassParams,
+        fx: &mut FxParams,
+        sample_rate: f32,
+    ) {
+        let tau = 0.012_f32;
+        let coeff = 1.0 - (-1.0 / (tau * sample_rate.max(8_000.0))).exp();
+        let primed = self.primed;
+
+        let cutoff_t = if enabled {
+            motion.cutoff.unwrap_or(bass.cutoff)
+        } else {
+            bass.cutoff
+        };
+        let reso_t = if enabled {
+            motion.resonance.unwrap_or(bass.resonance)
+        } else {
+            bass.resonance
+        };
+        let env_t = if enabled {
+            motion.env_mod.unwrap_or(bass.env_mod)
+        } else {
+            bass.env_mod
+        };
+        let bdec_t = if enabled {
+            motion.bass_decay.unwrap_or(bass.decay)
+        } else {
+            bass.decay
+        };
+        let bd_tune_t = if enabled {
+            motion.bd_tune.unwrap_or(kit.voices[DrumTrack::Bd.index()].tune)
+        } else {
+            kit.voices[DrumTrack::Bd.index()].tune
+        };
+        let bd_dec_t = if enabled {
+            motion.bd_decay.unwrap_or(kit.voices[DrumTrack::Bd.index()].decay)
+        } else {
+            kit.voices[DrumTrack::Bd.index()].decay
+        };
+        let sd_tune_t = if enabled {
+            motion.sd_tune.unwrap_or(kit.voices[DrumTrack::Sd.index()].tune)
+        } else {
+            kit.voices[DrumTrack::Sd.index()].tune
+        };
+        let sd_dec_t = if enabled {
+            motion.sd_decay.unwrap_or(kit.voices[DrumTrack::Sd.index()].decay)
+        } else {
+            kit.voices[DrumTrack::Sd.index()].decay
+        };
+        let dly_t = if enabled {
+            motion.delay_level.unwrap_or(fx.delay_level)
+        } else {
+            fx.delay_level
+        };
+        let rev_t = if enabled {
+            motion.reverb_level.unwrap_or(fx.reverb_level)
+        } else {
+            fx.reverb_level
+        };
+
+        self.cutoff = Self::slew(self.cutoff, cutoff_t, coeff, primed);
+        self.resonance = Self::slew(self.resonance, reso_t, coeff, primed);
+        self.env_mod = Self::slew(self.env_mod, env_t, coeff, primed);
+        self.bass_decay = Self::slew(self.bass_decay, bdec_t, coeff, primed);
+        self.bd_tune = Self::slew(self.bd_tune, bd_tune_t, coeff, primed);
+        self.bd_decay = Self::slew(self.bd_decay, bd_dec_t, coeff, primed);
+        self.sd_tune = Self::slew(self.sd_tune, sd_tune_t, coeff, primed);
+        self.sd_decay = Self::slew(self.sd_decay, sd_dec_t, coeff, primed);
+        self.delay_level = Self::slew(self.delay_level, dly_t, coeff, primed);
+        self.reverb_level = Self::slew(self.reverb_level, rev_t, coeff, primed);
+        self.primed = true;
+
+        bass.cutoff = self.cutoff;
+        bass.resonance = self.resonance;
+        bass.env_mod = self.env_mod;
+        bass.decay = self.bass_decay;
+        kit.voices[DrumTrack::Bd.index()].tune = self.bd_tune;
+        kit.voices[DrumTrack::Bd.index()].decay = self.bd_decay;
+        kit.voices[DrumTrack::Sd.index()].tune = self.sd_tune;
+        kit.voices[DrumTrack::Sd.index()].decay = self.sd_decay;
+        fx.delay_level = self.delay_level;
+        fx.reverb_level = self.reverb_level;
+    }
+}
+
 /// Real-time audio engine combining full T-8 v1.02 TR-REC sequencer, 6 drum voices,
 /// TB-303 bass synth, Motion automation, Fill-In, Pattern Chain, MIX IN external audio, and stereo FX.
 pub struct SynthEngine {
@@ -27,8 +165,15 @@ pub struct SynthEngine {
     base_pattern_before_fill: Option<usize>,
     // Pattern Chain state
     chain_pos: usize,
-    // Current smoothed Motion snapshot
+    // Current Motion snapshot + slewed playback values
     active_motion: StepMotion,
+    motion_slew: MotionSlew,
+    committed: PatternBank,
+    rhythm_play_idx: usize,
+    bass_play_idx: usize,
+    queued_pattern: Option<usize>,
+    queued_rhythm_applied: bool,
+    queued_bass_applied: bool,
     // MIX IN external audio buffer
     mix_in_l: Vec<f32>,
     mix_in_r: Vec<f32>,
@@ -56,6 +201,13 @@ impl SynthEngine {
             base_pattern_before_fill: None,
             chain_pos: 0,
             active_motion: StepMotion::default(),
+            motion_slew: MotionSlew::new(),
+            committed: PatternBank::default(),
+            rhythm_play_idx: 0,
+            bass_play_idx: 0,
+            queued_pattern: None,
+            queued_rhythm_applied: false,
+            queued_bass_applied: false,
             mix_in_l: Vec::new(),
             mix_in_r: Vec::new(),
             mix_in_pos: 0,
@@ -79,6 +231,41 @@ impl SynthEngine {
         &mut self.bank.patterns[self.bank.active_pattern]
     }
 
+    fn rhythm_pattern(&self) -> &Pattern {
+        &self.bank.patterns[self.rhythm_play_idx.min(self.bank.patterns.len() - 1)]
+    }
+
+    fn bass_pattern(&self) -> &Pattern {
+        &self.bank.patterns[self.bass_play_idx.min(self.bank.patterns.len() - 1)]
+    }
+
+    fn sync_playheads_to_active(&mut self) {
+        let idx = self.bank.active_pattern;
+        self.rhythm_play_idx = idx;
+        self.bass_play_idx = idx;
+        self.queued_pattern = None;
+        self.queued_rhythm_applied = false;
+        self.queued_bass_applied = false;
+    }
+
+    fn apply_queued_pattern(&mut self, rhythm: bool, bass: bool) {
+        if let Some(idx) = self.queued_pattern {
+            if rhythm {
+                self.rhythm_play_idx = idx;
+                self.queued_rhythm_applied = true;
+            }
+            if bass {
+                self.bass_play_idx = idx;
+                self.queued_bass_applied = true;
+            }
+            if self.queued_rhythm_applied && self.queued_bass_applied {
+                self.bank.active_pattern = idx;
+                self.queued_pattern = None;
+                self.active_motion = StepMotion::default();
+            }
+        }
+    }
+
     pub fn bank(&self) -> &PatternBank {
         &self.bank
     }
@@ -91,41 +278,93 @@ impl SynthEngine {
                     self.sequencer.reset();
                     self.bass.note_off();
                     self.active_motion = StepMotion::default();
+                    self.motion_slew.reset();
                     if let Some(base) = self.base_pattern_before_fill.take() {
                         self.bank.active_pattern = base;
                     }
                     self.fill_active = false;
                     self.mix_in_pos = 0;
+                    self.sync_playheads_to_active();
                 } else if !self.bank.chain.is_empty() {
                     self.chain_pos = 0;
                     let first = self.bank.chain[0].min(self.bank.patterns.len() - 1);
                     self.bank.active_pattern = first;
+                    self.sync_playheads_to_active();
+                } else {
+                    self.sync_playheads_to_active();
                 }
             }
             EngineCommand::SetBpm { bpm } => {
-                self.active_pattern_mut().bpm = bpm.clamp(40.0, 300.0);
+                self.active_pattern_mut().bpm = quantize_bpm(bpm);
             }
             EngineCommand::SetShuffle { shuffle } => {
                 self.active_pattern_mut().shuffle = shuffle.clamp(-0.5, 0.5);
             }
             EngineCommand::SetLastStep { last_step } => {
-                self.active_pattern_mut().last_step = last_step.clamp(1, MAX_STEPS);
+                let next = last_step.clamp(1, MAX_STEPS);
+                let pat = self.active_pattern_mut();
+                let prev = pat.last_step;
+                pat.last_step = next;
+                pat.maybe_autocopy_second_page(prev, next, false);
             }
             EngineCommand::SetBassLastStep { last_step } => {
-                self.active_pattern_mut().bass_last_step = last_step.clamp(1, MAX_STEPS);
+                let next = last_step.clamp(1, MAX_STEPS);
+                let pat = self.active_pattern_mut();
+                let prev = pat.bass_last_step;
+                pat.bass_last_step = next;
+                pat.maybe_autocopy_second_page(prev, next, true);
             }
             EngineCommand::SetBassTranspose { semitones } => {
                 self.active_pattern_mut().bass_transpose = semitones.clamp(-12, 12);
+            }
+            EngineCommand::SetRhythmScale { scale } => {
+                self.active_pattern_mut().rhythm_scale = scale;
+            }
+            EngineCommand::SetBassTriplet { enabled } => {
+                self.active_pattern_mut().bass_triplet = enabled;
+            }
+            EngineCommand::SetPatternSync { mode } => {
+                self.active_pattern_mut().pattern_sync = mode;
+            }
+            EngineCommand::ShiftPattern { scope, steps } => {
+                self.active_pattern_mut().shift_scope(scope, steps as i32);
+            }
+            EngineCommand::CopyPattern { dest, scope } => {
+                if dest < self.bank.patterns.len() {
+                    let src = self.active_pattern().clone();
+                    self.bank.patterns[dest].copy_scope_from(&src, scope);
+                }
+            }
+            EngineCommand::ReloadPattern { scope } => {
+                let idx = self.bank.active_pattern;
+                if idx < self.committed.patterns.len() {
+                    let saved = self.committed.patterns[idx].clone();
+                    self.bank.patterns[idx].copy_scope_from(&saved, scope);
+                }
+            }
+            EngineCommand::CommitBank => {
+                self.committed = self.bank.clone();
             }
             EngineCommand::SetStepLoop { start, length } => {
                 self.sequencer.set_step_loop(start, length);
             }
             EngineCommand::SelectPattern { index } => {
                 if index < self.bank.patterns.len() {
-                    self.bank.active_pattern = index;
                     self.fill_active = false;
                     self.base_pattern_before_fill = None;
                     self.active_motion = StepMotion::default();
+                    if self.playing {
+                        self.queued_pattern = Some(index);
+                        self.queued_rhythm_applied = false;
+                        self.queued_bass_applied = false;
+                        self.bank.active_pattern = index;
+                        if self.active_pattern().pattern_sync == PatternSync::Once {
+                            self.sequencer.request_once_realign();
+                        }
+                    } else {
+                        self.bank.active_pattern = index;
+                        self.sync_playheads_to_active();
+                    }
                 }
             }
             EngineCommand::LoadPattern { index, pattern } => {
@@ -147,6 +386,8 @@ impl SynthEngine {
                     if fill_idx != self.bank.active_pattern {
                         self.base_pattern_before_fill = Some(self.bank.active_pattern);
                         self.bank.active_pattern = fill_idx;
+                        self.rhythm_play_idx = fill_idx;
+                        self.bass_play_idx = fill_idx;
                         self.fill_active = true;
                     }
                 }
@@ -157,6 +398,7 @@ impl SynthEngine {
                 self.chain_pos = 0;
                 if let Some(&first) = self.bank.chain.first() {
                     self.bank.active_pattern = first;
+                    self.sync_playheads_to_active();
                 }
             }
             EngineCommand::SetMasterProbability { probability } => {
@@ -204,7 +446,8 @@ impl SynthEngine {
                 self.drums.trigger(track, velocity, accent, &kit);
             }
             EngineCommand::TriggerBassNote { note, accent, slide } => {
-                let transposed = (note as i16 + self.active_pattern().bass_transpose as i16)
+                let midi = note.clamp(12, 96);
+                let transposed = (midi as i16 + self.active_pattern().bass_transpose as i16)
                     .clamp(12, 96) as u8;
                 self.bass.note_on(transposed, accent, slide);
             }
@@ -237,15 +480,20 @@ impl SynthEngine {
     pub fn process_frame(&mut self) -> (f32, f32) {
         if self.playing {
             let events = {
-                let pat = &self.bank.patterns[self.bank.active_pattern];
-                self.sequencer.advance_sample(pat, self.sample_rate)
+                let r_idx = self.rhythm_play_idx.min(self.bank.patterns.len() - 1);
+                let b_idx = self.bass_play_idx.min(self.bank.patterns.len() - 1);
+                self.sequencer.advance_sample(
+                    &self.bank.patterns[r_idx],
+                    &self.bank.patterns[b_idx],
+                    self.sample_rate,
+                )
             };
 
             if let Some(m) = events.motion {
                 self.active_motion = m;
             }
 
-            let kit = self.bank.patterns[self.bank.active_pattern].kit.clone();
+            let kit = self.rhythm_pattern().kit.clone();
             for track in DrumTrack::ALL {
                 if let Some((vel, acc)) = events.drum_triggers[track.index()] {
                     self.drums.trigger(track, vel, acc, &kit);
@@ -269,37 +517,49 @@ impl SynthEngine {
                     }
                     self.fill_active = false;
                     self.active_motion = StepMotion::default();
+                    self.sync_playheads_to_active();
                 } else if !self.bank.chain.is_empty() {
                     self.chain_pos = (self.chain_pos + 1) % self.bank.chain.len();
                     let next_pat = self.bank.chain[self.chain_pos].min(self.bank.patterns.len() - 1);
                     self.bank.active_pattern = next_pat;
                     self.active_motion = StepMotion::default();
+                    self.sync_playheads_to_active();
+                } else if self.queued_pattern.is_some() {
+                    match self.rhythm_pattern().pattern_sync {
+                        PatternSync::Off => self.apply_queued_pattern(true, false),
+                        PatternSync::Once | PatternSync::Always => {
+                            self.apply_queued_pattern(true, true)
+                        }
+                    }
                 }
+            }
+            if events.bass_wrapped
+                && self.queued_pattern.is_some()
+                && self.rhythm_pattern().pattern_sync == PatternSync::Off
+            {
+                self.apply_queued_pattern(false, true);
             }
         }
 
-        // Apply active Motion parameter locks on temporary copies (zero heap allocation!)
-        let pat = &self.bank.patterns[self.bank.active_pattern];
-        let mut kit = pat.kit.clone();
-        let mut bass = pat.bass;
-        let mut fx = pat.fx;
-        if pat.motion_enabled {
-            let m = self.active_motion;
-            if let Some(v) = m.cutoff { bass.cutoff = v; }
-            if let Some(v) = m.resonance { bass.resonance = v; }
-            if let Some(v) = m.env_mod { bass.env_mod = v; }
-            if let Some(v) = m.bass_decay { bass.decay = v; }
-            if let Some(v) = m.bd_tune { kit.voices[DrumTrack::Bd.index()].tune = v; }
-            if let Some(v) = m.bd_decay { kit.voices[DrumTrack::Bd.index()].decay = v; }
-            if let Some(v) = m.sd_tune { kit.voices[DrumTrack::Sd.index()].tune = v; }
-            if let Some(v) = m.sd_decay { kit.voices[DrumTrack::Sd.index()].decay = v; }
-            if let Some(v) = m.delay_level { fx.delay_level = v; }
-            if let Some(v) = m.reverb_level { fx.reverb_level = v; }
-        }
+        // Apply active Motion parameter locks with per-sample slew (zero zipper / clicks).
+        let rhythm_pat = self.rhythm_pattern();
+        let bass_pat = self.bass_pattern();
+        let mut kit = rhythm_pat.kit.clone();
+        let mut bass = bass_pat.bass;
+        let mut fx = rhythm_pat.fx;
+        let bpm = rhythm_pat.bpm;
+        self.motion_slew.apply(
+            rhythm_pat.motion_enabled,
+            &self.active_motion,
+            &mut kit,
+            &mut bass,
+            &mut fx,
+            self.sample_rate,
+        );
 
         let drum_out = self
             .drums
-            .process_frame_ex(&kit, self.sample_rate, pat.bpm, fx.overdrive_drive);
+            .process_frame_ex(&kit, self.sample_rate, bpm, fx.overdrive_drive);
         let bass_out = self
             .bass
             .process_frame_driven(&bass, self.sample_rate, fx.overdrive_drive);
@@ -340,7 +600,7 @@ impl SynthEngine {
                 drum_r: drum_out.track_r,
             },
             &fx,
-            pat.bpm,
+            bpm,
         );
 
         let l = fx_out.left;
@@ -357,7 +617,7 @@ impl SynthEngine {
             current_step: self.sequencer.current_step(),
             bass_step: self.sequencer.bass_step(),
             active_pattern: self.bank.active_pattern,
-            bpm: self.active_pattern().bpm,
+            bpm: self.rhythm_pattern().bpm,
             peak_left: self.peak_l,
             peak_right: self.peak_r,
             sidechain_gain: self.sidechain_gain,
@@ -726,5 +986,279 @@ mod tests {
             max_duck > 0.95,
             "MUTE on the trigger track must disable sidechain, min_gain={max_duck}"
         );
+    }
+
+    #[test]
+    fn fine_tempo_quantizes_to_tenth_bpm() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.14 });
+        assert!((engine.telemetry().bpm - 120.1).abs() < 0.001);
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        let step = Sequencer::compute_step_samples(0, 120.1, 0.0, 48_000.0, 4.0, false) as usize;
+        for _ in 0..step {
+            engine.process_frame();
+        }
+        assert_eq!(engine.telemetry().current_step, 1);
+    }
+
+    #[test]
+    fn autocopy_first_page_when_extending_last_step_to_32() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetDrumStep {
+            track: DrumTrack::Bd,
+            step: 0,
+            value: DrumStep {
+                active: true,
+                velocity: 0.9,
+                accent: true,
+                probability: 100,
+                sub_step: SubStepMode::Off,
+                sub_step_probability: 100,
+            },
+        });
+        engine.apply_command(EngineCommand::SetBassStep {
+            step: 3,
+            value: BassStep {
+                active: true,
+                note: 36,
+                accent: false,
+                slide: false,
+                probability: 100,
+                gate: 0.55,
+                tie: false,
+            },
+        });
+        engine.apply_command(EngineCommand::SetLastStep { last_step: 32 });
+        engine.apply_command(EngineCommand::SetBassLastStep { last_step: 32 });
+        assert!(engine.active_pattern().drum_steps[DrumTrack::Bd.index()][16].active);
+        assert!(engine.active_pattern().bass_steps[19].active);
+        assert_eq!(engine.active_pattern().last_step, 32);
+    }
+
+    #[test]
+    fn pattern_shift_copy_and_reload_respect_scope() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::CommitBank);
+        engine.apply_command(EngineCommand::SetDrumStep {
+            track: DrumTrack::Sd,
+            step: 0,
+            value: DrumStep {
+                active: true,
+                ..DrumStep::default()
+            },
+        });
+        engine.apply_command(EngineCommand::SetBassStep {
+            step: 0,
+            value: BassStep {
+                active: true,
+                note: 40,
+                ..BassStep::default()
+            },
+        });
+        engine.apply_command(EngineCommand::ShiftPattern {
+            scope: PatternScope::Rhythm,
+            steps: 1,
+        });
+        assert!(!engine.active_pattern().drum_steps[DrumTrack::Sd.index()][0].active);
+        assert!(engine.active_pattern().drum_steps[DrumTrack::Sd.index()][1].active);
+        assert!(engine.active_pattern().bass_steps[0].active);
+
+        engine.apply_command(EngineCommand::CopyPattern {
+            dest: 5,
+            scope: PatternScope::Bass,
+        });
+        assert!(engine.bank().patterns[5].bass_steps[0].active);
+        assert_eq!(engine.bank().patterns[5].bass_steps[0].note, 40);
+        assert!(!engine.bank().patterns[5].drum_steps[DrumTrack::Sd.index()][1].active);
+
+        engine.apply_command(EngineCommand::CopyPattern {
+            dest: 6,
+            scope: PatternScope::Rhythm,
+        });
+        assert!(engine.bank().patterns[6].drum_steps[DrumTrack::Sd.index()][1].active);
+
+        engine.apply_command(EngineCommand::CopyPattern {
+            dest: 7,
+            scope: PatternScope::All,
+        });
+        assert!(engine.bank().patterns[7].drum_steps[DrumTrack::Sd.index()][1].active);
+        assert!(engine.bank().patterns[7].bass_steps[0].active);
+
+        engine.apply_command(EngineCommand::ReloadPattern {
+            scope: PatternScope::All,
+        });
+        assert!(!engine.active_pattern().drum_steps[DrumTrack::Sd.index()][1].active);
+        assert_eq!(
+            engine.active_pattern().bass_steps[0],
+            Pattern::factory_acid_house().bass_steps[0]
+        );
+    }
+
+    fn play_and_queue_pattern(sync: PatternSync) -> SynthEngine {
+        let mut engine = SynthEngine::new(48_000.0);
+        for idx in [0, 1] {
+            engine.apply_command(EngineCommand::SelectPattern { index: idx });
+            engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+            engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+            engine.apply_command(EngineCommand::SetLastStep { last_step: 4 });
+            engine.apply_command(EngineCommand::SetBassLastStep { last_step: 4 });
+            engine.apply_command(EngineCommand::SetPatternSync { mode: sync });
+        }
+        engine.apply_command(EngineCommand::SelectPattern { index: 0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        engine.apply_command(EngineCommand::SelectPattern { index: 1 });
+        engine
+    }
+
+    #[test]
+    fn pattern_sync_off_once_always_switch_timing() {
+        // OFF: rhythm switches at rhythm wrap; bass switches at bass wrap.
+        let mut off = play_and_queue_pattern(PatternSync::Off);
+        for _ in 0..(4 * 6_000) {
+            off.process_frame();
+        }
+        assert_eq!(off.rhythm_play_idx, 1);
+        assert_eq!(off.bass_play_idx, 1);
+
+        // Force a bass length mismatch so OFF can switch the two parts apart.
+        let mut split = SynthEngine::new(48_000.0);
+        split.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        split.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+        split.apply_command(EngineCommand::SetLastStep { last_step: 4 });
+        split.apply_command(EngineCommand::SetBassLastStep { last_step: 6 });
+        split.apply_command(EngineCommand::SetPatternSync {
+            mode: PatternSync::Off,
+        });
+        split.apply_command(EngineCommand::SelectPattern { index: 1 });
+        split.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        split.apply_command(EngineCommand::SetLastStep { last_step: 4 });
+        split.apply_command(EngineCommand::SetBassLastStep { last_step: 6 });
+        split.apply_command(EngineCommand::SetPatternSync {
+            mode: PatternSync::Off,
+        });
+        split.apply_command(EngineCommand::SelectPattern { index: 0 });
+        split.apply_command(EngineCommand::SetPlaying { playing: true });
+        split.apply_command(EngineCommand::SelectPattern { index: 1 });
+        for _ in 0..(4 * 6_000) {
+            split.process_frame();
+        }
+        assert_eq!(split.rhythm_play_idx, 1, "OFF rhythm switches at rhythm wrap");
+        assert_eq!(split.bass_play_idx, 0, "OFF bass waits for its own wrap");
+        for _ in 0..(2 * 6_000) {
+            split.process_frame();
+        }
+        assert_eq!(split.bass_play_idx, 1, "OFF bass switches at bass wrap");
+
+        let mut once = play_and_queue_pattern(PatternSync::Once);
+        for _ in 0..(4 * 6_000) {
+            once.process_frame();
+        }
+        assert_eq!(once.rhythm_play_idx, 1);
+        assert_eq!(once.bass_play_idx, 1);
+
+        let mut always = play_and_queue_pattern(PatternSync::Always);
+        always.apply_command(EngineCommand::SetBassLastStep { last_step: 3 });
+        // last-step edit applies to the queued pattern (index 1); keep playing pattern 0 at 4/4
+        always.bank.patterns[0].bass_last_step = 3;
+        always.bank.patterns[0].pattern_sync = PatternSync::Always;
+        for _ in 0..(4 * 6_000) {
+            always.process_frame();
+        }
+        assert_eq!(always.rhythm_play_idx, 1);
+        assert_eq!(always.bass_play_idx, 1);
+        assert_eq!(always.telemetry().bass_step, 0);
+    }
+
+    #[test]
+    fn motion_slew_ramps_without_nan_and_respects_peak() {
+        let mut engine = SynthEngine::new(48_000.0);
+        let mut pat = Pattern::factory_acid_house();
+        pat.bpm = 120.0;
+        pat.shuffle = 0.0;
+        pat.motion_enabled = true;
+        pat.motion_steps[0].cutoff = Some(0.15);
+        pat.motion_steps[1].cutoff = Some(0.92);
+        engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(pat),
+        });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        let mut peak = 0.0_f32;
+        let mut prev: Option<f32> = None;
+        let mut max_delta = 0.0_f32;
+        for n in 0..12_000 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite(), "NaN/Inf at sample {n}");
+            peak = peak.max(l.abs()).max(r.abs());
+            let cutoff = engine.motion_slew.cutoff;
+            if let Some(p) = prev {
+                max_delta = max_delta.max((cutoff - p).abs());
+            }
+            prev = Some(cutoff);
+        }
+        assert!(peak <= 1.0, "motion slew clipped, peak={peak}");
+        assert!(
+            max_delta < 0.08,
+            "motion cutoff jumped too far in one sample: {max_delta}"
+        );
+        assert!(engine.motion_slew.cutoff > 0.5, "slew should approach the step-1 cutoff lock");
+    }
+
+    #[test]
+    fn kybd_c0_c7_and_phase2_serde_defaults_load_legacy_banks() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::TriggerBassNote {
+            note: 12,
+            accent: false,
+            slide: false,
+        });
+        engine.apply_command(EngineCommand::TriggerBassNote {
+            note: 96,
+            accent: true,
+            slide: false,
+        });
+        let (l, r) = engine.process_frame();
+        assert!(l.is_finite() && r.is_finite());
+
+        let bank = PatternBank::default();
+        let json = serde_json::to_string(&bank).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        if let Some(pats) = value.get_mut("patterns").and_then(|p| p.as_array_mut()) {
+            for pat in pats {
+                if let Some(obj) = pat.as_object_mut() {
+                    obj.remove("rhythm_scale");
+                    obj.remove("bass_triplet");
+                    obj.remove("pattern_sync");
+                    obj.remove("bass_transpose");
+                    if let Some(steps) = obj.get_mut("drum_steps").and_then(|s| s.as_array_mut()) {
+                        for row in steps {
+                            if let Some(arr) = row.as_array_mut() {
+                                for st in arr {
+                                    if let Some(s) = st.as_object_mut() {
+                                        s.remove("sub_step_probability");
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let parsed: PatternBank = serde_json::from_value(value).expect("phase-2 legacy bank");
+        assert_eq!(parsed.patterns[0].rhythm_scale, RhythmScale::Sixteen);
+        assert!(!parsed.patterns[0].bass_triplet);
+        assert_eq!(parsed.patterns[0].pattern_sync, PatternSync::Off);
+        assert_eq!(parsed.patterns[0].drum_steps[0][0].sub_step_probability, 100);
+
+        for preset in [
+            Pattern::factory_acid_house(),
+            Pattern::factory_electro_808(),
+            Pattern::factory_fill_roll(),
+        ] {
+            assert_eq!(preset.rhythm_scale, RhythmScale::Sixteen);
+            assert!(!preset.bass_triplet);
+        }
     }
 }

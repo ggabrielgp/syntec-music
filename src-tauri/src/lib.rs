@@ -20,19 +20,47 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
     let active = bank.active_pattern;
     match cmd {
         EngineCommand::SetBpm { bpm } => {
-            bank.patterns[active].bpm = bpm.clamp(40.0, 300.0);
+            bank.patterns[active].bpm = syntec_dsp::quantize_bpm(*bpm);
         }
         EngineCommand::SetShuffle { shuffle } => {
             bank.patterns[active].shuffle = shuffle.clamp(-0.5, 0.5);
         }
-        EngineCommand::SetLastStep { last_step } => {
-            bank.patterns[active].last_step = (*last_step).clamp(1, MAX_STEPS);
-        }
-        EngineCommand::SetBassLastStep { last_step } => {
-            bank.patterns[active].bass_last_step = (*last_step).clamp(1, MAX_STEPS);
-        }
         EngineCommand::SetBassTranspose { semitones } => {
             bank.patterns[active].bass_transpose = (*semitones).clamp(-12, 12);
+        }
+        EngineCommand::SetRhythmScale { scale } => {
+            bank.patterns[active].rhythm_scale = *scale;
+        }
+        EngineCommand::SetBassTriplet { enabled } => {
+            bank.patterns[active].bass_triplet = *enabled;
+        }
+        EngineCommand::SetPatternSync { mode } => {
+            bank.patterns[active].pattern_sync = *mode;
+        }
+        EngineCommand::ShiftPattern { scope, steps } => {
+            bank.patterns[active].shift_scope(*scope, *steps as i32);
+        }
+        EngineCommand::CopyPattern { dest, scope } => {
+            if *dest < bank.patterns.len() {
+                let src = bank.patterns[active].clone();
+                bank.patterns[*dest].copy_scope_from(&src, *scope);
+            }
+        }
+        EngineCommand::ReloadPattern { scope } => {
+            let _ = scope;
+        }
+        EngineCommand::CommitBank => {}
+        EngineCommand::SetLastStep { last_step } => {
+            let next = (*last_step).clamp(1, MAX_STEPS);
+            let prev = bank.patterns[active].last_step;
+            bank.patterns[active].last_step = next;
+            bank.patterns[active].maybe_autocopy_second_page(prev, next, false);
+        }
+        EngineCommand::SetBassLastStep { last_step } => {
+            let next = (*last_step).clamp(1, MAX_STEPS);
+            let prev = bank.patterns[active].bass_last_step;
+            bank.patterns[active].bass_last_step = next;
+            bank.patterns[active].maybe_autocopy_second_page(prev, next, true);
         }
         EngineCommand::SetFillPattern { pattern_index } => {
             bank.patterns[active].fill_pattern = *pattern_index;

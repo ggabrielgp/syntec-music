@@ -46,6 +46,69 @@ fn default_delay_division() -> u8 {
 fn default_overdrive_on_bass() -> bool {
     true
 }
+/// Quantize tempo to the official T-8 v1.02 0.1 BPM grid.
+pub fn quantize_bpm(bpm: f32) -> f32 {
+    ((bpm.clamp(40.0, 300.0) * 10.0).round()) / 10.0
+}
+
+/// Official T-8 v1.02 `r.SCL` rhythm step scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum RhythmScale {
+    #[default]
+    #[serde(rename = "16")]
+    Sixteen,
+    #[serde(rename = "32")]
+    ThirtyTwo,
+    #[serde(rename = "8-3")]
+    EightTriplet,
+    #[serde(rename = "16-3")]
+    SixteenTriplet,
+}
+
+impl RhythmScale {
+    /// Steps per quarter-note beat for this rhythm scale.
+    pub fn steps_per_quarter(self) -> f32 {
+        match self {
+            RhythmScale::Sixteen => 4.0,
+            RhythmScale::ThirtyTwo => 8.0,
+            RhythmScale::EightTriplet => 3.0,
+            RhythmScale::SixteenTriplet => 6.0,
+        }
+    }
+
+    pub fn uses_shuffle(self) -> bool {
+        matches!(self, RhythmScale::Sixteen | RhythmScale::ThirtyTwo)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RhythmScale::Sixteen => "16",
+            RhythmScale::ThirtyTwo => "32",
+            RhythmScale::EightTriplet => "8-3",
+            RhythmScale::SixteenTriplet => "16-3",
+        }
+    }
+}
+
+/// Official T-8 v1.02 `P.Syn` pattern-sync mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PatternSync {
+    #[default]
+    Off,
+    Once,
+    Always,
+}
+
+/// Scope for pattern copy / reload / shift operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PatternScope {
+    #[default]
+    All,
+    Rhythm,
+    Bass,
+}
 
 /// The 6 TR-heritage rhythm tracks on the Roland AIRA Compact T-8.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -546,6 +609,9 @@ pub struct DrumStep {
     pub accent: bool,
     pub probability: u8,
     pub sub_step: SubStepMode,
+    /// Official T-8 sub-step / ratchet probability (`0–100%`).
+    #[serde(default = "default_hundred_u8")]
+    pub sub_step_probability: u8,
 }
 
 impl Default for DrumStep {
@@ -556,6 +622,7 @@ impl Default for DrumStep {
             accent: false,
             probability: 100,
             sub_step: SubStepMode::Off,
+            sub_step_probability: 100,
         }
     }
 }
@@ -618,6 +685,15 @@ pub struct Pattern {
     /// Official T-8 bass pattern Transpose in semitones (`-12..=12`).
     #[serde(default)]
     pub bass_transpose: i8,
+    /// Official T-8 `r.SCL` rhythm step scale.
+    #[serde(default)]
+    pub rhythm_scale: RhythmScale,
+    /// Official T-8 `b.Tri` — bass steps use an eighth-note triplet grid when true.
+    #[serde(default)]
+    pub bass_triplet: bool,
+    /// Official T-8 `P.Syn` rhythm/bass pattern synchronization.
+    #[serde(default)]
+    pub pattern_sync: PatternSync,
 }
 
 impl Default for Pattern {
@@ -637,6 +713,99 @@ impl Default for Pattern {
             bass: BassParams::default(),
             fx: FxParams::default(),
             bass_transpose: 0,
+            rhythm_scale: RhythmScale::Sixteen,
+            bass_triplet: false,
+            pattern_sync: PatternSync::Off,
+        }
+    }
+}
+
+impl Pattern {
+    pub fn rhythm_second_page_empty(&self) -> bool {
+        (16..MAX_STEPS).all(|s| {
+            DrumTrack::ALL
+                .iter()
+                .all(|&t| !self.drum_steps[t.index()][s].active)
+                && self.motion_steps[s].is_empty()
+        })
+    }
+
+    pub fn bass_second_page_empty(&self) -> bool {
+        (16..MAX_STEPS).all(|s| !self.bass_steps[s].active && !self.bass_steps[s].tie)
+    }
+
+    /// When last step extends from ≤16 to 32 and steps 17–32 are empty, copy 1–16 → 17–32.
+    pub fn maybe_autocopy_second_page(&mut self, prev_last: usize, next_last: usize, bass: bool) {
+        if prev_last > 16 || next_last <= 16 {
+            return;
+        }
+        if bass {
+            if self.bass_second_page_empty() {
+                for s in 0..16 {
+                    self.bass_steps[s + 16] = self.bass_steps[s];
+                }
+            }
+        } else if self.rhythm_second_page_empty() {
+            for track in 0..NUM_DRUM_TRACKS {
+                for s in 0..16 {
+                    self.drum_steps[track][s + 16] = self.drum_steps[track][s];
+                }
+            }
+            for s in 0..16 {
+                self.motion_steps[s + 16] = self.motion_steps[s];
+            }
+        }
+    }
+
+    pub fn shift_scope(&mut self, scope: PatternScope, steps: i32) {
+        let n = MAX_STEPS as i32;
+        let shift = ((steps % n) + n) % n;
+        if shift == 0 {
+            return;
+        }
+        let shift = shift as usize;
+        if matches!(scope, PatternScope::All | PatternScope::Rhythm) {
+            for track in 0..NUM_DRUM_TRACKS {
+                let old = self.drum_steps[track];
+                for i in 0..MAX_STEPS {
+                    self.drum_steps[track][(i + shift) % MAX_STEPS] = old[i];
+                }
+            }
+            let old_motion = self.motion_steps;
+            for i in 0..MAX_STEPS {
+                self.motion_steps[(i + shift) % MAX_STEPS] = old_motion[i];
+            }
+        }
+        if matches!(scope, PatternScope::All | PatternScope::Bass) {
+            let old = self.bass_steps;
+            for i in 0..MAX_STEPS {
+                self.bass_steps[(i + shift) % MAX_STEPS] = old[i];
+            }
+        }
+    }
+
+    pub fn copy_scope_from(&mut self, src: &Pattern, scope: PatternScope) {
+        match scope {
+            PatternScope::All => {
+                let name = self.name.clone();
+                *self = src.clone();
+                self.name = name;
+            }
+            PatternScope::Rhythm => {
+                self.drum_steps = src.drum_steps;
+                self.last_step = src.last_step;
+                self.motion_steps = src.motion_steps;
+                self.motion_enabled = src.motion_enabled;
+                self.rhythm_scale = src.rhythm_scale;
+                self.kit = src.kit.clone();
+            }
+            PatternScope::Bass => {
+                self.bass_steps = src.bass_steps;
+                self.bass_last_step = src.bass_last_step;
+                self.bass_triplet = src.bass_triplet;
+                self.bass_transpose = src.bass_transpose;
+                self.bass = src.bass;
+            }
         }
     }
 }
@@ -784,6 +953,7 @@ impl Pattern {
                 accent: s >= 14,
                 probability: 100,
                 sub_step: if s == 15 { SubStepMode::Double } else { SubStepMode::Off },
+                sub_step_probability: 100,
             };
         }
         for s in [9, 11, 13, 15] {
@@ -846,6 +1016,13 @@ pub enum EngineCommand {
     SetLastStep { last_step: usize },
     SetBassLastStep { last_step: usize },
     SetBassTranspose { semitones: i8 },
+    SetRhythmScale { scale: RhythmScale },
+    SetBassTriplet { enabled: bool },
+    SetPatternSync { mode: PatternSync },
+    ShiftPattern { scope: PatternScope, steps: i8 },
+    CopyPattern { dest: usize, scope: PatternScope },
+    ReloadPattern { scope: PatternScope },
+    CommitBank,
     SetStepLoop { start: Option<usize>, length: usize },
     SelectPattern { index: usize },
     LoadPattern { index: usize, pattern: Box<Pattern> },

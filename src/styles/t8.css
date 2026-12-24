@@ -2170,6 +2170,17 @@ html.t8-compact-landscape .t8-menu-drawer {
   padding: 10px 12px;
 }
 
+html.t8-compact-landscape .t8-drawer-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #14171b;
+  padding-top: 2px;
+  margin: -2px -4px 0;
+  padding-left: 4px;
+  padding-right: 4px;
+}
+
 html.t8-compact-landscape .t8-preset-grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;

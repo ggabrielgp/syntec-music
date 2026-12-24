@@ -3,10 +3,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { WebT8AudioBridge } from "../audio/webAudioBridge";
 import {
+  clonePatternScope,
   createFallbackBank,
   EngineCommand,
+  maybeAutocopySecondPage,
   Pattern,
   PatternBank,
+  quantizeBpm,
+  shiftPatternScope,
   TelemetrySnapshot,
   trackIndex,
 } from "../types/t8";
@@ -47,22 +51,53 @@ function applyOptimistic(bank: PatternBank, cmd: EngineCommand): PatternBank {
       nextPatterns[cmd.index] = structuredClone(cmd.pattern);
       return { ...bank, patterns: nextPatterns };
     case "set_bpm":
-      nextPatterns[active] = { ...cur, bpm: Math.max(40, Math.min(300, cmd.bpm)) };
+      nextPatterns[active] = { ...cur, bpm: quantizeBpm(cmd.bpm) };
       return { ...bank, patterns: nextPatterns };
     case "set_shuffle":
       nextPatterns[active] = { ...cur, shuffle: Math.max(-0.5, Math.min(0.5, cmd.shuffle)) };
       return { ...bank, patterns: nextPatterns };
-    case "set_last_step":
-      nextPatterns[active] = { ...cur, last_step: Math.max(1, Math.min(32, cmd.last_step)) };
+    case "set_last_step": {
+      const nextLast = Math.max(1, Math.min(32, cmd.last_step));
+      nextPatterns[active] = maybeAutocopySecondPage(
+        { ...cur, last_step: nextLast },
+        cur.last_step,
+        nextLast,
+        false
+      );
       return { ...bank, patterns: nextPatterns };
-    case "set_bass_last_step":
-      nextPatterns[active] = { ...cur, bass_last_step: Math.max(1, Math.min(32, cmd.last_step)) };
+    }
+    case "set_bass_last_step": {
+      const nextLast = Math.max(1, Math.min(32, cmd.last_step));
+      nextPatterns[active] = maybeAutocopySecondPage(
+        { ...cur, bass_last_step: nextLast },
+        cur.bass_last_step,
+        nextLast,
+        true
+      );
       return { ...bank, patterns: nextPatterns };
+    }
     case "set_bass_transpose":
       nextPatterns[active] = {
         ...cur,
         bass_transpose: Math.max(-12, Math.min(12, Math.round(cmd.semitones))),
       };
+      return { ...bank, patterns: nextPatterns };
+    case "set_rhythm_scale":
+      nextPatterns[active] = { ...cur, rhythm_scale: cmd.scale };
+      return { ...bank, patterns: nextPatterns };
+    case "set_bass_triplet":
+      nextPatterns[active] = { ...cur, bass_triplet: cmd.enabled };
+      return { ...bank, patterns: nextPatterns };
+    case "set_pattern_sync":
+      nextPatterns[active] = { ...cur, pattern_sync: cmd.mode };
+      return { ...bank, patterns: nextPatterns };
+    case "shift_pattern":
+      nextPatterns[active] = shiftPatternScope(cur, cmd.scope, cmd.steps);
+      return { ...bank, patterns: nextPatterns };
+    case "copy_pattern":
+      if (cmd.dest >= 0 && cmd.dest < nextPatterns.length) {
+        nextPatterns[cmd.dest] = clonePatternScope(cur, nextPatterns[cmd.dest], cmd.scope);
+      }
       return { ...bank, patterns: nextPatterns };
     case "set_fill_pattern":
       nextPatterns[active] = { ...cur, fill_pattern: cmd.pattern_index };
@@ -137,6 +172,7 @@ export function useT8Engine() {
   const webBridgeRef = useRef<WebT8AudioBridge | null>(null);
   const bankRef = useRef(bank);
   bankRef.current = bank;
+  const committedBankRef = useRef<PatternBank>(createFallbackBank());
 
   // Initialize Desktop Tauri or Browser WebAssembly AudioWorklet bridge
   useEffect(() => {
@@ -150,6 +186,7 @@ export function useT8Engine() {
         .then(([b, sr, t]) => {
           if (!active) return;
           setBank(b);
+          committedBankRef.current = structuredClone(b);
           setSampleRate(sr);
           setTelemetry(t);
           setLoaded(true);
@@ -178,6 +215,9 @@ export function useT8Engine() {
       const stored = bridge.loadStoredBank();
       if (stored) {
         setBank(stored);
+        committedBankRef.current = structuredClone(stored);
+      } else {
+        committedBankRef.current = structuredClone(bankRef.current);
       }
       setLoaded(true);
 
@@ -221,7 +261,23 @@ export function useT8Engine() {
   }, []);
 
   const sendCommand = useCallback((cmd: EngineCommand) => {
-    setBank((prev) => applyOptimistic(prev, cmd));
+    if (cmd.type === "commit_bank") {
+      committedBankRef.current = structuredClone(bankRef.current);
+    } else if (cmd.type === "reload_pattern") {
+      setBank((prev) => {
+        const saved = committedBankRef.current.patterns[prev.active_pattern];
+        if (!saved) return prev;
+        const nextPatterns = prev.patterns.slice();
+        nextPatterns[prev.active_pattern] = clonePatternScope(
+          saved,
+          prev.patterns[prev.active_pattern],
+          cmd.scope
+        );
+        return { ...prev, patterns: nextPatterns };
+      });
+    } else {
+      setBank((prev) => applyOptimistic(prev, cmd));
+    }
 
     if (cmd.type === "set_playing") {
       setTelemetry((prev) => ({
@@ -261,11 +317,15 @@ export function useT8Engine() {
   const saveBankToDisk = useCallback(async () => {
     if (!isTauriRuntime()) {
       webBridgeRef.current?.saveStoredBank(bankRef.current);
+      committedBankRef.current = structuredClone(bankRef.current);
+      webBridgeRef.current?.sendCommand({ type: "commit_bank" }, bankRef.current);
       setStatusMessage("Saved 64-pattern bank in browser storage");
       return;
     }
     try {
       const savedPath = await invoke<string>("save_bank");
+      committedBankRef.current = structuredClone(bankRef.current);
+      invoke("send_command", { cmd: { type: "commit_bank" } }).catch(() => {});
       setStatusMessage(`Bank saved: ${savedPath}`);
     } catch (err) {
       setStatusMessage(`Save failed: ${String(err)}`);
@@ -276,6 +336,7 @@ export function useT8Engine() {
     if (!isTauriRuntime()) {
       const fresh = createFallbackBank();
       setBank(fresh);
+      committedBankRef.current = structuredClone(fresh);
       webBridgeRef.current?.loadBank(fresh);
       webBridgeRef.current?.saveStoredBank(fresh);
       setStatusMessage("Factory 64-pattern bank restored");
@@ -284,6 +345,7 @@ export function useT8Engine() {
     try {
       const fresh = await invoke<PatternBank>("reset_factory_bank");
       setBank(fresh);
+      committedBankRef.current = structuredClone(fresh);
       setStatusMessage("Factory 64-pattern bank restored");
     } catch (err) {
       setStatusMessage(`Reset failed: ${String(err)}`);

@@ -15,6 +15,7 @@ import {
   midiToNoteName,
   MotionParam,
   patternCode,
+  quantizeBpm,
   SelectedTrack,
   trackIndex,
 } from "./types/t8";
@@ -195,7 +196,7 @@ export default function App() {
   };
 
   const triggerKybdNote = (semitone: number) => {
-    const midi = baseMidi + semitone;
+    const midi = Math.max(12, Math.min(96, baseMidi + semitone));
     setPressedMidi(midi);
     setDisplayOverride(midiToNoteName(midi));
     sendCommand({ type: "trigger_bass_note", note: midi, accent: accentMode, slide: kybdSlide });
@@ -239,11 +240,11 @@ export default function App() {
       if (deckMode === "KYBD") {
         const k = e.key.toLowerCase();
         if (k === "z") {
-          setKybdOctave((o) => Math.max(1, o - 1));
+          setKybdOctave((o) => Math.max(0, o - 1));
           return;
         }
         if (k === "x") {
-          setKybdOctave((o) => Math.min(4, o + 1));
+          setKybdOctave((o) => Math.min(7, o + 1));
           return;
         }
         if (k in PC_KEY_TO_SEMITONE) {
@@ -406,6 +407,13 @@ export default function App() {
         case 5: // STEP 17-32
           setPage(1);
           setSelectedStep(16 + (selectedStep % 16));
+          if (isBass) {
+            if (activePattern.bass_last_step <= 16) {
+              sendCommand({ type: "set_bass_last_step", last_step: 32 });
+            }
+          } else if (activePattern.last_step <= 16) {
+            sendCommand({ type: "set_last_step", last_step: 32 });
+          }
           flashDisplay("17-32");
           return;
         case 6: // FILL TRG (fires real Fill-In pattern until end of bar!)
@@ -476,13 +484,13 @@ export default function App() {
         triggerKybdNote(def.semitone);
       } else if (localIdx === 13) {
         setKybdOctave((o) => {
-          const n = Math.max(1, o - 1);
+          const n = Math.max(0, o - 1);
           flashDisplay(`OC.${n}`);
           return n;
         });
       } else if (localIdx === 14) {
         setKybdOctave((o) => {
-          const n = Math.min(4, o + 1);
+          const n = Math.min(7, o + 1);
           flashDisplay(`OC.${n}`);
           return n;
         });
@@ -711,7 +719,7 @@ export default function App() {
                         ? sendCommand({ type: "set_shuffle", shuffle: v })
                         : deckMode === "PATTERN"
                         ? sendCommand({ type: "set_master_probability", probability: Math.round(v) })
-                        : sendCommand({ type: "set_bpm", bpm: Math.round(v * 2) / 2 })
+                        : sendCommand({ type: "set_bpm", bpm: quantizeBpm(v) })
                     }
                     onPreview={setDisplayOverride}
                   />
@@ -1096,7 +1104,8 @@ export default function App() {
                     if (bank.active_pattern === patIdx) litClass = "is-accent";
                     else if (hasData) litClass = "is-orange";
                   } else if (deckMode === "KYBD") {
-                    const midi = kdef.semitone !== null ? baseMidi + kdef.semitone : null;
+                    const midi =
+                      kdef.semitone !== null ? Math.max(12, Math.min(96, baseMidi + kdef.semitone)) : null;
                     const isPressed = midi !== null && pressedMidi === midi;
                     if (isPressed || (localIdx === 15 && kybdSlide)) {
                       litClass = "is-orange is-pressed";
@@ -1213,6 +1222,13 @@ export default function App() {
                   onClick={() => {
                     setPage(1);
                     setSelectedStep(16 + (selectedStep % 16));
+                    if (isBass) {
+                      if (activePattern.bass_last_step <= 16) {
+                        sendCommand({ type: "set_bass_last_step", last_step: 32 });
+                      }
+                    } else if (activePattern.last_step <= 16) {
+                      sendCommand({ type: "set_last_step", last_step: 32 });
+                    }
                   }}
                 >
                   17-32

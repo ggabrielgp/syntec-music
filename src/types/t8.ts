@@ -127,12 +127,24 @@ export interface StepMotion {
 
 export type SubStepMode = "off" | "flam" | "double" | "triple" | "quad";
 
+export type RhythmScale = "16" | "32" | "8-3" | "16-3";
+export type PatternSync = "off" | "once" | "always";
+export type PatternScope = "all" | "rhythm" | "bass";
+
+export const RHYTHM_SCALES: readonly RhythmScale[] = ["16", "32", "8-3", "16-3"] as const;
+export const PATTERN_SYNC_MODES: { id: PatternSync; label: string }[] = [
+  { id: "off", label: "OFF" },
+  { id: "once", label: "OnCE" },
+  { id: "always", label: "ALWy" },
+];
+
 export interface DrumStep {
   active: boolean;
   velocity: number;
   accent: boolean;
   probability: number;
   sub_step: SubStepMode;
+  sub_step_probability: number;
 }
 
 export interface BassStep {
@@ -160,6 +172,9 @@ export interface Pattern {
   bass: BassParams;
   fx: FxParams;
   bass_transpose: number;
+  rhythm_scale: RhythmScale;
+  bass_triplet: boolean;
+  pattern_sync: PatternSync;
 }
 
 export interface PatternBank {
@@ -190,6 +205,13 @@ export type EngineCommand =
   | { type: "set_last_step"; last_step: number }
   | { type: "set_bass_last_step"; last_step: number }
   | { type: "set_bass_transpose"; semitones: number }
+  | { type: "set_rhythm_scale"; scale: RhythmScale }
+  | { type: "set_bass_triplet"; enabled: boolean }
+  | { type: "set_pattern_sync"; mode: PatternSync }
+  | { type: "shift_pattern"; scope: PatternScope; steps: number }
+  | { type: "copy_pattern"; dest: number; scope: PatternScope }
+  | { type: "reload_pattern"; scope: PatternScope }
+  | { type: "commit_bank" }
   | { type: "set_step_loop"; start: number | null; length: number }
   | { type: "select_pattern"; index: number }
   | { type: "load_pattern"; index: number; pattern: Pattern }
@@ -239,6 +261,7 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
       accent: false,
       probability: 100,
       sub_step: "off" as SubStepMode,
+      sub_step_probability: 100,
     }));
 
   const defaultModels: DrumVoiceModel[] = ["tr909", "tr606", "tr808", "tr808", "tr606", "tr606"];
@@ -326,6 +349,9 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
       sidechain_dg_mix_in: 0.42,
     },
     bass_transpose: 0,
+    rhythm_scale: "16",
+    bass_triplet: false,
+    pattern_sync: "off",
   };
 }
 
@@ -343,7 +369,16 @@ export function normalizePattern(pattern: Pattern): Pattern {
     fill_pattern: pattern.fill_pattern ?? empty.fill_pattern,
     motion_enabled: pattern.motion_enabled ?? true,
     motion_steps: pattern.motion_steps?.length ? pattern.motion_steps : empty.motion_steps,
-    drum_steps: pattern.drum_steps?.length === 6 ? pattern.drum_steps : empty.drum_steps,
+    drum_steps:
+      pattern.drum_steps?.length === 6
+        ? pattern.drum_steps.map((row) =>
+            row.map((step) => ({
+              ...empty.drum_steps[0][0],
+              ...step,
+              sub_step_probability: step.sub_step_probability ?? 100,
+            }))
+          )
+        : empty.drum_steps,
     bass_steps: (pattern.bass_steps ?? empty.bass_steps).map((step) => ({
       ...empty.bass_steps[0],
       ...step,
@@ -378,7 +413,72 @@ export function normalizePattern(pattern: Pattern): Pattern {
         pattern.fx?.sidechain_dg_mix_in ?? (pattern.fx?.mix_in_sidechain === false ? 0 : 0.42),
     },
     bass_transpose: pattern.bass_transpose ?? 0,
+    rhythm_scale: pattern.rhythm_scale ?? "16",
+    bass_triplet: pattern.bass_triplet ?? false,
+    pattern_sync: pattern.pattern_sync ?? "off",
   };
+}
+
+export function quantizeBpm(bpm: number): number {
+  return Math.round(Math.max(40, Math.min(300, bpm)) * 10) / 10;
+}
+
+export function clonePatternScope(src: Pattern, dest: Pattern, scope: PatternScope): Pattern {
+  if (scope === "all") {
+    return { ...structuredClone(src), name: dest.name };
+  }
+  if (scope === "rhythm") {
+    return {
+      ...dest,
+      drum_steps: structuredClone(src.drum_steps),
+      last_step: src.last_step,
+      motion_steps: structuredClone(src.motion_steps),
+      motion_enabled: src.motion_enabled,
+      rhythm_scale: src.rhythm_scale,
+      kit: structuredClone(src.kit),
+    };
+  }
+  return {
+    ...dest,
+    bass_steps: structuredClone(src.bass_steps),
+    bass_last_step: src.bass_last_step,
+    bass_triplet: src.bass_triplet,
+    bass_transpose: src.bass_transpose,
+    bass: structuredClone(src.bass),
+  };
+}
+
+export function shiftPatternScope(pattern: Pattern, scope: PatternScope, steps: number): Pattern {
+  const next = structuredClone(pattern);
+  const n = 32;
+  const shift = ((steps % n) + n) % n;
+  if (shift === 0) return next;
+  if (scope === "all" || scope === "rhythm") {
+    next.drum_steps = next.drum_steps.map((row) => row.map((_, i) => row[(i - shift + n) % n]));
+    next.motion_steps = next.motion_steps.map((_, i) => pattern.motion_steps[(i - shift + n) % n]);
+  }
+  if (scope === "all" || scope === "bass") {
+    next.bass_steps = next.bass_steps.map((_, i) => pattern.bass_steps[(i - shift + n) % n]);
+  }
+  return next;
+}
+
+export function maybeAutocopySecondPage(pattern: Pattern, prevLast: number, nextLast: number, bass: boolean): Pattern {
+  if (prevLast > 16 || nextLast <= 16) return pattern;
+  const next = structuredClone(pattern);
+  if (bass) {
+    const empty = next.bass_steps.slice(16).every((s) => !s.active && !s.tie);
+    if (empty) {
+      for (let s = 0; s < 16; s++) next.bass_steps[s + 16] = { ...next.bass_steps[s] };
+    }
+  } else {
+    const empty = next.drum_steps.every((row) => row.slice(16).every((s) => !s.active));
+    if (empty) {
+      next.drum_steps = next.drum_steps.map((row) => row.map((st, i) => (i >= 16 ? { ...row[i - 16] } : st)));
+      next.motion_steps = next.motion_steps.map((m, i) => (i >= 16 ? { ...next.motion_steps[i - 16] } : m));
+    }
+  }
+  return next;
 }
 
 export function normalizeBank(bank: PatternBank): PatternBank {

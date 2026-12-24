@@ -43,6 +43,7 @@ function drumStep(hit: DrumHit): DrumStep {
     accent: hit.accent ?? false,
     probability: hit.probability ?? 100,
     sub_step: hit.sub_step ?? "off",
+    sub_step_probability: 100,
   };
 }
 
