@@ -323,6 +323,7 @@ export default function App() {
         slide,
         probability: 100,
         gate: slide ? 0.95 : 0.55,
+        tie: false,
       };
     }
     replacePattern(bank.active_pattern, next);

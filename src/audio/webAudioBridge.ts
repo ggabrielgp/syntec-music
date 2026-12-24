@@ -1,4 +1,4 @@
-import { EngineCommand, PatternBank, TelemetrySnapshot } from "../types/t8";
+import { EngineCommand, normalizeBank, PatternBank, TelemetrySnapshot } from "../types/t8";
 
 const STORAGE_KEY = "syntec_t8_bank_v1";
 const WORKLET_URL = "/t8-worklet.js?v=3";
@@ -56,7 +56,7 @@ export class WebT8AudioBridge {
       if (!raw) return null;
       const parsed = JSON.parse(raw) as PatternBank;
       if (Array.isArray(parsed.patterns) && parsed.patterns.length === 64) {
-        return parsed;
+        return normalizeBank(parsed);
       }
     } catch {
       // ignore corrupted local storage

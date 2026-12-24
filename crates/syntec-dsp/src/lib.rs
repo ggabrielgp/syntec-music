@@ -114,6 +114,9 @@ impl SynthEngine {
             EngineCommand::SetBassLastStep { last_step } => {
                 self.active_pattern_mut().bass_last_step = last_step.clamp(1, MAX_STEPS);
             }
+            EngineCommand::SetBassTranspose { semitones } => {
+                self.active_pattern_mut().bass_transpose = semitones.clamp(-12, 12);
+            }
             EngineCommand::SetStepLoop { start, length } => {
                 self.sequencer.set_step_loop(start, length);
             }
@@ -187,6 +190,9 @@ impl SynthEngine {
             EngineCommand::SetDrumVoice { track, params } => {
                 self.active_pattern_mut().kit.voices[track.index()] = params;
             }
+            EngineCommand::SetKitParams { params } => {
+                self.active_pattern_mut().kit = params;
+            }
             EngineCommand::SetBassParams { params } => {
                 self.active_pattern_mut().bass = params;
             }
@@ -198,7 +204,9 @@ impl SynthEngine {
                 self.drums.trigger(track, velocity, accent, &kit);
             }
             EngineCommand::TriggerBassNote { note, accent, slide } => {
-                self.bass.note_on(note, accent, slide);
+                let transposed = (note as i16 + self.active_pattern().bass_transpose as i16)
+                    .clamp(12, 96) as u8;
+                self.bass.note_on(transposed, accent, slide);
             }
             EngineCommand::ReleaseBassNote => {
                 self.bass.note_off();
@@ -243,6 +251,9 @@ impl SynthEngine {
                     self.drums.trigger(track, vel, acc, &kit);
                 }
             }
+            if events.bass_tie {
+                self.bass.tie();
+            }
             if let Some((note, accent, slide)) = events.bass_note_on {
                 self.bass.note_on(note, accent, slide);
             }
@@ -286,8 +297,12 @@ impl SynthEngine {
             if let Some(v) = m.reverb_level { fx.reverb_level = v; }
         }
 
-        let drum_out = self.drums.process_frame(&kit, self.sample_rate);
-        let bass_out = self.bass.process_frame(&bass, self.sample_rate);
+        let drum_out = self
+            .drums
+            .process_frame_ex(&kit, self.sample_rate, pat.bpm, fx.overdrive_drive);
+        let bass_out = self
+            .bass
+            .process_frame_driven(&bass, self.sample_rate, fx.overdrive_drive);
 
         // Read next MIX IN external stereo frame if loaded & playing
         let (mix_in_l, mix_in_r) = if self.mix_in_playing && !self.mix_in_l.is_empty() {
@@ -321,6 +336,8 @@ impl SynthEngine {
                 reverb_send_l: drum_out.reverb_l + bass_out.reverb_send,
                 reverb_send_r: drum_out.reverb_r + bass_out.reverb_send,
                 sidechain_key: sc_key,
+                drum_l: drum_out.track_l,
+                drum_r: drum_out.track_r,
             },
             &fx,
             pat.bpm,
@@ -542,5 +559,172 @@ mod tests {
         let rms = (sum_sq / 48_000.0).sqrt() as f32;
         assert!(rms > 0.01, "hot-switched pattern went silent, rms={rms}");
         assert!(peak <= 1.0, "hot-switched pattern clipped, peak={peak}");
+    }
+
+    #[test]
+    fn bass_transpose_and_tie_serde_defaults_load_legacy_banks() {
+        let legacy = r#"{
+            "active_pattern": 0,
+            "patterns": [{
+                "name": "Legacy",
+                "bpm": 120.0,
+                "shuffle": 0.0,
+                "last_step": 16,
+                "drum_steps": [],
+                "bass_steps": [],
+                "kit": { "voices": [] },
+                "bass": {
+                    "waveform": "saw",
+                    "level": 0.78,
+                    "pitch_offset": 0.0,
+                    "cutoff": 0.36,
+                    "resonance": 0.62,
+                    "decay": 0.45,
+                    "env_mod": 0.68,
+                    "accent_amount": 0.65,
+                    "overdrive": 0.25,
+                    "delay_send": 0.24,
+                    "reverb_send": 0.18,
+                    "muted": false
+                },
+                "fx": {
+                    "master_volume": 0.85,
+                    "overdrive_drive": 0.18,
+                    "overdrive_tone": 0.65,
+                    "delay_level": 0.30,
+                    "delay_time_steps": 3.0,
+                    "delay_feedback": 0.38,
+                    "reverb_level": 0.26,
+                    "reverb_decay": 0.52,
+                    "sidechain_depth": 0.42,
+                    "sidechain_release": 0.35
+                }
+            }],
+            "chain": []
+        }"#;
+        // The compact stub above is intentionally incomplete; real legacy banks include full arrays.
+        let bank = PatternBank::default();
+        let json = serde_json::to_string(&bank).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        // Strip Phase-1 fields to emulate a PR #3 localStorage bank.
+        if let Some(pats) = value.get_mut("patterns").and_then(|p| p.as_array_mut()) {
+            for pat in pats {
+                if let Some(obj) = pat.as_object_mut() {
+                    obj.remove("bass_transpose");
+                    if let Some(steps) = obj.get_mut("bass_steps").and_then(|s| s.as_array_mut()) {
+                        for st in steps {
+                            if let Some(s) = st.as_object_mut() {
+                                s.remove("tie");
+                            }
+                        }
+                    }
+                    if let Some(kit) = obj.get_mut("kit").and_then(|k| k.as_object_mut()) {
+                        kit.remove("rhythm_accent");
+                        kit.remove("oh_tempo_sync");
+                        if let Some(voices) = kit.get_mut("voices").and_then(|v| v.as_array_mut()) {
+                            for v in voices {
+                                if let Some(vo) = v.as_object_mut() {
+                                    vo.remove("overdrive_on");
+                                }
+                            }
+                        }
+                    }
+                    if let Some(bass) = obj.get_mut("bass").and_then(|b| b.as_object_mut()) {
+                        bass.remove("overdrive_on");
+                        bass.remove("overdrive_send");
+                    }
+                    if let Some(fx) = obj.get_mut("fx").and_then(|f| f.as_object_mut()) {
+                        for key in [
+                            "delay_sync",
+                            "delay_division",
+                            "delay_time_ms",
+                            "delay_reverb_send",
+                            "sidechain_time_ratio",
+                            "sidechain_dg_drums",
+                            "sidechain_dg_bass",
+                            "sidechain_dg_fx",
+                            "sidechain_dg_mix_in",
+                        ] {
+                            fx.remove(key);
+                        }
+                    }
+                }
+            }
+        }
+        let parsed: PatternBank = serde_json::from_value(value).expect("legacy bank must deserialize");
+        assert_eq!(parsed.patterns.len(), NUM_PATTERNS);
+        assert_eq!(parsed.patterns[0].bass_transpose, 0);
+        assert!(!parsed.patterns[0].bass_steps[0].tie);
+        assert!(parsed.patterns[0].fx.delay_sync);
+        assert_eq!(parsed.patterns[0].kit.rhythm_accent, 180);
+        let _ = legacy;
+    }
+
+    #[test]
+    fn factory_patterns_and_transpose_render_clean_pcm_at_44100_and_48000() {
+        let patterns = [
+            Pattern::factory_acid_house(),
+            Pattern::factory_electro_808(),
+            Pattern::factory_fill_roll(),
+        ];
+        for pattern in patterns {
+            for &sr in &[44_100.0_f32, 48_000.0] {
+                let frames = (sr * 1.0) as usize;
+                let (_pcm, rms, peak, bad) = render_pattern_pcm(&pattern, sr, frames);
+                assert!(!bad, "NaN/Inf in {} at {sr}", pattern.name);
+                assert!(rms > 0.01, "silent {} at {sr}, rms={rms}", pattern.name);
+                assert!(peak <= 1.0, "clipped {} at {sr}, peak={peak}", pattern.name);
+            }
+        }
+
+        let mut transposed = Pattern::factory_acid_house();
+        transposed.bass_transpose = 7;
+        transposed.bass_steps[1].tie = true;
+        for &sr in &[44_100.0_f32, 48_000.0] {
+            let (_pcm, rms, peak, bad) = render_pattern_pcm(&transposed, sr, (sr * 1.0) as usize);
+            assert!(!bad && rms > 0.01 && peak <= 1.0);
+        }
+    }
+
+    #[test]
+    fn engine_sidechain_pre_level_and_mute_behavior() {
+        let mut engine = SynthEngine::new(48_000.0);
+        let mut pat = Pattern::factory_acid_house();
+        pat.kit.voices[DrumTrack::Bd.index()].level = 0.0;
+        pat.fx.sidechain_depth = 0.95;
+        pat.fx.sidechain_dg_bass = 0.95;
+        pat.bass.level = 0.9;
+        engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(pat.clone()),
+        });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        let mut min_gain = 1.0_f32;
+        for _ in 0..8_000 {
+            engine.process_frame();
+            min_gain = min_gain.min(engine.telemetry().sidechain_gain);
+        }
+        assert!(
+            min_gain < 0.85,
+            "LEVEL=0 on the trigger track must keep sidechain active, min_gain={min_gain}"
+        );
+
+        pat.kit.voices[DrumTrack::Bd.index()].muted = true;
+        pat.kit.voices[DrumTrack::Bd.index()].level = 0.9;
+        let mut muted_engine = SynthEngine::new(48_000.0);
+        muted_engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(pat),
+        });
+        muted_engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        let mut max_duck = 1.0_f32;
+        for _ in 0..8_000 {
+            muted_engine.process_frame();
+            max_duck = max_duck.min(muted_engine.telemetry().sidechain_gain);
+        }
+        assert!(
+            max_duck > 0.95,
+            "MUTE on the trigger track must disable sidechain, min_gain={max_duck}"
+        );
     }
 }

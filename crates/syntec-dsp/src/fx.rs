@@ -13,6 +13,26 @@ pub struct FxInput {
     pub reverb_send_l: f32,
     pub reverb_send_r: f32,
     pub sidechain_key: f32,
+    /// Per-drum-track stereo stems used by `S.dG` destinations.
+    pub drum_l: [f32; 6],
+    pub drum_r: [f32; 6],
+}
+
+#[inline]
+fn apply_sdg(sample: f32, env: f32, dg: f32) -> f32 {
+    let dg = dg.clamp(-1.0, 1.0);
+    if dg.abs() < 1e-4 {
+        return sample;
+    }
+    let env = env.clamp(0.0, 1.0);
+    if dg > 0.0 {
+        // Ducking: trigger hits reduce destination level.
+        sample * (1.0 - env * dg * 0.92).clamp(0.04, 1.0)
+    } else {
+        // Gate: destination opens when the trigger is active.
+        let depth = -dg;
+        sample * ((1.0 - depth) + env * depth).clamp(0.0, 1.0)
+    }
 }
 
 /// Stereo output + telemetry from the FX bus.
@@ -177,21 +197,52 @@ impl FxBus {
             let atk = 1.0 - (-1.0 / (0.002 * self.sample_rate)).exp();
             self.sc_env += (key - self.sc_env) * atk;
         } else {
-            let rel_s = 0.045 + fx.sidechain_release.clamp(0.0, 1.0) * 0.42;
+            // Official T-8 `S.ti`: 1.0 = eighth-note length at the current tempo.
+            let eighth_s = 60.0 / bpm.clamp(40.0, 300.0) / 2.0;
+            let ratio = fx.sidechain_time_ratio.clamp(0.5, 2.0);
+            let rel_s = (eighth_s * ratio * (0.55 + fx.sidechain_release.clamp(0.0, 1.0) * 0.7))
+                .clamp(0.02, 1.4);
             let rel = (-1.0 / (rel_s * self.sample_rate)).exp();
             self.sc_env = key + (self.sc_env - key) * rel;
         }
         let sc_depth = fx.sidechain_depth.clamp(0.0, 1.0);
-        let sidechain_gain = (1.0 - self.sc_env * sc_depth * 0.85).clamp(0.12, 1.0);
+        // Global SC depth scales destination `S.dG`. Destination OFF (0) stays off.
+        let bass_dg = if fx.sidechain_dg_bass.abs() > 1e-4 {
+            fx.sidechain_dg_bass.signum() * fx.sidechain_dg_bass.abs().max(sc_depth)
+        } else {
+            0.0
+        };
+        let mix_dg = if fx.sidechain_dg_mix_in.abs() > 1e-4 {
+            fx.sidechain_dg_mix_in.signum() * fx.sidechain_dg_mix_in.abs().max(sc_depth)
+        } else if fx.mix_in_sidechain {
+            sc_depth
+        } else {
+            0.0
+        };
+        let sidechain_gain = apply_sdg(1.0, self.sc_env, bass_dg);
 
-        // Apply sidechain ducking to the TB-303 bass and optionally MIX IN external audio
-        let ducked_bass = input.bass * sidechain_gain;
-        let mix_gain = fx.mix_in_level.clamp(0.0, 1.5)
-            * if fx.mix_in_sidechain { sidechain_gain } else { 1.0 };
+        let mut drums_l = 0.0_f32;
+        let mut drums_r = 0.0_f32;
+        let stems_present = input.drum_l.iter().chain(input.drum_r.iter()).any(|s| s.abs() > 0.0)
+            || fx.sidechain_dg_drums.iter().any(|d| d.abs() > 1e-4);
+        if stems_present {
+            for i in 0..6 {
+                drums_l += apply_sdg(input.drum_l[i], self.sc_env, fx.sidechain_dg_drums[i]);
+                drums_r += apply_sdg(input.drum_r[i], self.sc_env, fx.sidechain_dg_drums[i]);
+            }
+        } else {
+            drums_l = input.drums_l;
+            drums_r = input.drums_r;
+        }
+
+        let ducked_bass = apply_sdg(input.bass, self.sc_env, bass_dg);
+        let mix_l = apply_sdg(input.mix_in_l, self.sc_env, mix_dg);
+        let mix_r = apply_sdg(input.mix_in_r, self.sc_env, mix_dg);
+        let mix_gain = fx.mix_in_level.clamp(0.0, 1.5);
 
         // 2. Dry sum + Master Overdrive with tone filter
-        let mut dry_l = input.drums_l + ducked_bass + input.mix_in_l * mix_gain;
-        let mut dry_r = input.drums_r + ducked_bass + input.mix_in_r * mix_gain;
+        let mut dry_l = drums_l + ducked_bass + mix_l * mix_gain;
+        let mut dry_r = drums_r + ducked_bass + mix_r * mix_gain;
 
         let drive_amt = fx.overdrive_drive.clamp(0.0, 1.0);
         if drive_amt > 1e-4 {
@@ -211,9 +262,8 @@ impl FxBus {
             dry_r = dry_r * (1.0 - drive_amt * 0.35) + self.od_lp_r * (0.35 + drive_amt * 0.65);
         }
 
-        // 3. Tempo-Synced Stereo Ping-Pong Delay
-        let sixteenth_s = 60.0 / bpm.clamp(40.0, 300.0) / 4.0;
-        let delay_s = (sixteenth_s * fx.delay_time_steps.clamp(0.5, 8.0)).clamp(0.02, 1.85);
+        // 3. Stereo Ping-Pong Delay (`d.Syn` + 16 official T-8 divisions, or free ms)
+        let delay_s = fx.delay_time_seconds(bpm);
         let delay_samples_l = delay_s * self.sample_rate;
         let delay_samples_r = (delay_s * 1.015).min(1.9) * self.sample_rate;
 
@@ -232,12 +282,17 @@ impl FxBus {
         self.delay_write = (self.delay_write + 1) % self.delay_l.len();
 
         let dly_mix = fx.delay_level.clamp(0.0, 1.0);
-        let dly_out_l = delayed_l * dly_mix;
-        let dly_out_r = delayed_r * dly_mix;
+        let mut dly_out_l = delayed_l * dly_mix;
+        let mut dly_out_r = delayed_r * dly_mix;
+        dly_out_l = apply_sdg(dly_out_l, self.sc_env, fx.sidechain_dg_fx);
+        dly_out_r = apply_sdg(dly_out_r, self.sc_env, fx.sidechain_dg_fx);
 
-        // 4. Stereo Freeverb / Schroeder Reverb
-        let rev_in_l = (input.reverb_send_l + dly_out_l * 0.15) * 0.25;
-        let rev_in_r = (input.reverb_send_r + dly_out_r * 0.15) * 0.25;
+        // 4. Stereo Freeverb / Schroeder Reverb (`d.rSE` replaces the old hardcoded 0.15)
+        let drse = fx.delay_reverb_send.clamp(0.0, 1.0);
+        let mut rev_in_l = (input.reverb_send_l + dly_out_l * drse) * 0.25;
+        let mut rev_in_r = (input.reverb_send_r + dly_out_r * drse) * 0.25;
+        rev_in_l = apply_sdg(rev_in_l, self.sc_env, fx.sidechain_dg_fx);
+        rev_in_r = apply_sdg(rev_in_r, self.sc_env, fx.sidechain_dg_fx);
         let rev_fb = 0.55 + fx.reverb_decay.clamp(0.0, 1.0) * 0.37; // 0.55..=0.92
         let rev_damp = 0.28;
 
@@ -256,8 +311,8 @@ impl FxBus {
             rev_r = a.process(rev_r);
         }
         let rev_mix = fx.reverb_level.clamp(0.0, 1.0);
-        let rev_out_l = rev_l * rev_mix * 0.45;
-        let rev_out_r = rev_r * rev_mix * 0.45;
+        let rev_out_l = apply_sdg(rev_l * rev_mix * 0.45, self.sc_env, fx.sidechain_dg_fx);
+        let rev_out_r = apply_sdg(rev_r * rev_mix * 0.45, self.sc_env, fx.sidechain_dg_fx);
 
         // 5. Master volume + soft headroom limiter
         let master = fx.master_volume.clamp(0.0, 1.5);
@@ -285,6 +340,7 @@ mod tests {
         fx.delay_level = 0.0;
         fx.reverb_level = 0.0;
         fx.sidechain_depth = 0.9;
+        fx.sidechain_dg_bass = 0.9;
         fx.sidechain_release = 0.2;
         fx.master_volume = 1.0;
 
@@ -328,7 +384,9 @@ mod tests {
         fx.overdrive_drive = 0.0;
         fx.reverb_level = 0.0;
         fx.delay_level = 0.8;
-        fx.delay_time_steps = 2.0; // at 120 BPM: 2 * 0.125s = 0.25s = 12,000 samples
+        fx.delay_sync = true;
+        fx.delay_division = 6; // 1_8 at 120 BPM = 0.25s = 12,000 samples
+        fx.delay_time_steps = 2.0;
         fx.delay_feedback = 0.5;
         fx.master_volume = 1.0;
 
@@ -407,5 +465,113 @@ mod tests {
             diff += (a.left - b.left).abs();
         }
         assert!(diff / 1000.0 > 0.05, "Overdrive should measurably saturate the signal");
+    }
+
+    #[test]
+    fn sidechain_dg_and_time_ratio_shape_destination_gain() {
+        let sr = 48_000.0;
+        let mut ducked = FxBus::new(sr);
+        let mut open = FxBus::new(sr);
+        let mut fx = FxParams::default();
+        fx.overdrive_drive = 0.0;
+        fx.delay_level = 0.0;
+        fx.reverb_level = 0.0;
+        fx.sidechain_depth = 0.9;
+        fx.sidechain_dg_bass = 0.9;
+        fx.sidechain_time_ratio = 0.5;
+        fx.master_volume = 1.0;
+
+        let mut min_gain = 1.0_f32;
+        for _ in 0..300 {
+            min_gain = min_gain.min(
+                ducked
+                    .process_frame(
+                        FxInput {
+                            bass: 0.7,
+                            sidechain_key: 1.0,
+                            ..Default::default()
+                        },
+                        &fx,
+                        120.0,
+                    )
+                    .sidechain_gain,
+            );
+        }
+        assert!(min_gain < 0.4, "S.dG ducking should pull bass gain down, got {min_gain}");
+
+        fx.sidechain_dg_bass = 0.0;
+        fx.sidechain_depth = 0.0;
+        let ungated = open.process_frame(
+            FxInput {
+                bass: 0.7,
+                sidechain_key: 1.0,
+                ..Default::default()
+            },
+            &fx,
+            120.0,
+        );
+        assert!(ungated.left.abs() > 0.3, "S.dG OFF should leave bass open");
+    }
+
+    #[test]
+    fn delay_sync_divisions_and_reverb_send_are_configurable() {
+        let sr = 48_000.0;
+        let mut fx = FxParams::default();
+        fx.delay_sync = true;
+        fx.delay_division = 0; // 1_32 at 120 BPM = 62.5 ms = 3000 samples
+        let t = fx.delay_time_seconds(120.0);
+        assert!((t - 0.0625).abs() < 0.002, "1_32 should be 62.5 ms, got {t}");
+        fx.delay_division = 15; // 1_1 = 2.0 s at 120 BPM, clamped to 1.9
+        assert!(fx.delay_time_seconds(120.0) <= 1.9);
+
+        fx.delay_sync = false;
+        fx.delay_time_ms = 180.0;
+        assert!((fx.delay_time_seconds(90.0) - 0.180).abs() < 0.001);
+
+        let mut bus_lo = FxBus::new(sr);
+        let mut bus_hi = FxBus::new(sr);
+        let mut fx_lo = FxParams::default();
+        fx_lo.overdrive_drive = 0.0;
+        fx_lo.delay_level = 0.8;
+        fx_lo.delay_feedback = 0.2;
+        fx_lo.delay_sync = true;
+        fx_lo.delay_division = 6;
+        fx_lo.reverb_level = 0.9;
+        fx_lo.reverb_decay = 0.6;
+        fx_lo.delay_reverb_send = 0.0;
+        fx_lo.master_volume = 1.0;
+        let mut fx_hi = fx_lo;
+        fx_hi.delay_reverb_send = 1.0;
+
+        bus_lo.process_frame(
+            FxInput {
+                delay_send_l: 1.0,
+                delay_send_r: 1.0,
+                ..Default::default()
+            },
+            &fx_lo,
+            120.0,
+        );
+        bus_hi.process_frame(
+            FxInput {
+                delay_send_l: 1.0,
+                delay_send_r: 1.0,
+                ..Default::default()
+            },
+            &fx_hi,
+            120.0,
+        );
+        let mut e_lo = 0.0_f32;
+        let mut e_hi = 0.0_f32;
+        for _ in 0..20_000 {
+            let a = bus_lo.process_frame(FxInput::default(), &fx_lo, 120.0);
+            let b = bus_hi.process_frame(FxInput::default(), &fx_hi, 120.0);
+            e_lo += a.left * a.left + a.right * a.right;
+            e_hi += b.left * b.left + b.right * b.right;
+        }
+        assert!(
+            e_hi > e_lo * 1.05,
+            "d.rSE=127 should feed more delay energy into reverb ({e_hi} vs {e_lo})"
+        );
     }
 }

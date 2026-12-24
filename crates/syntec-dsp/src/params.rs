@@ -22,6 +22,30 @@ fn default_true() -> bool {
 fn default_mix_in_level() -> f32 {
     0.85
 }
+fn default_rhythm_accent() -> u8 {
+    180
+}
+fn default_delay_reverb_send() -> f32 {
+    0.15
+}
+fn default_delay_time_ms() -> f32 {
+    250.0
+}
+fn default_sidechain_time_ratio() -> f32 {
+    1.0
+}
+fn default_bass_sc_dg() -> f32 {
+    0.42
+}
+fn default_mix_in_sc_dg() -> f32 {
+    0.42
+}
+fn default_delay_division() -> u8 {
+    8
+}
+fn default_overdrive_on_bass() -> bool {
+    true
+}
 
 /// The 6 TR-heritage rhythm tracks on the Roland AIRA Compact T-8.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -114,9 +138,12 @@ pub struct DrumVoiceParams {
     /// Official T-8 HC alternate voices (`HandClap`, `NoiseTom`, `HighTom`).
     #[serde(default)]
     pub hc_mode: HcMode,
-    /// Per-instrument overdrive send (`OdLv`, 0.0..=1.0).
+    /// Per-instrument overdrive send (`Od.Lv`, 0.0..=1.0).
     #[serde(default)]
     pub overdrive_send: f32,
+    /// Official T-8 `Od.On` — route this instrument through the overdrive circuit.
+    #[serde(default)]
+    pub overdrive_on: bool,
 }
 
 impl DrumVoiceParams {
@@ -138,6 +165,7 @@ impl DrumVoiceParams {
             tom_mode: TomMode::Tom1,
             hc_mode: HcMode::HandClap,
             overdrive_send: 0.0,
+            overdrive_on: false,
         };
         match track {
             DrumTrack::Bd => Self {
@@ -215,6 +243,12 @@ impl DrumVoiceParams {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct KitParams {
     pub voices: [DrumVoiceParams; NUM_DRUM_TRACKS],
+    /// Official T-8 `r.ACC` rhythm accent strength (`0` = OFF, `1–255`).
+    #[serde(default = "default_rhythm_accent")]
+    pub rhythm_accent: u8,
+    /// Official T-8 `O.tNp` — open hi-hat decay lengthens with slower tempos.
+    #[serde(default)]
+    pub oh_tempo_sync: bool,
 }
 
 impl Default for KitParams {
@@ -228,6 +262,8 @@ impl Default for KitParams {
                 DrumVoiceParams::default_for(DrumTrack::Ch),
                 DrumVoiceParams::default_for(DrumTrack::Oh),
             ],
+            rhythm_accent: default_rhythm_accent(),
+            oh_tempo_sync: false,
         }
     }
 }
@@ -254,6 +290,12 @@ pub struct BassParams {
     pub delay_send: f32,
     pub reverb_send: f32,
     pub muted: bool,
+    /// Official T-8 bass `Od.On`.
+    #[serde(default = "default_overdrive_on_bass")]
+    pub overdrive_on: bool,
+    /// Official T-8 bass `Od.Lv` (0.0..=1.0). Falls back to `overdrive` when unset.
+    #[serde(default)]
+    pub overdrive_send: f32,
 }
 
 impl Default for BassParams {
@@ -271,6 +313,8 @@ impl Default for BassParams {
             delay_send: 0.24,
             reverb_send: 0.18,
             muted: false,
+            overdrive_on: true,
+            overdrive_send: 0.25,
         }
     }
 }
@@ -300,6 +344,33 @@ pub struct FxParams {
     /// Route MIX IN through the sidechain ducking bus.
     #[serde(default = "default_true")]
     pub mix_in_sidechain: bool,
+    /// Official T-8 `d.Syn` — tempo-sync delay time.
+    #[serde(default = "default_true")]
+    pub delay_sync: bool,
+    /// Official T-8 delay division index `0..16` (`1_32` … `1_1`) when `d.Syn` is ON.
+    #[serde(default = "default_delay_division")]
+    pub delay_division: u8,
+    /// Free delay time in milliseconds when `d.Syn` is OFF.
+    #[serde(default = "default_delay_time_ms")]
+    pub delay_time_ms: f32,
+    /// Official T-8 `d.rSE` Delay→Reverb send (`0–127` mapped to `0.0..=1.0`).
+    #[serde(default = "default_delay_reverb_send")]
+    pub delay_reverb_send: f32,
+    /// Official T-8 `S.ti` sidechain time ratio (`0.5..=2.0`; `1.0` = eighth note).
+    #[serde(default = "default_sidechain_time_ratio")]
+    pub sidechain_time_ratio: f32,
+    /// Official T-8 `S.dG` per drum destination (`-1.0` gate … `0` OFF … `+1.0` duck).
+    #[serde(default)]
+    pub sidechain_dg_drums: [f32; NUM_DRUM_TRACKS],
+    /// Official T-8 `S.dG` for the TB-303 bass destination.
+    #[serde(default = "default_bass_sc_dg")]
+    pub sidechain_dg_bass: f32,
+    /// Official T-8 `S.dG` for Delay/Reverb (`ACCENT` target).
+    #[serde(default)]
+    pub sidechain_dg_fx: f32,
+    /// Official T-8 `S.dG` for MIX IN / USB input.
+    #[serde(default = "default_mix_in_sc_dg")]
+    pub sidechain_dg_mix_in: f32,
 }
 
 impl Default for FxParams {
@@ -319,6 +390,56 @@ impl Default for FxParams {
             master_probability: 100,
             mix_in_level: 0.85,
             mix_in_sidechain: true,
+            delay_sync: true,
+            delay_division: default_delay_division(),
+            delay_time_ms: default_delay_time_ms(),
+            delay_reverb_send: default_delay_reverb_send(),
+            sidechain_time_ratio: default_sidechain_time_ratio(),
+            sidechain_dg_drums: [0.0; NUM_DRUM_TRACKS],
+            sidechain_dg_bass: default_bass_sc_dg(),
+            sidechain_dg_fx: 0.0,
+            sidechain_dg_mix_in: default_mix_in_sc_dg(),
+        }
+    }
+}
+
+/// Official T-8 delay divisions when `d.Syn` is ON (`1_32` through `1_1`).
+pub const DELAY_DIVISION_LABELS: [&str; 16] = [
+    "1_32", "16t", "32d", "1_16", "8t", "16d", "1_8", "4t", "8d", "1_4", "2t", "4d", "1_2", "1t",
+    "2d", "1_1",
+];
+
+/// Delay length in quarter-note beats for each official T-8 sync division.
+pub const DELAY_DIVISION_BEATS: [f32; 16] = [
+    0.125,
+    1.0 / 6.0,
+    0.1875,
+    0.25,
+    1.0 / 3.0,
+    0.375,
+    0.5,
+    2.0 / 3.0,
+    0.75,
+    1.0,
+    4.0 / 3.0,
+    1.5,
+    2.0,
+    8.0 / 3.0,
+    3.0,
+    4.0,
+];
+
+impl FxParams {
+    pub fn delay_division_index(&self) -> usize {
+        (self.delay_division as usize).min(15)
+    }
+
+    pub fn delay_time_seconds(&self, bpm: f32) -> f32 {
+        if self.delay_sync {
+            let beats = DELAY_DIVISION_BEATS[self.delay_division_index()];
+            (beats * 60.0 / bpm.clamp(40.0, 300.0)).clamp(0.01, 1.9)
+        } else {
+            (self.delay_time_ms.clamp(20.0, 1800.0)) * 0.001
         }
     }
 }
@@ -447,6 +568,9 @@ pub struct BassStep {
     pub slide: bool,
     pub probability: u8,
     pub gate: f32,
+    /// Official T-8 bass `n.tie` — sustain the previous note without slide or envelope re-trigger.
+    #[serde(default)]
+    pub tie: bool,
 }
 
 impl Default for BassStep {
@@ -458,6 +582,7 @@ impl Default for BassStep {
             slide: false,
             probability: 100,
             gate: 0.55,
+            tie: false,
         }
     }
 }
@@ -490,6 +615,9 @@ pub struct Pattern {
     pub kit: KitParams,
     pub bass: BassParams,
     pub fx: FxParams,
+    /// Official T-8 bass pattern Transpose in semitones (`-12..=12`).
+    #[serde(default)]
+    pub bass_transpose: i8,
 }
 
 impl Default for Pattern {
@@ -508,6 +636,7 @@ impl Default for Pattern {
             kit: KitParams::default(),
             bass: BassParams::default(),
             fx: FxParams::default(),
+            bass_transpose: 0,
         }
     }
 }
@@ -568,6 +697,7 @@ impl Pattern {
                 slide,
                 probability: 100,
                 gate: if slide { 0.95 } else { 0.55 },
+                tie: false,
             };
         }
         p
@@ -628,6 +758,7 @@ impl Pattern {
                 slide,
                 probability: 100,
                 gate: 0.6,
+                tie: false,
             };
         }
         p
@@ -670,6 +801,7 @@ impl Pattern {
                 slide: i == 1 || i == 2,
                 probability: 100,
                 gate: 0.75,
+                tie: false,
             };
         }
         p
@@ -713,6 +845,7 @@ pub enum EngineCommand {
     SetShuffle { shuffle: f32 },
     SetLastStep { last_step: usize },
     SetBassLastStep { last_step: usize },
+    SetBassTranspose { semitones: i8 },
     SetStepLoop { start: Option<usize>, length: usize },
     SelectPattern { index: usize },
     LoadPattern { index: usize, pattern: Box<Pattern> },
@@ -726,6 +859,7 @@ pub enum EngineCommand {
     SetDrumStep { track: DrumTrack, step: usize, value: DrumStep },
     SetBassStep { step: usize, value: BassStep },
     SetDrumVoice { track: DrumTrack, params: DrumVoiceParams },
+    SetKitParams { params: KitParams },
     SetBassParams { params: BassParams },
     SetFxParams { params: FxParams },
     TriggerDrum { track: DrumTrack, velocity: f32, accent: bool },
