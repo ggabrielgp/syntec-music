@@ -928,7 +928,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                 />
               </label>
               <label className="t8-mini-slider">
-                r.ACC {pattern.kit.rhythm_accent ?? 180}
+                r.ACC {(pattern.kit.rhythm_accent ?? 180) === 0 ? "OFF" : pattern.kit.rhythm_accent ?? 180}
                 <input
                   type="range"
                   min={0}
@@ -940,6 +940,19 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                       params: { ...pattern.kit, rhythm_accent: Number(e.target.value) },
                     })
                   }
+                />
+              </label>
+              <label className="t8-mini-slider">
+                b.ACC{" "}
+                {Math.round(pattern.bass.accent_amount * 255) === 0
+                  ? "OFF"
+                  : Math.round(pattern.bass.accent_amount * 255)}
+                <input
+                  type="range"
+                  min={0}
+                  max={255}
+                  value={Math.round(pattern.bass.accent_amount * 255)}
+                  onChange={(e) => updateBass({ accent_amount: Number(e.target.value) / 255 })}
                 />
               </label>
               <button
@@ -1057,8 +1070,18 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   </button>
                 ))}
               </div>
-              <label className="t8-mini-slider" {...shaperAttr("sidechain")}>
-                SC {Math.round(pattern.fx.sidechain_depth * 100)}
+              <label
+                className="t8-mini-slider"
+                title="1–50 depth · 51–100 sustain"
+                {...shaperAttr("sidechain")}
+              >
+                <span>
+                  SC{" "}
+                  {Math.round(pattern.fx.sidechain_depth * 100) === 0
+                    ? "OFF"
+                    : Math.round(pattern.fx.sidechain_depth * 100)}
+                  <small className="t8-param-hint">1–50 depth · 51–100 sustain</small>
+                </span>
                 <input
                   type="range"
                   min={0}
@@ -1252,6 +1275,44 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
               </label>
             </div>
           </div>
+
+          <details className="t8-shortcuts-ref">
+            <summary className="t8-shortcuts-summary">Atajos Roland T-8 (v1.02)</summary>
+            <div className="t8-shortcuts-grid">
+              <div className="t8-shortcut-item">
+                <strong>PATTERN + 1–4 / 10 / 11 / 12</strong>
+                <span>Bancos A–D · Overdrive · Bass SAW/SQR · Sidechain SC</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>PATTERN + 14 / 15 / 16 · TEMPO</strong>
+                <span>Reload Rhythm / Bass / Pattern · Master Probability</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>SHIFT + TEMPO / DELAY / 3</strong>
+                <span>BPM fino 0.1 · División Delay (`1_32..1_1`) · Shuffle</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>SHIFT + 13 / 14 / 16 / 17–32</strong>
+                <span>Delay/Reverb Send (`+ ACCENT` Mix In) · Write (`Ptn`/`ALL`) · Extiende y copia 1–16</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>Mantener STEP / INST / ACCENT</strong>
+                <span>Prob/Vel o Nota/Acc/Sld · Sub-steps y Shift · Nivel `r.ACC`/`b.ACC`</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>BASS + KYBD + TEMPO</strong>
+                <span>Transposición en vivo (-12..+12 st)</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>BASS + ACCENT · KYBD + SLIDE</strong>
+                <span>Cicla `STEP → b.ACC → b.SLd` · Tie (`n.tIE`) · `KYBD + REC` paso a paso (`St. 1–32`)</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>REC + PLAY · SHIFT + PATTERN</strong>
+                <span>Grabación en vivo (pads / BASS C2 / KYBD) · Step Loop multi-paso</span>
+              </div>
+            </div>
+          </details>
         </>
       )}
 
