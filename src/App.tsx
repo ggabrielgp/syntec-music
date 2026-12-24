@@ -83,7 +83,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
   const [view3D, setView3D] = useState<boolean>(true);
-  const { portraitLock, compactLandscape } = useViewportLayout(menuOpen, view3D);
+  const { portraitLock, compactLandscape } = useViewportLayout(menuOpen);
   const [patternBankIdx, setPatternBankIdx] = useState<number>(0);
   const [flashingTrack, setFlashingTrack] = useState<SelectedTrack | null>(null);
   const [heldLoopStep, setHeldLoopStep] = useState<number | null>(null);
