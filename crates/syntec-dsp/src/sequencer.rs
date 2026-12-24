@@ -7,6 +7,8 @@ pub struct SequencerEvents {
     pub drum_triggers: [Option<(f32, bool)>; NUM_DRUM_TRACKS],
     /// TB-303 bass note trigger: `Some((midi_note, accent, slide))`.
     pub bass_note_on: Option<(u8, bool, bool)>,
+    /// True when the current bass step is a `n.tie` sustain of the previous note.
+    pub bass_tie: bool,
     /// True when the active bass note's gate expires.
     pub bass_note_off: bool,
     /// True on the exact sample when the rhythm pattern completes a full cycle and wraps to step 0.
@@ -190,6 +192,14 @@ impl Sequencer {
         let bass_last = pattern.bass_last_step.clamp(1, MAX_STEPS);
         (self.bass_step + 1) % bass_last
     }
+}
+
+#[inline]
+fn transpose_bass_note(note: u8, transpose: i8) -> u8 {
+    (note as i16 + transpose as i16).clamp(12, 96) as u8
+}
+
+impl Sequencer {
 
     #[inline]
     fn effective_prob(step_prob: u8, master_prob: u8) -> u8 {
@@ -238,10 +248,22 @@ impl Sequencer {
             let next_bass_active = pattern.bass_steps[next_b].active;
             let eff_bass_prob = Self::effective_prob(bass_st.probability, master_prob);
 
-            if bass_st.active && self.rng.passes(eff_bass_prob) {
-                events.bass_note_on = Some((bass_st.note, bass_st.accent, bass_st.slide));
+            if bass_st.tie {
+                // Official T-8 `n.tie`: sustain the previous note with no slide / re-attack.
+                events.bass_tie = true;
                 self.bass_gate_active = true;
-                if bass_st.slide && next_bass_active {
+                let next_tie = pattern.bass_steps[next_b].tie;
+                if next_tie || (bass_st.slide && next_bass_active) {
+                    self.bass_gate_off_sample = None;
+                } else {
+                    self.bass_gate_off_sample = Some(self.current_step_len.saturating_sub(1).max(1));
+                }
+            } else if bass_st.active && self.rng.passes(eff_bass_prob) {
+                let note = transpose_bass_note(bass_st.note, pattern.bass_transpose);
+                events.bass_note_on = Some((note, bass_st.accent, bass_st.slide));
+                self.bass_gate_active = true;
+                let next_tie = pattern.bass_steps[next_b].tie;
+                if (bass_st.slide && next_bass_active) || next_tie {
                     self.bass_gate_off_sample = None;
                 } else {
                     let gate_samples = ((self.current_step_len as f32) * bass_st.gate.clamp(0.1, 0.98))
@@ -442,6 +464,7 @@ mod tests {
             slide: true,
             probability: 100,
             gate: 0.5,
+            tie: false,
         };
         pat.bass_steps[1] = BassStep {
             active: true,
@@ -450,6 +473,7 @@ mod tests {
             slide: false,
             probability: 100,
             gate: 0.5,
+            tie: false,
         };
 
         let mut seq = Sequencer::new();
@@ -467,5 +491,51 @@ mod tests {
         }
         assert_eq!(offs_in_step0, 0);
         assert_eq!(offs_in_step1, 1);
+    }
+
+    #[test]
+    fn bass_tie_holds_gate_without_note_off_and_transpose_shifts_pitch() {
+        let sr = 48_000.0;
+        let mut pat = Pattern::default();
+        pat.bpm = 120.0;
+        pat.bass_transpose = 5;
+        pat.bass_steps[0] = BassStep {
+            active: true,
+            note: 36,
+            accent: false,
+            slide: false,
+            probability: 100,
+            gate: 0.4,
+            tie: false,
+        };
+        pat.bass_steps[1] = BassStep {
+            active: true,
+            note: 36,
+            accent: false,
+            slide: false,
+            probability: 100,
+            gate: 0.4,
+            tie: true,
+        };
+
+        let mut seq = Sequencer::new();
+        let mut saw_note = None;
+        let mut ties = 0;
+        let mut offs_in_step0 = 0;
+        for n in 0..12_000 {
+            let ev = seq.advance_sample(&pat, sr);
+            if let Some((note, _, _)) = ev.bass_note_on {
+                saw_note = Some(note);
+            }
+            if ev.bass_tie {
+                ties += 1;
+            }
+            if ev.bass_note_off && n < 6_000 {
+                offs_in_step0 += 1;
+            }
+        }
+        assert_eq!(saw_note, Some(41), "transpose +5 should lift C2 to F2");
+        assert!(ties >= 1, "tie step must emit a bass_tie event");
+        assert_eq!(offs_in_step0, 0, "tie must keep the previous gate open across the step boundary");
     }
 }

@@ -58,6 +58,12 @@ function applyOptimistic(bank: PatternBank, cmd: EngineCommand): PatternBank {
     case "set_bass_last_step":
       nextPatterns[active] = { ...cur, bass_last_step: Math.max(1, Math.min(32, cmd.last_step)) };
       return { ...bank, patterns: nextPatterns };
+    case "set_bass_transpose":
+      nextPatterns[active] = {
+        ...cur,
+        bass_transpose: Math.max(-12, Math.min(12, Math.round(cmd.semitones))),
+      };
+      return { ...bank, patterns: nextPatterns };
     case "set_fill_pattern":
       nextPatterns[active] = { ...cur, fill_pattern: cmd.pattern_index };
       return { ...bank, patterns: nextPatterns };
@@ -101,9 +107,12 @@ function applyOptimistic(bank: PatternBank, cmd: EngineCommand): PatternBank {
     case "set_drum_voice": {
       const idx = trackIndex(cmd.track);
       const nextVoices = cur.kit.voices.map((v, vi) => (vi === idx ? { ...cmd.params } : v));
-      nextPatterns[active] = { ...cur, kit: { voices: nextVoices } };
+      nextPatterns[active] = { ...cur, kit: { ...cur.kit, voices: nextVoices } };
       return { ...bank, patterns: nextPatterns };
     }
+    case "set_kit_params":
+      nextPatterns[active] = { ...cur, kit: { ...cmd.params } };
+      return { ...bank, patterns: nextPatterns };
     case "set_bass_params":
       nextPatterns[active] = { ...cur, bass: { ...cmd.params } };
       return { ...bank, patterns: nextPatterns };

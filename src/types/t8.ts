@@ -27,10 +27,13 @@ export interface DrumVoiceParams {
   tom_mode: TomMode;
   hc_mode: HcMode;
   overdrive_send: number;
+  overdrive_on: boolean;
 }
 
 export interface KitParams {
   voices: DrumVoiceParams[];
+  rhythm_accent: number;
+  oh_tempo_sync: boolean;
 }
 
 export type BassWaveform = "saw" | "square";
@@ -48,7 +51,28 @@ export interface BassParams {
   delay_send: number;
   reverb_send: number;
   muted: boolean;
+  overdrive_on: boolean;
+  overdrive_send: number;
 }
+
+export const DELAY_DIVISIONS = [
+  "1_32",
+  "16t",
+  "32d",
+  "1_16",
+  "8t",
+  "16d",
+  "1_8",
+  "4t",
+  "8d",
+  "1_4",
+  "2t",
+  "4d",
+  "1_2",
+  "1t",
+  "2d",
+  "1_1",
+] as const;
 
 export interface FxParams {
   master_volume: number;
@@ -65,6 +89,15 @@ export interface FxParams {
   master_probability: number;
   mix_in_level: number;
   mix_in_sidechain: boolean;
+  delay_sync: boolean;
+  delay_division: number;
+  delay_time_ms: number;
+  delay_reverb_send: number;
+  sidechain_time_ratio: number;
+  sidechain_dg_drums: number[];
+  sidechain_dg_bass: number;
+  sidechain_dg_fx: number;
+  sidechain_dg_mix_in: number;
 }
 
 export type MotionParam =
@@ -109,6 +142,7 @@ export interface BassStep {
   slide: boolean;
   probability: number;
   gate: number;
+  tie: boolean;
 }
 
 export interface Pattern {
@@ -125,6 +159,7 @@ export interface Pattern {
   kit: KitParams;
   bass: BassParams;
   fx: FxParams;
+  bass_transpose: number;
 }
 
 export interface PatternBank {
@@ -154,6 +189,7 @@ export type EngineCommand =
   | { type: "set_shuffle"; shuffle: number }
   | { type: "set_last_step"; last_step: number }
   | { type: "set_bass_last_step"; last_step: number }
+  | { type: "set_bass_transpose"; semitones: number }
   | { type: "set_step_loop"; start: number | null; length: number }
   | { type: "select_pattern"; index: number }
   | { type: "load_pattern"; index: number; pattern: Pattern }
@@ -167,6 +203,7 @@ export type EngineCommand =
   | { type: "set_drum_step"; track: DrumTrack; step: number; value: DrumStep }
   | { type: "set_bass_step"; step: number; value: BassStep }
   | { type: "set_drum_voice"; track: DrumTrack; params: DrumVoiceParams }
+  | { type: "set_kit_params"; params: KitParams }
   | { type: "set_bass_params"; params: BassParams }
   | { type: "set_fx_params"; params: FxParams }
   | { type: "trigger_drum"; track: DrumTrack; velocity: number; accent: boolean }
@@ -222,6 +259,7 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
       slide: false,
       probability: 100,
       gate: 0.55,
+      tie: false,
     })),
     kit: {
       voices: defaultModels.map((model, i) => ({
@@ -241,7 +279,10 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
         tom_mode: "tom1",
         hc_mode: "hand_clap",
         overdrive_send: 0.0,
+        overdrive_on: false,
       })),
+      rhythm_accent: 180,
+      oh_tempo_sync: false,
     },
     bass: {
       waveform: "saw",
@@ -256,6 +297,8 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
       delay_send: 0.24,
       reverb_send: 0.18,
       muted: false,
+      overdrive_on: true,
+      overdrive_send: 0.25,
     },
     fx: {
       master_volume: 0.85,
@@ -272,7 +315,77 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
       master_probability: 100,
       mix_in_level: 0.85,
       mix_in_sidechain: true,
+      delay_sync: true,
+      delay_division: 8,
+      delay_time_ms: 250,
+      delay_reverb_send: 0.15,
+      sidechain_time_ratio: 1.0,
+      sidechain_dg_drums: [0, 0, 0, 0, 0, 0],
+      sidechain_dg_bass: 0.42,
+      sidechain_dg_fx: 0,
+      sidechain_dg_mix_in: 0.42,
     },
+    bass_transpose: 0,
+  };
+}
+
+export function normalizePattern(pattern: Pattern): Pattern {
+  const empty = createEmptyPattern(pattern.name || "Init Pattern");
+  const voices = empty.kit.voices.map((fallback, i) => ({
+    ...fallback,
+    ...(pattern.kit?.voices?.[i] ?? {}),
+    overdrive_on: pattern.kit?.voices?.[i]?.overdrive_on ?? fallback.overdrive_on,
+  }));
+  return {
+    ...empty,
+    ...pattern,
+    bass_last_step: pattern.bass_last_step ?? 16,
+    fill_pattern: pattern.fill_pattern ?? empty.fill_pattern,
+    motion_enabled: pattern.motion_enabled ?? true,
+    motion_steps: pattern.motion_steps?.length ? pattern.motion_steps : empty.motion_steps,
+    drum_steps: pattern.drum_steps?.length === 6 ? pattern.drum_steps : empty.drum_steps,
+    bass_steps: (pattern.bass_steps ?? empty.bass_steps).map((step) => ({
+      ...empty.bass_steps[0],
+      ...step,
+      tie: step.tie ?? false,
+    })),
+    kit: {
+      voices,
+      rhythm_accent: pattern.kit?.rhythm_accent ?? 180,
+      oh_tempo_sync: pattern.kit?.oh_tempo_sync ?? false,
+    },
+    bass: {
+      ...empty.bass,
+      ...pattern.bass,
+      overdrive_on: pattern.bass?.overdrive_on ?? true,
+      overdrive_send: pattern.bass?.overdrive_send ?? pattern.bass?.overdrive ?? 0.25,
+    },
+    fx: {
+      ...empty.fx,
+      ...pattern.fx,
+      delay_sync: pattern.fx?.delay_sync ?? true,
+      delay_division: pattern.fx?.delay_division ?? 8,
+      delay_time_ms: pattern.fx?.delay_time_ms ?? 250,
+      delay_reverb_send: pattern.fx?.delay_reverb_send ?? 0.15,
+      sidechain_time_ratio: pattern.fx?.sidechain_time_ratio ?? 1,
+      sidechain_dg_drums:
+        pattern.fx?.sidechain_dg_drums?.length === 6
+          ? pattern.fx.sidechain_dg_drums
+          : [0, 0, 0, 0, 0, 0],
+      sidechain_dg_bass: pattern.fx?.sidechain_dg_bass ?? pattern.fx?.sidechain_depth ?? 0.42,
+      sidechain_dg_fx: pattern.fx?.sidechain_dg_fx ?? 0,
+      sidechain_dg_mix_in:
+        pattern.fx?.sidechain_dg_mix_in ?? (pattern.fx?.mix_in_sidechain === false ? 0 : 0.42),
+    },
+    bass_transpose: pattern.bass_transpose ?? 0,
+  };
+}
+
+export function normalizeBank(bank: PatternBank): PatternBank {
+  return {
+    active_pattern: bank.active_pattern ?? 0,
+    chain: bank.chain ?? [],
+    patterns: (bank.patterns ?? []).map((pattern) => normalizePattern(pattern)),
   };
 }
 
@@ -315,6 +428,7 @@ export function createFallbackBank(): PatternBank {
       slide,
       probability: 100,
       gate: slide ? 0.95 : 0.55,
+      tie: false,
     };
   }
 

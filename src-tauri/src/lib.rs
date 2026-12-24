@@ -31,6 +31,9 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         EngineCommand::SetBassLastStep { last_step } => {
             bank.patterns[active].bass_last_step = (*last_step).clamp(1, MAX_STEPS);
         }
+        EngineCommand::SetBassTranspose { semitones } => {
+            bank.patterns[active].bass_transpose = (*semitones).clamp(-12, 12);
+        }
         EngineCommand::SetFillPattern { pattern_index } => {
             bank.patterns[active].fill_pattern = *pattern_index;
         }
@@ -73,6 +76,9 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         }
         EngineCommand::SetDrumVoice { track, params } => {
             bank.patterns[active].kit.voices[track.index()] = *params;
+        }
+        EngineCommand::SetKitParams { params } => {
+            bank.patterns[active].kit = params.clone();
         }
         EngineCommand::SetBassParams { params } => {
             bank.patterns[active].bass = *params;

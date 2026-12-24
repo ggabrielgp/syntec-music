@@ -6,6 +6,7 @@ import {
   DrumTrack,
   DrumVoiceModel,
   DrumVoiceParams,
+  DELAY_DIVISIONS,
   EngineCommand,
   FxParams,
   HcMode,
@@ -134,7 +135,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
             : tab === "STEP"
             ? "Activa ● REC + ▶ PLAY y mueve perillas para grabar Motion en vivo"
             : tab === "SOUND"
-            ? "Parámetros oficiales del MENU T-8 v1.02 (AtK, SnPy, CoLr, tON1/2, HC alt, SŹSr)"
+            ? "Parámetros oficiales del MENU T-8 v1.02 (AtK, SnPy, CoLr, r.ACC, O.tNp, Od, S.dG, d.Syn)"
             : tab === "SONG"
             ? "Dispara FILL TRG (o SHIFT+F#), encadena patrones y mezcla audio externo en MIX IN"
             : "Carga un mix completo en el patrón activo · el resto del banco no se modifica"}
@@ -567,6 +568,24 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   >
                     SLIDE
                   </button>
+                  <button
+                    className={`t8-desk-pill ${focusedBass.tie ? "is-active" : ""}`}
+                    onClick={() =>
+                      sendCommand({
+                        type: "set_bass_step",
+                        step: selectedStep,
+                        value: {
+                          ...focusedBass,
+                          active: true,
+                          tie: !focusedBass.tie,
+                          slide: false,
+                          gate: !focusedBass.tie ? 0.98 : 0.55,
+                        },
+                      })
+                    }
+                  >
+                    TIE
+                  </button>
                   <label className="t8-mini-slider">
                     GATE {Math.round(focusedBass.gate * 100)}%
                     <input
@@ -707,6 +726,42 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   onChange={(e) => updateDrumVoice("TOM", { color: Number(e.target.value) / 100 })}
                 />
               </label>
+              <label className="t8-mini-slider">
+                HC CoLr {Math.round(hcParams.color * 100)}
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(hcParams.color * 100)}
+                  onChange={(e) => updateDrumVoice("HC", { color: Number(e.target.value) / 100 })}
+                />
+              </label>
+              <label className="t8-mini-slider">
+                r.ACC {pattern.kit.rhythm_accent ?? 180}
+                <input
+                  type="range"
+                  min={0}
+                  max={255}
+                  value={pattern.kit.rhythm_accent ?? 180}
+                  onChange={(e) =>
+                    sendCommand({
+                      type: "set_kit_params",
+                      params: { ...pattern.kit, rhythm_accent: Number(e.target.value) },
+                    })
+                  }
+                />
+              </label>
+              <button
+                className={`t8-desk-pill ${pattern.kit.oh_tempo_sync ? "is-active" : ""}`}
+                onClick={() =>
+                  sendCommand({
+                    type: "set_kit_params",
+                    params: { ...pattern.kit, oh_tempo_sync: !pattern.kit.oh_tempo_sync },
+                  })
+                }
+              >
+                O.tNp {pattern.kit.oh_tempo_sync ? "ON" : "OFF"}
+              </button>
               <div className="t8-seg-switch">
                 {TOM_MODES.map((m) => (
                   <button
@@ -749,6 +804,18 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   303 SQR
                 </button>
               </div>
+              <label className="t8-mini-slider">
+                TRANS {pattern.bass_transpose ?? 0}
+                <input
+                  type="range"
+                  min={-12}
+                  max={12}
+                  value={pattern.bass_transpose ?? 0}
+                  onChange={(e) =>
+                    sendCommand({ type: "set_bass_transpose", semitones: Number(e.target.value) })
+                  }
+                />
+              </label>
               <div className="t8-seg-switch">
                 {VOICE_MODELS.map((m) => (
                   <button
@@ -786,13 +853,13 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                 />
               </label>
               <label className="t8-mini-slider">
-                MASTER OD {Math.round(pattern.fx.overdrive_drive * 100)}
+                S.ti {Number(pattern.fx.sidechain_time_ratio ?? 1).toFixed(1)}
                 <input
                   type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(pattern.fx.overdrive_drive * 100)}
-                  onChange={(e) => updateFx({ overdrive_drive: Number(e.target.value) / 100 })}
+                  min={5}
+                  max={20}
+                  value={Math.round((pattern.fx.sidechain_time_ratio ?? 1) * 10)}
+                  onChange={(e) => updateFx({ sidechain_time_ratio: Number(e.target.value) / 10 })}
                 />
               </label>
               <label className="t8-mini-slider">
@@ -803,6 +870,160 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   max={88}
                   value={Math.round(pattern.fx.delay_feedback * 100)}
                   onChange={(e) => updateFx({ delay_feedback: Number(e.target.value) / 100 })}
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="t8-drawer-row">
+            <div className="t8-drawer-section">
+              <span className="t8-drawer-tag">OVERDRIVE Od.On / Od.dr / Od.Lv</span>
+              <label className="t8-mini-slider">
+                Od.dr {Math.round(pattern.fx.overdrive_drive * 127)}
+                <input
+                  type="range"
+                  min={0}
+                  max={127}
+                  value={Math.round(pattern.fx.overdrive_drive * 127)}
+                  onChange={(e) => updateFx({ overdrive_drive: Number(e.target.value) / 127 })}
+                />
+              </label>
+              {DRUM_TRACKS.map((track) => {
+                const v = pattern.kit.voices[trackIndex(track)];
+                return (
+                  <span key={track} className="t8-od-chip">
+                    <button
+                      className={`t8-desk-pill ${v.overdrive_on ? "is-active" : ""}`}
+                      onClick={() => updateDrumVoice(track, { overdrive_on: !v.overdrive_on })}
+                    >
+                      {track} Od.On
+                    </button>
+                    <label className="t8-mini-slider">
+                      Lv {Math.round((v.overdrive_send ?? 0) * 127)}
+                      <input
+                        type="range"
+                        min={0}
+                        max={127}
+                        value={Math.round((v.overdrive_send ?? 0) * 127)}
+                        onChange={(e) =>
+                          updateDrumVoice(track, { overdrive_send: Number(e.target.value) / 127 })
+                        }
+                      />
+                    </label>
+                  </span>
+                );
+              })}
+              <button
+                className={`t8-desk-pill ${pattern.bass.overdrive_on ? "is-active" : ""}`}
+                onClick={() => updateBass({ overdrive_on: !pattern.bass.overdrive_on })}
+              >
+                BASS Od.On
+              </button>
+              <label className="t8-mini-slider">
+                BASS Od.Lv {Math.round((pattern.bass.overdrive_send ?? pattern.bass.overdrive) * 127)}
+                <input
+                  type="range"
+                  min={0}
+                  max={127}
+                  value={Math.round((pattern.bass.overdrive_send ?? pattern.bass.overdrive) * 127)}
+                  onChange={(e) => updateBass({ overdrive_send: Number(e.target.value) / 127 })}
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="t8-drawer-row">
+            <div className="t8-drawer-section">
+              <span className="t8-drawer-tag">SIDECHAIN S.dG DESTINATIONS</span>
+              {DRUM_TRACKS.map((track, idx) => (
+                <label key={track} className="t8-mini-slider">
+                  {track} {Math.round((pattern.fx.sidechain_dg_drums?.[idx] ?? 0) * 50)}
+                  <input
+                    type="range"
+                    min={-50}
+                    max={50}
+                    value={Math.round((pattern.fx.sidechain_dg_drums?.[idx] ?? 0) * 50)}
+                    onChange={(e) => {
+                      const next = [...(pattern.fx.sidechain_dg_drums ?? [0, 0, 0, 0, 0, 0])];
+                      next[idx] = Number(e.target.value) / 50;
+                      updateFx({ sidechain_dg_drums: next });
+                    }}
+                  />
+                </label>
+              ))}
+              <label className="t8-mini-slider">
+                BASS {Math.round((pattern.fx.sidechain_dg_bass ?? 0.42) * 50)}
+                <input
+                  type="range"
+                  min={-50}
+                  max={50}
+                  value={Math.round((pattern.fx.sidechain_dg_bass ?? 0.42) * 50)}
+                  onChange={(e) => updateFx({ sidechain_dg_bass: Number(e.target.value) / 50 })}
+                />
+              </label>
+              <label className="t8-mini-slider">
+                FX {Math.round((pattern.fx.sidechain_dg_fx ?? 0) * 50)}
+                <input
+                  type="range"
+                  min={-50}
+                  max={50}
+                  value={Math.round((pattern.fx.sidechain_dg_fx ?? 0) * 50)}
+                  onChange={(e) => updateFx({ sidechain_dg_fx: Number(e.target.value) / 50 })}
+                />
+              </label>
+              <label className="t8-mini-slider">
+                MIX IN {Math.round((pattern.fx.sidechain_dg_mix_in ?? 0.42) * 50)}
+                <input
+                  type="range"
+                  min={-50}
+                  max={50}
+                  value={Math.round((pattern.fx.sidechain_dg_mix_in ?? 0.42) * 50)}
+                  onChange={(e) => updateFx({ sidechain_dg_mix_in: Number(e.target.value) / 50 })}
+                />
+              </label>
+            </div>
+          </div>
+
+          <div className="t8-drawer-row">
+            <div className="t8-drawer-section">
+              <span className="t8-drawer-tag">DELAY d.Syn / DIV / d.rSE</span>
+              <button
+                className={`t8-desk-pill ${pattern.fx.delay_sync ? "is-active" : ""}`}
+                onClick={() => updateFx({ delay_sync: !pattern.fx.delay_sync })}
+              >
+                d.Syn {pattern.fx.delay_sync ? "ON" : "OFF"}
+              </button>
+              <select
+                className="t8-desk-select"
+                value={pattern.fx.delay_division ?? 8}
+                onChange={(e) => updateFx({ delay_division: Number(e.target.value) })}
+                disabled={!pattern.fx.delay_sync}
+              >
+                {DELAY_DIVISIONS.map((label, idx) => (
+                  <option key={label} value={idx}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <label className="t8-mini-slider">
+                TIME {Math.round(pattern.fx.delay_time_ms ?? 250)} ms
+                <input
+                  type="range"
+                  min={20}
+                  max={1800}
+                  value={Math.round(pattern.fx.delay_time_ms ?? 250)}
+                  disabled={pattern.fx.delay_sync}
+                  onChange={(e) => updateFx({ delay_time_ms: Number(e.target.value) })}
+                />
+              </label>
+              <label className="t8-mini-slider">
+                d.rSE {Math.round((pattern.fx.delay_reverb_send ?? 0.15) * 127)}
+                <input
+                  type="range"
+                  min={0}
+                  max={127}
+                  value={Math.round((pattern.fx.delay_reverb_send ?? 0.15) * 127)}
+                  onChange={(e) => updateFx({ delay_reverb_send: Number(e.target.value) / 127 })}
                 />
               </label>
             </div>

@@ -55,6 +55,7 @@ function bassStep(hit: BassHit): BassStep {
     slide,
     probability: 100,
     gate: hit.gate ?? (slide ? 0.95 : 0.55),
+    tie: false,
   };
 }
 

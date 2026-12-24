@@ -69,3 +69,61 @@ impl WasmT8Engine {
         Ok(bytes)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use syntec_dsp::{Pattern, PatternBank};
+
+    #[test]
+    fn wasm_engine_loads_legacy_bank_json_with_serde_defaults() {
+        let bank = PatternBank::default();
+        let json = serde_json::to_string(&bank).unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        if let Some(pats) = value.get_mut("patterns").and_then(|p| p.as_array_mut()) {
+            for pat in pats {
+                if let Some(obj) = pat.as_object_mut() {
+                    obj.remove("bass_transpose");
+                    if let Some(steps) = obj.get_mut("bass_steps").and_then(|s| s.as_array_mut()) {
+                        for st in steps {
+                            if let Some(s) = st.as_object_mut() {
+                                s.remove("tie");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let stripped = serde_json::to_string(&value).unwrap();
+        let mut engine = WasmT8Engine::new(48_000.0);
+        engine
+            .load_bank_json(&stripped)
+            .expect("legacy localStorage bank JSON must load");
+        let parsed: PatternBank =
+            serde_json::from_str(&engine.get_bank_json().unwrap()).expect("roundtrip bank");
+        assert_eq!(parsed.patterns.len(), 64);
+        assert_eq!(parsed.patterns[0].bass_transpose, 0);
+        assert!(!parsed.patterns[0].bass_steps[0].tie);
+    }
+
+    #[test]
+    fn wasm_engine_loads_factory_acid_pattern_command() {
+        let mut engine = WasmT8Engine::new(44_100.0);
+        let pattern = Pattern::factory_acid_house();
+        let cmd = serde_json::json!({
+            "type": "load_pattern",
+            "index": 0,
+            "pattern": pattern
+        });
+        engine
+            .apply_command_json(&cmd.to_string())
+            .expect("factory pattern command");
+        engine
+            .apply_command_json(r#"{"type":"set_playing","playing":true}"#)
+            .unwrap();
+        let mut left = [0.0_f32; 128];
+        let mut right = [0.0_f32; 128];
+        engine.process_block(&mut left, &mut right);
+        assert!(left.iter().chain(right.iter()).all(|s| s.is_finite()));
+    }
+}
