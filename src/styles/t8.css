@@ -1832,6 +1832,66 @@ body,
   margin-left: auto;
 }
 
+.t8-presets-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.t8-presets-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.t8-presets-filter-btn {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid #2e343e;
+  background: #101317;
+  color: #9aa4b2;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
+}
+
+.t8-presets-filter-btn:hover {
+  border-color: rgba(255, 123, 28, 0.55);
+  color: #eef2f6;
+}
+
+.t8-presets-filter-btn.is-on {
+  border-color: var(--tr-orange);
+  background: rgba(255, 123, 28, 0.16);
+  color: #ffb067;
+  box-shadow: 0 0 0 1px rgba(255, 123, 28, 0.22);
+}
+
+.t8-presets-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.t8-presets-group-title {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9fb0c2;
+}
+
 .t8-preset-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1851,6 +1911,14 @@ body,
   background: #101317;
   color: #d6dce4;
   cursor: pointer;
+}
+
+.t8-preset-card.is-modern {
+  border-color: rgba(192, 132, 252, 0.28);
+}
+
+.t8-preset-card.is-classic {
+  border-color: rgba(251, 191, 36, 0.24);
 }
 
 .t8-preset-card:hover,
@@ -1875,6 +1943,14 @@ body,
   font-size: 13px;
   font-weight: 800;
   color: #f2f5f8;
+}
+
+.t8-preset-artist {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: #b7c3d4;
+  letter-spacing: 0.01em;
 }
 
 .t8-preset-bpm {
@@ -2666,6 +2742,7 @@ html.t8-compact-landscape .t8-backup-confirm p {
 
 .t8-tutorial-tabs {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
@@ -2697,10 +2774,22 @@ html.t8-compact-landscape .t8-backup-confirm p {
   color: #38e8ff;
 }
 
+.t8-tutorial-tab.is-modern.is-active {
+  border-color: #c084fc;
+  background: rgba(168, 85, 247, 0.16);
+  color: #e9d5ff;
+}
+
+.t8-tutorial-tab.is-classic.is-active {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+}
+
 .t8-tutorial-style-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 7px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   min-height: 0;
 }
 
@@ -2720,11 +2809,29 @@ html.t8-compact-landscape .t8-backup-confirm p {
   transition: border-color 140ms ease, background 140ms ease;
 }
 
+.t8-tutorial-style-card.is-era-modern {
+  border-color: rgba(192, 132, 252, 0.24);
+}
+
+.t8-tutorial-style-card.is-era-classic {
+  border-color: rgba(251, 191, 36, 0.2);
+}
+
 .t8-tutorial-style-card:hover,
 .t8-tutorial-style-card:focus-visible,
 .t8-tutorial-style-card:active {
   border-color: #38e8ff;
   background: #1a1f28;
+}
+
+.t8-tutorial-style-card.is-era-modern:hover,
+.t8-tutorial-style-card.is-era-modern:focus-visible {
+  border-color: #c084fc;
+}
+
+.t8-tutorial-style-card.is-era-classic:hover,
+.t8-tutorial-style-card.is-era-classic:focus-visible {
+  border-color: #fbbf24;
 }
 
 .t8-tutorial-style-top {
@@ -2771,14 +2878,37 @@ html.t8-compact-landscape .t8-backup-confirm p {
   max-width: 100%;
 }
 
-.t8-tutorial-style-hint {
+.t8-tutorial-style-hints {
   margin-top: auto;
-  padding-top: 3px;
+  padding-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: 100%;
+}
+
+.t8-tutorial-style-hint {
   font-family: var(--font-mono);
   font-size: 9px;
   font-weight: 600;
   color: #79b8c7;
   letter-spacing: 0.02em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(121, 184, 199, 0.22);
+  background: rgba(121, 184, 199, 0.07);
+}
+
+.t8-tutorial-style-hint.is-modern {
+  color: #d8b4fe;
+  border-color: rgba(192, 132, 252, 0.3);
+  background: rgba(168, 85, 247, 0.1);
+}
+
+.t8-tutorial-style-hint.is-classic {
+  color: #fcd34d;
+  border-color: rgba(251, 191, 36, 0.28);
+  background: rgba(251, 191, 36, 0.08);
 }
 
 .t8-tutorial-song-meta {
@@ -2974,6 +3104,12 @@ html.t8-compact-landscape .t8-backup-confirm p {
 
   .t8-tutorial-style-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 520px) {
+  .t8-tutorial-style-grid {
+    grid-template-columns: 1fr;
   }
 }
 
