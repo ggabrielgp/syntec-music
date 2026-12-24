@@ -1,4 +1,6 @@
-use crate::params::{DrumTrack, Pattern, StepMotion, SubStepMode, MAX_STEPS, NUM_DRUM_TRACKS};
+use crate::params::{
+    DrumTrack, Pattern, PatternSync, StepMotion, SubStepMode, MAX_STEPS, NUM_DRUM_TRACKS,
+};
 
 /// Fixed-capacity stack events emitted by the sequencer for a single audio sample (zero allocations).
 #[derive(Debug, Clone, Copy, Default)]
@@ -13,7 +15,9 @@ pub struct SequencerEvents {
     pub bass_note_off: bool,
     /// True on the exact sample when the rhythm pattern completes a full cycle and wraps to step 0.
     pub cycle_wrapped: bool,
-    /// Active motion snapshot for the current step (when `motion_enabled` is true).
+    /// True when the bass pattern wraps to step 0.
+    pub bass_wrapped: bool,
+    /// Active motion snapshot for the current rhythm step (when `motion_enabled` is true).
     pub motion: Option<StepMotion>,
 }
 
@@ -32,15 +36,27 @@ impl PendingSubSteps {
         self.next_idx = 0;
     }
 
-    fn schedule(&mut self, mode: SubStepMode, step_len: u64, velocity: f32, accent: bool) {
+    fn schedule(
+        &mut self,
+        mode: SubStepMode,
+        step_len: u64,
+        velocity: f32,
+        accent: bool,
+        sub_probability: u8,
+        rng: &mut ProbRng,
+    ) {
         let fracs = mode.trigger_offsets();
-        self.count = fracs.len().min(4);
+        self.count = 0;
         self.next_idx = 0;
         self.velocity = velocity;
         self.accent = accent;
         for (i, &f) in fracs.iter().take(4).enumerate() {
+            if i > 0 && !rng.passes(sub_probability) {
+                continue;
+            }
             let sample_off = ((f * step_len as f32).round() as u64).min(step_len.saturating_sub(1));
-            self.offsets[i] = sample_off;
+            self.offsets[self.count] = sample_off;
+            self.count += 1;
         }
     }
 
@@ -85,22 +101,28 @@ impl ProbRng {
 
 /// Sample-accurate, allocation-free TR-REC 32-step sequencer supporting:
 /// - Independent Rhythm (`last_step`) and Bass (`bass_last_step`) lengths (polyrhythms)
+/// - Official `r.SCL` / `b.Tri` independent rhythm and bass clocks
 /// - Authentic Step Loop (loops Rhythm steps while Bass continues independently underneath)
-/// - Shuffle, Sub-steps, Per-step + Master Probability, Velocity/Accent, Bass Slide & Motion
+/// - Shuffle, Sub-steps, Per-step + Master + Sub-step Probability, Velocity/Accent, Bass Slide & Motion
 #[derive(Debug, Clone)]
 pub struct Sequencer {
     rhythm_step: usize,
     bass_step: usize,
-    tick_index: usize,
-    sample_in_step: u64,
-    current_step_len: u64,
-    step_initialized: bool,
+    rhythm_tick: usize,
+    bass_tick: usize,
+    rhythm_sample_in_step: u64,
+    bass_sample_in_step: u64,
+    rhythm_step_len: u64,
+    bass_step_len: u64,
+    rhythm_initialized: bool,
+    bass_initialized: bool,
     step_loop_start: Option<usize>,
     step_loop_len: usize,
     sub_steps: [PendingSubSteps; NUM_DRUM_TRACKS],
     bass_gate_off_sample: Option<u64>,
     bass_gate_active: bool,
     rng: ProbRng,
+    once_realign_pending: bool,
 }
 
 impl Default for Sequencer {
@@ -114,31 +136,53 @@ impl Sequencer {
         Self {
             rhythm_step: 0,
             bass_step: 0,
-            tick_index: 0,
-            sample_in_step: 0,
-            current_step_len: 1,
-            step_initialized: false,
+            rhythm_tick: 0,
+            bass_tick: 0,
+            rhythm_sample_in_step: 0,
+            bass_sample_in_step: 0,
+            rhythm_step_len: 1,
+            bass_step_len: 1,
+            rhythm_initialized: false,
+            bass_initialized: false,
             step_loop_start: None,
             step_loop_len: 4,
             sub_steps: [PendingSubSteps::default(); NUM_DRUM_TRACKS],
             bass_gate_off_sample: None,
             bass_gate_active: false,
             rng: ProbRng::new(0x7808_3030),
+            once_realign_pending: false,
         }
     }
 
     pub fn reset(&mut self) {
         self.rhythm_step = self.step_loop_start.unwrap_or(0);
         self.bass_step = 0;
-        self.tick_index = 0;
-        self.sample_in_step = 0;
-        self.current_step_len = 1;
-        self.step_initialized = false;
+        self.rhythm_tick = 0;
+        self.bass_tick = 0;
+        self.rhythm_sample_in_step = 0;
+        self.bass_sample_in_step = 0;
+        self.rhythm_step_len = 1;
+        self.bass_step_len = 1;
+        self.rhythm_initialized = false;
+        self.bass_initialized = false;
         for s in &mut self.sub_steps {
             s.clear();
         }
         self.bass_gate_off_sample = None;
         self.bass_gate_active = false;
+        self.once_realign_pending = false;
+    }
+
+    pub fn reset_bass(&mut self) {
+        self.bass_step = 0;
+        self.bass_tick = 0;
+        self.bass_sample_in_step = 0;
+        self.bass_initialized = false;
+        self.bass_gate_off_sample = None;
+    }
+
+    pub fn request_once_realign(&mut self) {
+        self.once_realign_pending = true;
     }
 
     pub fn current_step(&self) -> usize {
@@ -159,15 +203,27 @@ impl Sequencer {
         }
     }
 
-    fn compute_step_samples(tick: usize, bpm: f32, shuffle: f32, sample_rate: f32) -> u64 {
-        let base_sixteenth = (60.0 / bpm.clamp(40.0, 300.0) / 4.0) * sample_rate.max(8_000.0);
-        let swing_offset = shuffle.clamp(-0.5, 0.5) * 0.66;
-        let factor = if tick % 2 == 0 {
-            1.0 + swing_offset
+    pub fn compute_step_samples(
+        tick: usize,
+        bpm: f32,
+        shuffle: f32,
+        sample_rate: f32,
+        steps_per_quarter: f32,
+        apply_shuffle: bool,
+    ) -> u64 {
+        let bpm = crate::params::quantize_bpm(bpm);
+        let base = (60.0 / bpm / steps_per_quarter.max(0.25)) * sample_rate.max(8_000.0);
+        let factor = if apply_shuffle {
+            let swing_offset = shuffle.clamp(-0.5, 0.5) * 0.66;
+            if tick % 2 == 0 {
+                1.0 + swing_offset
+            } else {
+                1.0 - swing_offset
+            }
         } else {
-            1.0 - swing_offset
+            1.0
         };
-        (base_sixteenth * factor).round().max(1.0) as u64
+        (base * factor).round().max(1.0) as u64
     }
 
     fn next_rhythm_step(&self, pattern: &Pattern) -> (usize, bool) {
@@ -188,9 +244,10 @@ impl Sequencer {
         }
     }
 
-    fn next_bass_step(&self, pattern: &Pattern) -> usize {
+    fn next_bass_step(&self, pattern: &Pattern) -> (usize, bool) {
         let bass_last = pattern.bass_last_step.clamp(1, MAX_STEPS);
-        (self.bass_step + 1) % bass_last
+        let next = (self.bass_step + 1) % bass_last;
+        (next, next == 0)
     }
 }
 
@@ -200,16 +257,101 @@ fn transpose_bass_note(note: u8, transpose: i8) -> u8 {
 }
 
 impl Sequencer {
-
     #[inline]
     fn effective_prob(step_prob: u8, master_prob: u8) -> u8 {
         ((step_prob.min(100) as u32 * master_prob.min(100) as u32) / 100) as u8
     }
 
-    pub fn advance_sample(&mut self, pattern: &Pattern, sample_rate: f32) -> SequencerEvents {
+    fn init_rhythm_step(&mut self, pattern: &Pattern, sample_rate: f32) {
+        self.rhythm_initialized = true;
+        self.rhythm_sample_in_step = 0;
+        let scale = pattern.rhythm_scale;
+        self.rhythm_step_len = Self::compute_step_samples(
+            self.rhythm_tick,
+            pattern.bpm,
+            pattern.shuffle,
+            sample_rate,
+            scale.steps_per_quarter(),
+            scale.uses_shuffle(),
+        );
+
+        let master_prob = pattern.fx.master_probability;
+        for track in DrumTrack::ALL {
+            let idx = track.index();
+            self.sub_steps[idx].clear();
+            let st = pattern.drum_steps[idx][self.rhythm_step];
+            let eff_prob = Self::effective_prob(st.probability, master_prob);
+            if st.active && self.rng.passes(eff_prob) {
+                let sub_prob = Self::effective_prob(st.sub_step_probability, master_prob);
+                self.sub_steps[idx].schedule(
+                    st.sub_step,
+                    self.rhythm_step_len,
+                    st.velocity,
+                    st.accent,
+                    sub_prob,
+                    &mut self.rng,
+                );
+            }
+        }
+    }
+
+    fn init_bass_step(&mut self, pattern: &Pattern, sample_rate: f32, events: &mut SequencerEvents) {
+        self.bass_initialized = true;
+        self.bass_sample_in_step = 0;
+        let triplet = pattern.bass_triplet;
+        self.bass_step_len = Self::compute_step_samples(
+            self.bass_tick,
+            pattern.bpm,
+            pattern.shuffle,
+            sample_rate,
+            if triplet { 3.0 } else { 4.0 },
+            !triplet,
+        );
+
+        let master_prob = pattern.fx.master_probability;
+        let bass_st = pattern.bass_steps[self.bass_step];
+        let (next_b, _) = self.next_bass_step(pattern);
+        let next_bass_active = pattern.bass_steps[next_b].active;
+        let eff_bass_prob = Self::effective_prob(bass_st.probability, master_prob);
+
+        if bass_st.tie {
+            events.bass_tie = true;
+            self.bass_gate_active = true;
+            let next_tie = pattern.bass_steps[next_b].tie;
+            if next_tie || (bass_st.slide && next_bass_active) {
+                self.bass_gate_off_sample = None;
+            } else {
+                self.bass_gate_off_sample = Some(self.bass_step_len.saturating_sub(1).max(1));
+            }
+        } else if bass_st.active && self.rng.passes(eff_bass_prob) {
+            let note = transpose_bass_note(bass_st.note, pattern.bass_transpose);
+            events.bass_note_on = Some((note, bass_st.accent, bass_st.slide));
+            self.bass_gate_active = true;
+            let next_tie = pattern.bass_steps[next_b].tie;
+            if (bass_st.slide && next_bass_active) || next_tie {
+                self.bass_gate_off_sample = None;
+            } else {
+                let gate_samples = ((self.bass_step_len as f32) * bass_st.gate.clamp(0.1, 0.98))
+                    .round()
+                    .max(1.0) as u64;
+                self.bass_gate_off_sample = Some(gate_samples.min(self.bass_step_len.saturating_sub(1).max(1)));
+            }
+        } else if self.bass_gate_active {
+            events.bass_note_off = true;
+            self.bass_gate_active = false;
+            self.bass_gate_off_sample = None;
+        }
+    }
+
+    pub fn advance_sample(
+        &mut self,
+        rhythm_pattern: &Pattern,
+        bass_pattern: &Pattern,
+        sample_rate: f32,
+    ) -> SequencerEvents {
         let mut events = SequencerEvents::default();
-        let rhythm_last = pattern.last_step.clamp(1, MAX_STEPS);
-        let bass_last = pattern.bass_last_step.clamp(1, MAX_STEPS);
+        let rhythm_last = rhythm_pattern.last_step.clamp(1, MAX_STEPS);
+        let bass_last = bass_pattern.bass_last_step.clamp(1, MAX_STEPS);
 
         if self.rhythm_step >= rhythm_last {
             self.rhythm_step %= rhythm_last;
@@ -218,97 +360,60 @@ impl Sequencer {
             self.bass_step %= bass_last;
         }
 
-        if !self.step_initialized {
-            self.step_initialized = true;
-            self.sample_in_step = 0;
-            self.current_step_len =
-                Self::compute_step_samples(self.tick_index, pattern.bpm, pattern.shuffle, sample_rate);
-
-            let master_prob = pattern.fx.master_probability;
-
-            // Schedule drum tracks + sub-steps for entering rhythm_step
-            for track in DrumTrack::ALL {
-                let idx = track.index();
-                self.sub_steps[idx].clear();
-                let st = pattern.drum_steps[idx][self.rhythm_step];
-                let eff_prob = Self::effective_prob(st.probability, master_prob);
-                if st.active && self.rng.passes(eff_prob) {
-                    self.sub_steps[idx].schedule(
-                        st.sub_step,
-                        self.current_step_len,
-                        st.velocity,
-                        st.accent,
-                    );
-                }
-            }
-
-            // Evaluate TB-303 bass step (runs independently on bass_step!)
-            let bass_st = pattern.bass_steps[self.bass_step];
-            let next_b = self.next_bass_step(pattern);
-            let next_bass_active = pattern.bass_steps[next_b].active;
-            let eff_bass_prob = Self::effective_prob(bass_st.probability, master_prob);
-
-            if bass_st.tie {
-                // Official T-8 `n.tie`: sustain the previous note with no slide / re-attack.
-                events.bass_tie = true;
-                self.bass_gate_active = true;
-                let next_tie = pattern.bass_steps[next_b].tie;
-                if next_tie || (bass_st.slide && next_bass_active) {
-                    self.bass_gate_off_sample = None;
-                } else {
-                    self.bass_gate_off_sample = Some(self.current_step_len.saturating_sub(1).max(1));
-                }
-            } else if bass_st.active && self.rng.passes(eff_bass_prob) {
-                let note = transpose_bass_note(bass_st.note, pattern.bass_transpose);
-                events.bass_note_on = Some((note, bass_st.accent, bass_st.slide));
-                self.bass_gate_active = true;
-                let next_tie = pattern.bass_steps[next_b].tie;
-                if (bass_st.slide && next_bass_active) || next_tie {
-                    self.bass_gate_off_sample = None;
-                } else {
-                    let gate_samples = ((self.current_step_len as f32) * bass_st.gate.clamp(0.1, 0.98))
-                        .round()
-                        .max(1.0) as u64;
-                    self.bass_gate_off_sample = Some(gate_samples.min(self.current_step_len - 1));
-                }
-            } else if self.bass_gate_active {
-                events.bass_note_off = true;
-                self.bass_gate_active = false;
-                self.bass_gate_off_sample = None;
-            }
-
-            if pattern.motion_enabled {
-                events.motion = Some(pattern.motion_steps[self.rhythm_step]);
+        if !self.rhythm_initialized {
+            self.init_rhythm_step(rhythm_pattern, sample_rate);
+            if rhythm_pattern.motion_enabled {
+                events.motion = Some(rhythm_pattern.motion_steps[self.rhythm_step]);
             }
         }
+        if !self.bass_initialized {
+            self.init_bass_step(bass_pattern, sample_rate, &mut events);
+        }
 
-        // Fire due drum sub-step triggers
         for track in DrumTrack::ALL {
             let idx = track.index();
-            if let Some(trig) = self.sub_steps[idx].pop_due(self.sample_in_step) {
+            if let Some(trig) = self.sub_steps[idx].pop_due(self.rhythm_sample_in_step) {
                 events.drum_triggers[idx] = Some(trig);
             }
         }
 
-        // Fire bass gate release if due
         if let Some(off_at) = self.bass_gate_off_sample {
-            if self.sample_in_step >= off_at {
+            if self.bass_sample_in_step >= off_at {
                 events.bass_note_off = true;
                 self.bass_gate_active = false;
                 self.bass_gate_off_sample = None;
             }
         }
 
-        // Advance sample position and step boundary
-        self.sample_in_step += 1;
-        if self.sample_in_step >= self.current_step_len {
-            self.sample_in_step = 0;
-            let (next_r, wrapped) = self.next_rhythm_step(pattern);
+        self.rhythm_sample_in_step += 1;
+        if self.rhythm_sample_in_step >= self.rhythm_step_len {
+            self.rhythm_sample_in_step = 0;
+            let (next_r, wrapped) = self.next_rhythm_step(rhythm_pattern);
             self.rhythm_step = next_r;
-            self.bass_step = self.next_bass_step(pattern);
-            self.tick_index = self.tick_index.wrapping_add(1);
-            self.step_initialized = false;
+            self.rhythm_tick = self.rhythm_tick.wrapping_add(1);
+            self.rhythm_initialized = false;
             events.cycle_wrapped = wrapped;
+        }
+
+        self.bass_sample_in_step += 1;
+        if self.bass_sample_in_step >= self.bass_step_len {
+            self.bass_sample_in_step = 0;
+            let (next_b, wrapped) = self.next_bass_step(bass_pattern);
+            self.bass_step = next_b;
+            self.bass_tick = self.bass_tick.wrapping_add(1);
+            self.bass_initialized = false;
+            events.bass_wrapped = wrapped;
+        }
+
+        if events.cycle_wrapped {
+            match rhythm_pattern.pattern_sync {
+                PatternSync::Always => self.reset_bass(),
+                PatternSync::Once if self.once_realign_pending => {
+                    self.reset_bass();
+                    self.once_realign_pending = false;
+                }
+                _ => {}
+            }
         }
 
         events
@@ -318,23 +423,29 @@ impl Sequencer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::params::{BassStep, DrumStep};
+    use crate::params::{BassStep, DrumStep, RhythmScale};
+
+    fn default_pat() -> Pattern {
+        let mut pat = Pattern::default();
+        pat.bpm = 120.0;
+        pat.shuffle = 0.0;
+        pat
+    }
 
     #[test]
     fn wraps_cleanly_at_16_and_32_steps() {
         let sr = 48_000.0;
-        let mut pat = Pattern::default();
-        pat.bpm = 120.0;
+        let mut pat = default_pat();
         pat.last_step = 32;
         pat.bass_last_step = 32;
 
         let mut seq = Sequencer::new();
         for _ in 0..(6_000 * 31 + 10) {
-            seq.advance_sample(&pat, sr);
+            seq.advance_sample(&pat, &pat, sr);
         }
         assert_eq!(seq.current_step(), 31);
         for _ in 0..6_000 {
-            seq.advance_sample(&pat, sr);
+            seq.advance_sample(&pat, &pat, sr);
         }
         assert_eq!(seq.current_step(), 0);
     }
@@ -342,15 +453,13 @@ mod tests {
     #[test]
     fn independent_bass_last_step_creates_polyrhythm() {
         let sr = 48_000.0;
-        let mut pat = Pattern::default();
-        pat.bpm = 120.0;
+        let mut pat = default_pat();
         pat.last_step = 16;
         pat.bass_last_step = 12;
 
         let mut seq = Sequencer::new();
-        // Advance 12 steps -> rhythm at 12, bass wrapped back to 0!
         for _ in 0..(12 * 6_000) {
-            seq.advance_sample(&pat, sr);
+            seq.advance_sample(&pat, &pat, sr);
         }
         assert_eq!(seq.current_step(), 12);
         assert_eq!(seq.bass_step(), 0);
@@ -359,8 +468,7 @@ mod tests {
     #[test]
     fn step_loop_loops_rhythm_while_bass_keeps_advancing() {
         let sr = 48_000.0;
-        let mut pat = Pattern::default();
-        pat.bpm = 120.0;
+        let mut pat = default_pat();
         pat.last_step = 16;
         pat.bass_last_step = 16;
 
@@ -372,7 +480,7 @@ mod tests {
             rhythm_visited.push(seq.current_step());
             bass_visited.push(seq.bass_step());
             for _ in 0..6_000 {
-                seq.advance_sample(&pat, sr);
+                seq.advance_sample(&pat, &pat, sr);
             }
         }
         assert_eq!(rhythm_visited, vec![4, 5, 4, 5, 4, 5]);
@@ -389,7 +497,7 @@ mod tests {
 
         let mut seq = Sequencer::new();
         for _ in 0..(16 * 6_000) {
-            let ev = seq.advance_sample(&pat, sr);
+            let ev = seq.advance_sample(&pat, &pat, sr);
             assert!(ev.drum_triggers.iter().all(|t| t.is_none()));
             assert!(ev.bass_note_on.is_none());
         }
@@ -398,8 +506,7 @@ mod tests {
     #[test]
     fn shuffle_shifts_odd_steps_while_preserving_pair_duration() {
         let sr = 48_000.0;
-        let mut pat = Pattern::default();
-        pat.bpm = 120.0;
+        let mut pat = default_pat();
         pat.shuffle = 0.25;
         pat.drum_steps[DrumTrack::Ch.index()][0].active = true;
         pat.drum_steps[DrumTrack::Ch.index()][1].active = true;
@@ -408,7 +515,7 @@ mod tests {
         let mut seq = Sequencer::new();
         let mut hit_samples = Vec::new();
         for n in 0..13_000_u64 {
-            let ev = seq.advance_sample(&pat, sr);
+            let ev = seq.advance_sample(&pat, &pat, sr);
             if ev.drum_triggers[DrumTrack::Ch.index()].is_some() {
                 hit_samples.push(n);
             }
@@ -431,20 +538,20 @@ mod tests {
         ];
 
         for (mode, expected) in cases {
-            let mut pat = Pattern::default();
-            pat.bpm = 120.0;
+            let mut pat = default_pat();
             pat.drum_steps[DrumTrack::Sd.index()][0] = DrumStep {
                 active: true,
                 velocity: 0.9,
                 accent: false,
                 probability: 100,
                 sub_step: mode,
+                sub_step_probability: 100,
             };
 
             let mut seq = Sequencer::new();
             let mut hits = 0;
             for _ in 0..6_000 {
-                if seq.advance_sample(&pat, sr).drum_triggers[DrumTrack::Sd.index()].is_some() {
+                if seq.advance_sample(&pat, &pat, sr).drum_triggers[DrumTrack::Sd.index()].is_some() {
                     hits += 1;
                 }
             }
@@ -455,8 +562,7 @@ mod tests {
     #[test]
     fn bass_slide_holds_gate_across_step_boundary() {
         let sr = 48_000.0;
-        let mut pat = Pattern::default();
-        pat.bpm = 120.0;
+        let mut pat = default_pat();
         pat.bass_steps[0] = BassStep {
             active: true,
             note: 36,
@@ -480,7 +586,7 @@ mod tests {
         let mut offs_in_step0 = 0;
         let mut offs_in_step1 = 0;
         for n in 0..12_000 {
-            let ev = seq.advance_sample(&pat, sr);
+            let ev = seq.advance_sample(&pat, &pat, sr);
             if ev.bass_note_off {
                 if n < 6_000 {
                     offs_in_step0 += 1;
@@ -496,8 +602,7 @@ mod tests {
     #[test]
     fn bass_tie_holds_gate_without_note_off_and_transpose_shifts_pitch() {
         let sr = 48_000.0;
-        let mut pat = Pattern::default();
-        pat.bpm = 120.0;
+        let mut pat = default_pat();
         pat.bass_transpose = 5;
         pat.bass_steps[0] = BassStep {
             active: true,
@@ -523,7 +628,7 @@ mod tests {
         let mut ties = 0;
         let mut offs_in_step0 = 0;
         for n in 0..12_000 {
-            let ev = seq.advance_sample(&pat, sr);
+            let ev = seq.advance_sample(&pat, &pat, sr);
             if let Some((note, _, _)) = ev.bass_note_on {
                 saw_note = Some(note);
             }
@@ -537,5 +642,120 @@ mod tests {
         assert_eq!(saw_note, Some(41), "transpose +5 should lift C2 to F2");
         assert!(ties >= 1, "tie step must emit a bass_tie event");
         assert_eq!(offs_in_step0, 0, "tie must keep the previous gate open across the step boundary");
+    }
+
+    fn first_step_change(scale: RhythmScale, triplet: bool, sr: f32, bpm: f32) -> (u64, u64) {
+        let mut pat = default_pat();
+        pat.bpm = bpm;
+        pat.rhythm_scale = scale;
+        pat.bass_triplet = triplet;
+        let mut seq = Sequencer::new();
+        let mut rhythm_at = None;
+        let mut bass_at = None;
+        for n in 1..40_000_u64 {
+            seq.advance_sample(&pat, &pat, sr);
+            if rhythm_at.is_none() && seq.current_step() == 1 {
+                rhythm_at = Some(n);
+            }
+            if bass_at.is_none() && seq.bass_step() == 1 {
+                bass_at = Some(n);
+            }
+            if rhythm_at.is_some() && bass_at.is_some() {
+                break;
+            }
+        }
+        (rhythm_at.expect("rhythm step"), bass_at.expect("bass step"))
+    }
+
+    #[test]
+    fn rhythm_scale_and_bass_triplet_are_sample_accurate_at_44100_and_48000() {
+        let scales = [
+            RhythmScale::Sixteen,
+            RhythmScale::ThirtyTwo,
+            RhythmScale::EightTriplet,
+            RhythmScale::SixteenTriplet,
+        ];
+        for &sr in &[44_100.0_f32, 48_000.0] {
+            for scale in scales {
+                let expected = Sequencer::compute_step_samples(
+                    0,
+                    120.0,
+                    0.0,
+                    sr,
+                    scale.steps_per_quarter(),
+                    false,
+                );
+                let (rhythm_at, _) = first_step_change(scale, false, sr, 120.0);
+                assert_eq!(
+                    rhythm_at, expected,
+                    "r.SCL {} at {sr} Hz expected {expected} samples, got {rhythm_at}",
+                    scale.label()
+                );
+            }
+
+            let expected_bass_16 = Sequencer::compute_step_samples(0, 120.0, 0.0, sr, 4.0, false);
+            let expected_bass_tri = Sequencer::compute_step_samples(0, 120.0, 0.0, sr, 3.0, false);
+            let (_, bass_off) = first_step_change(RhythmScale::Sixteen, false, sr, 120.0);
+            let (_, bass_on) = first_step_change(RhythmScale::Sixteen, true, sr, 120.0);
+            assert_eq!(bass_off, expected_bass_16, "b.Tri OFF 16th timing at {sr}");
+            assert_eq!(bass_on, expected_bass_tri, "b.Tri ON triplet timing at {sr}");
+        }
+    }
+
+    #[test]
+    fn fine_tempo_tenth_bpm_changes_step_length() {
+        let sr = 48_000.0;
+        let len_120 = Sequencer::compute_step_samples(0, 120.0, 0.0, sr, 4.0, false);
+        let len_120_1 = Sequencer::compute_step_samples(0, 120.1, 0.0, sr, 4.0, false);
+        assert_eq!(len_120, 6_000);
+        assert_ne!(len_120, len_120_1);
+        let (rhythm_at, bass_at) = first_step_change(RhythmScale::Sixteen, false, sr, 120.1);
+        assert_eq!(rhythm_at, len_120_1);
+        assert_eq!(bass_at, len_120_1);
+    }
+
+    #[test]
+    fn sub_step_probability_zero_keeps_only_the_main_hit() {
+        let sr = 48_000.0;
+        let mut pat = default_pat();
+        pat.drum_steps[DrumTrack::Sd.index()][0] = DrumStep {
+            active: true,
+            velocity: 0.9,
+            accent: false,
+            probability: 100,
+            sub_step: SubStepMode::Quad,
+            sub_step_probability: 0,
+        };
+        let mut seq = Sequencer::new();
+        let mut hits = 0;
+        for _ in 0..6_000 {
+            if seq.advance_sample(&pat, &pat, sr).drum_triggers[DrumTrack::Sd.index()].is_some() {
+                hits += 1;
+            }
+        }
+        assert_eq!(hits, 1, "sub-step probability 0 must suppress ratchets");
+    }
+
+    #[test]
+    fn pattern_sync_always_realigns_bass_when_rhythm_wraps() {
+        let sr = 48_000.0;
+        let mut pat = default_pat();
+        pat.last_step = 4;
+        pat.bass_last_step = 3;
+        pat.pattern_sync = PatternSync::Always;
+        let mut seq = Sequencer::new();
+        for _ in 0..(4 * 6_000) {
+            seq.advance_sample(&pat, &pat, sr);
+        }
+        assert_eq!(seq.current_step(), 0);
+        assert_eq!(seq.bass_step(), 0, "P.Syn ALWy must restart bass with rhythm");
+    }
+
+    #[test]
+    fn kybd_c0_and_c7_notes_survive_transpose_clamp() {
+        assert_eq!(transpose_bass_note(12, 0), 12);
+        assert_eq!(transpose_bass_note(96, 0), 96);
+        assert_eq!(transpose_bass_note(12, -12), 12);
+        assert_eq!(transpose_bass_note(96, 12), 96);
     }
 }

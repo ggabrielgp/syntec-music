@@ -13,7 +13,10 @@ import {
   midiToNoteName,
   Pattern,
   PatternBank,
+  PATTERN_SYNC_MODES,
+  PatternScope,
   patternCode,
+  RHYTHM_SCALES,
   SelectedTrack,
   SubStepMode,
   TelemetrySnapshot,
@@ -482,6 +485,27 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                       }
                     />
                   </label>
+                  <label className="t8-mini-slider">
+                    SUB P {focusedDrum.sub_step_probability ?? 100}%
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={focusedDrum.sub_step_probability ?? 100}
+                      onChange={(e) =>
+                        sendCommand({
+                          type: "set_drum_step",
+                          track: selectedTrack,
+                          step: selectedStep,
+                          value: {
+                            ...focusedDrum,
+                            sub_step_probability: Number(e.target.value),
+                          },
+                        })
+                      }
+                    />
+                  </label>
                   <div className="t8-seg-switch">
                     {SUB_STEPS.map((s) => (
                       <button
@@ -511,7 +535,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                         sendCommand({
                           type: "set_bass_step",
                           step: selectedStep,
-                          value: { ...focusedBass, note: Math.max(24, focusedBass.note - 12) },
+                          value: { ...focusedBass, note: Math.max(12, focusedBass.note - 12) },
                         })
                       }
                     >
@@ -522,7 +546,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                         sendCommand({
                           type: "set_bass_step",
                           step: selectedStep,
-                          value: { ...focusedBass, note: Math.max(24, focusedBass.note - 1) },
+                          value: { ...focusedBass, note: Math.max(12, focusedBass.note - 1) },
                         })
                       }
                     >
@@ -534,7 +558,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                         sendCommand({
                           type: "set_bass_step",
                           step: selectedStep,
-                          value: { ...focusedBass, note: Math.min(72, focusedBass.note + 1) },
+                          value: { ...focusedBass, note: Math.min(96, focusedBass.note + 1) },
                         })
                       }
                     >
@@ -545,7 +569,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                         sendCommand({
                           type: "set_bass_step",
                           step: selectedStep,
-                          value: { ...focusedBass, note: Math.min(72, focusedBass.note + 12) },
+                          value: { ...focusedBass, note: Math.min(96, focusedBass.note + 12) },
                         })
                       }
                     >
@@ -586,6 +610,18 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   >
                     TIE
                   </button>
+                  <label className="t8-mini-slider">
+                    TRANS {pattern.bass_transpose ?? 0}
+                    <input
+                      type="range"
+                      min={-12}
+                      max={12}
+                      value={pattern.bass_transpose ?? 0}
+                      onChange={(e) =>
+                        sendCommand({ type: "set_bass_transpose", semitones: Number(e.target.value) })
+                      }
+                    />
+                  </label>
                   <label className="t8-mini-slider">
                     GATE {Math.round(focusedBass.gate * 100)}%
                     <input
@@ -652,6 +688,36 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   }
                 />
               </label>
+              <div className="t8-seg-switch" title="r.SCL rhythm step scale">
+                {RHYTHM_SCALES.map((scale) => (
+                  <button
+                    key={scale}
+                    className={(pattern.rhythm_scale ?? "16") === scale ? "is-on" : ""}
+                    onClick={() => sendCommand({ type: "set_rhythm_scale", scale })}
+                  >
+                    r.SCL {scale}
+                  </button>
+                ))}
+              </div>
+              <button
+                className={`t8-desk-pill ${pattern.bass_triplet ? "is-active" : ""}`}
+                onClick={() =>
+                  sendCommand({ type: "set_bass_triplet", enabled: !pattern.bass_triplet })
+                }
+              >
+                b.Tri {pattern.bass_triplet ? "ON" : "OFF"}
+              </button>
+              <div className="t8-seg-switch" title="P.Syn pattern sync">
+                {PATTERN_SYNC_MODES.map((mode) => (
+                  <button
+                    key={mode.id}
+                    className={(pattern.pattern_sync ?? "off") === mode.id ? "is-on" : ""}
+                    onClick={() => sendCommand({ type: "set_pattern_sync", mode: mode.id })}
+                  >
+                    P.Syn {mode.label}
+                  </button>
+                ))}
+              </div>
               <label className="t8-mini-slider">
                 MASTER PROB {pattern.fx.master_probability}%
                 <input
@@ -1161,6 +1227,67 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   CLEAR CHAIN
                 </button>
               )}
+            </div>
+          </div>
+
+          <div className="t8-drawer-row">
+            <div className="t8-drawer-section">
+              <span className="t8-drawer-tag">PATTERN SHIFT</span>
+              {(["rhythm", "bass", "all"] as PatternScope[]).map((scope) => (
+                <span key={scope} className="t8-od-chip">
+                  <button
+                    className="t8-desk-pill"
+                    onClick={() => sendCommand({ type: "shift_pattern", scope, steps: -1 })}
+                  >
+                    {scope.toUpperCase()} ◀
+                  </button>
+                  <button
+                    className="t8-desk-pill"
+                    onClick={() => sendCommand({ type: "shift_pattern", scope, steps: 1 })}
+                  >
+                    {scope.toUpperCase()} ▶
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div className="t8-drawer-row">
+            <div className="t8-drawer-section">
+              <span className="t8-drawer-tag">COPY / RELOAD</span>
+              <select
+                className="t8-desk-select"
+                defaultValue={Math.min(63, bank.active_pattern + 1)}
+                id="t8-copy-dest"
+              >
+                {bank.patterns.map((p, idx) => (
+                  <option key={idx} value={idx}>
+                    {patternCode(idx)} · {p.name}
+                  </option>
+                ))}
+              </select>
+              {(["all", "rhythm", "bass"] as PatternScope[]).map((scope) => (
+                <button
+                  key={`copy-${scope}`}
+                  className="t8-desk-pill"
+                  onClick={() => {
+                    const el = document.getElementById("t8-copy-dest") as HTMLSelectElement | null;
+                    const dest = Number(el?.value ?? bank.active_pattern);
+                    sendCommand({ type: "copy_pattern", dest, scope });
+                  }}
+                >
+                  COPY {scope.toUpperCase()}
+                </button>
+              ))}
+              {(["all", "rhythm", "bass"] as PatternScope[]).map((scope) => (
+                <button
+                  key={`reload-${scope}`}
+                  className="t8-desk-pill"
+                  onClick={() => sendCommand({ type: "reload_pattern", scope })}
+                >
+                  RELOAD {scope.toUpperCase()}
+                </button>
+              ))}
             </div>
           </div>
         </>

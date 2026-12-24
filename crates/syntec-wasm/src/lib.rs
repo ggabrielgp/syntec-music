@@ -37,6 +37,7 @@ impl WasmT8Engine {
         self.engine.apply_command(EngineCommand::SelectPattern {
             index: bank.active_pattern,
         });
+        self.engine.apply_command(EngineCommand::CommitBank);
         Ok(())
     }
 
@@ -84,10 +85,24 @@ mod tests {
             for pat in pats {
                 if let Some(obj) = pat.as_object_mut() {
                     obj.remove("bass_transpose");
+                    obj.remove("rhythm_scale");
+                    obj.remove("bass_triplet");
+                    obj.remove("pattern_sync");
                     if let Some(steps) = obj.get_mut("bass_steps").and_then(|s| s.as_array_mut()) {
                         for st in steps {
                             if let Some(s) = st.as_object_mut() {
                                 s.remove("tie");
+                            }
+                        }
+                    }
+                    if let Some(rows) = obj.get_mut("drum_steps").and_then(|s| s.as_array_mut()) {
+                        for row in rows {
+                            if let Some(arr) = row.as_array_mut() {
+                                for st in arr {
+                                    if let Some(s) = st.as_object_mut() {
+                                        s.remove("sub_step_probability");
+                                    }
+                                }
                             }
                         }
                     }
