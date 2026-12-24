@@ -42,7 +42,9 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({ tutorial, compact, onE
       <span className="t8-tutorial-hud-copy">
         {tutorial.confirming
           ? tutorial.step.confirmLabel
-          : tutorial.focus?.instruction ?? tutorial.step.instruction}
+          : compact
+            ? tutorial.focus?.compactInstruction ?? tutorial.step.compactInstruction
+            : tutorial.focus?.instruction ?? tutorial.step.instruction}
       </span>
       <button type="button" className="t8-tutorial-hud-btn is-primary" onClick={tutorial.applyCurrentStep}>
         Aplicar paso
@@ -67,11 +69,14 @@ interface TutorialSelectorProps {
 export const TutorialSelector: React.FC<TutorialSelectorProps> = ({ onPick, onClose }) => {
   return (
     <div className="t8-tutorial-modal-root" role="dialog" aria-modal="true" aria-labelledby="t8-tutorial-style-title">
-      <div className="t8-tutorial-modal">
+      <div className="t8-tutorial-modal t8-tutorial-selector">
         <div className="t8-tutorial-modal-head">
-          <h2 id="t8-tutorial-style-title">¿Qué estilo quieres crear?</h2>
-          <button type="button" className="t8-desk-pill" onClick={onClose}>
-            Cerrar
+          <div className="t8-tutorial-modal-titles">
+            <span className="t8-tutorial-modal-kicker">TUTORIAL · SYNTHESIS LAB</span>
+            <h2 id="t8-tutorial-style-title">¿Qué estilo quieres crear?</h2>
+          </div>
+          <button type="button" className="t8-desk-pill t8-tutorial-modal-close" onClick={onClose}>
+            CLOSE
           </button>
         </div>
         <div className="t8-tutorial-style-grid">
@@ -83,8 +88,10 @@ export const TutorialSelector: React.FC<TutorialSelectorProps> = ({ onPick, onCl
               data-tutorial-style={lesson.id}
               onClick={() => onPick(lesson.id)}
             >
-              <span className="t8-tutorial-style-name">{lesson.name}</span>
-              <span className="t8-tutorial-style-bpm">{lesson.bpm} BPM</span>
+              <span className="t8-tutorial-style-top">
+                <span className="t8-tutorial-style-name">{lesson.name}</span>
+                <span className="t8-tutorial-style-bpm">{lesson.bpm} BPM</span>
+              </span>
               <span className="t8-tutorial-style-blurb">{lesson.blurb}</span>
             </button>
           ))}
