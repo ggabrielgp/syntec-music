@@ -39,6 +39,20 @@ const DEFAULT_TELEMETRY: TelemetrySnapshot = {
   mix_in_playing: false,
 };
 
+function telemetryUiEqual(a: TelemetrySnapshot, b: TelemetrySnapshot): boolean {
+  return (
+    a.playing === b.playing &&
+    a.current_step === b.current_step &&
+    a.bass_step === b.bass_step &&
+    a.active_pattern === b.active_pattern &&
+    a.bpm === b.bpm &&
+    a.fill_active === b.fill_active &&
+    a.chain_pos === b.chain_pos &&
+    a.mix_in_loaded === b.mix_in_loaded &&
+    a.mix_in_playing === b.mix_in_playing
+  );
+}
+
 function applyOptimistic(bank: PatternBank, cmd: EngineCommand): PatternBank {
   const nextPatterns = bank.patterns.slice();
   const active = bank.active_pattern;
@@ -212,7 +226,7 @@ export function useT8Engine() {
       const bridge = new WebT8AudioBridge({
         onTelemetry: (snap) => {
           if (!active) return;
-          setTelemetry(snap);
+          setTelemetry((prev) => (telemetryUiEqual(prev, snap) ? prev : snap));
           if (snap.active_pattern !== bankRef.current.active_pattern) {
             setBank((prev) => ({ ...prev, active_pattern: snap.active_pattern }));
           }
@@ -234,17 +248,16 @@ export function useT8Engine() {
       setLoaded(true);
 
       const unlockAudio = () => {
+        if (bridge.isReadyAndRunning()) return;
         bridge.unlockFromGesture();
         void bridge.ensureStarted(bankRef.current).catch(() => {});
       };
-      window.addEventListener("pointerdown", unlockAudio, { capture: true });
-      window.addEventListener("touchstart", unlockAudio, { capture: true, passive: true });
+      window.addEventListener("pointerdown", unlockAudio, { capture: true, passive: true });
       window.addEventListener("keydown", unlockAudio, { capture: true });
 
       return () => {
         active = false;
         window.removeEventListener("pointerdown", unlockAudio, true);
-        window.removeEventListener("touchstart", unlockAudio, true);
         window.removeEventListener("keydown", unlockAudio, true);
         bridge.dispose();
         webBridgeRef.current = null;
@@ -262,7 +275,7 @@ export function useT8Engine() {
     const id = window.setInterval(() => {
       invoke<TelemetrySnapshot>("get_telemetry")
         .then((snap) => {
-          setTelemetry(snap);
+          setTelemetry((prev) => (telemetryUiEqual(prev, snap) ? prev : snap));
           if (snap.active_pattern !== bankRef.current.active_pattern) {
             setBank((prev) => ({ ...prev, active_pattern: snap.active_pattern }));
           }

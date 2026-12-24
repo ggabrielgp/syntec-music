@@ -2,7 +2,7 @@ import { BANK_STORAGE_KEY } from "../storage/backup";
 import { EngineCommand, normalizeBank, PatternBank, TelemetrySnapshot } from "../types/t8";
 
 const STORAGE_KEY = BANK_STORAGE_KEY;
-const WORKLET_URL = "/t8-worklet.js?v=3";
+const WORKLET_URL = "/t8-worklet.js?v=4";
 
 export interface WebAudioCallbacks {
   onTelemetry: (snap: TelemetrySnapshot) => void;
@@ -69,6 +69,10 @@ export class WebT8AudioBridge {
 
   public saveStoredBank(bank: PatternBank): void {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(bank));
+  }
+
+  public isReadyAndRunning(): boolean {
+    return Boolean(this.node && this.ctx && !contextNeedsResume(this.ctx));
   }
 
   /**

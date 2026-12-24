@@ -13,6 +13,7 @@ class SyntecT8Processor extends AudioWorkletProcessor {
     super();
     this.engine = null;
     this.frameTick = 0;
+    this.lastTelemetryJson = "";
 
     this.port.onmessage = (event) => {
       const msg = event.data;
@@ -87,15 +88,20 @@ class SyntecT8Processor extends AudioWorkletProcessor {
         outL[i] = sanitizeSample(outL[i]);
         if (outR !== outL) outR[i] = sanitizeSample(outR[i]);
       }
-      // Emit telemetry at ~30 Hz (every 12 quanta of 128 samples @ 48kHz)
+      // Emit telemetry at ~30 Hz (every 12 quanta of 128 samples @ 48kHz),
+      // skipping identical idle snapshots so the UI thread is never flooded when stopped.
       this.frameTick += 1;
       if (this.frameTick >= 12) {
         this.frameTick = 0;
         try {
-          this.port.postMessage({
-            type: "telemetry",
-            telemetryJson: this.engine.get_telemetry_json(),
-          });
+          const telemetryJson = this.engine.get_telemetry_json();
+          if (telemetryJson !== this.lastTelemetryJson) {
+            this.lastTelemetryJson = telemetryJson;
+            this.port.postMessage({
+              type: "telemetry",
+              telemetryJson,
+            });
+          }
         } catch {
           // ignore transient serialization errors
         }
