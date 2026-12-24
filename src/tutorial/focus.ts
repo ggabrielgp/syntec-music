@@ -49,12 +49,12 @@ const TRACK_COPY: Record<
   },
   TOM: {
     select: {
-      instruction: "Selecciona TOM: percusión de relleno.",
-      compactInstruction: "Elige TOM: relleno.",
+      instruction: "Selecciona TOM: toms que dan empuje al groove.",
+      compactInstruction: "Elige TOM: empuje al groove.",
     },
     keys: {
-      instruction: "Marca las teclas de tom (relleno).",
-      compactInstruction: "Marca tom (relleno).",
+      instruction: "Marca las teclas de tom (empuje al groove).",
+      compactInstruction: "Marca tom (empuje al groove).",
     },
   },
   CH: {
@@ -152,6 +152,7 @@ function selectCopy(tracks: SelectedTrack[]): FocusCopy {
 }
 
 function knobCopy(step: TutorialStep): FocusCopy {
+  if (step.knobHint) return step.knobHint;
   const knobs = (step.knobGoals ?? []).map((goal) => goal.knob);
   const has = (id: (typeof knobs)[number]) => knobs.includes(id);
   if (has("cutoff") && has("resonance")) {
@@ -164,6 +165,18 @@ function knobCopy(step: TutorialStep): FocusCopy {
     return {
       instruction: "Gira CUTOFF (brillo) o DECAY (largo).",
       compactInstruction: "CUTOFF brillo o DECAY largo.",
+    };
+  }
+  if (has("cutoff") && has("env_mod")) {
+    return {
+      instruction: "Gira CUTOFF (brillo) o ENV MOD (abre el filtro).",
+      compactInstruction: "CUTOFF brillo o ENV MOD.",
+    };
+  }
+  if (has("decay") && has("resonance")) {
+    return {
+      instruction: "Gira DECAY (qué tan largo) o RESO (filo).",
+      compactInstruction: "DECAY largo o RESO filo.",
     };
   }
   if (has("env_mod")) {

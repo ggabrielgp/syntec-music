@@ -2420,7 +2420,8 @@ html.t8-compact-landscape .t8-backup-confirm p {
 }
 
 .t8-tutorial-selector {
-  width: min(528px, calc(100vw - 48px));
+  width: min(800px, calc(100vw - 48px));
+  max-height: min(280px, calc(100dvh - 32px));
 }
 
 .t8-tutorial-modal-head {
@@ -2461,8 +2462,11 @@ html.t8-compact-landscape .t8-backup-confirm p {
 
 .t8-tutorial-style-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, auto));
   gap: 7px;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .t8-tutorial-style-card {
@@ -2470,8 +2474,8 @@ html.t8-compact-landscape .t8-backup-confirm p {
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  min-height: 0;
-  padding: 8px 10px;
+  min-height: 58px;
+  padding: 8px 8px;
   border-radius: 6px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: #15181e;
@@ -2495,10 +2499,12 @@ html.t8-compact-landscape .t8-backup-confirm p {
 }
 
 .t8-tutorial-style-name {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.01em;
   color: #e8edf3;
+  min-width: 0;
+  line-height: 1.2;
 }
 
 .t8-tutorial-style-bpm {
@@ -2521,12 +2527,11 @@ html.t8-compact-landscape .t8-backup-confirm p {
 }
 
 .t8-tutorial-style-blurb {
-  font-size: 11px;
+  font-size: 10px;
   line-height: 1.25;
   color: #9aa3ae;
-  white-space: nowrap;
+  white-space: normal;
   overflow: hidden;
-  text-overflow: clip;
   max-width: 100%;
 }
 
@@ -2673,13 +2678,20 @@ html.t8-compact-landscape .t8-tutorial-modal-root {
   align-items: center;
 }
 
-html.t8-compact-landscape .t8-tutorial-modal,
-html.t8-compact-landscape .t8-tutorial-selector {
+html.t8-compact-landscape .t8-tutorial-modal {
   width: min(500px, calc(100vw - 48px));
   max-height: calc(100dvh - 28px);
   height: auto;
   padding: 8px 10px 10px;
   gap: 7px;
+}
+
+html.t8-compact-landscape .t8-tutorial-selector {
+  width: min(740px, calc(100vw - 48px));
+  max-height: calc(100dvh - 20px);
+  height: auto;
+  padding: 8px 10px 10px;
+  gap: 6px;
 }
 
 html.t8-compact-landscape .t8-tutorial-modal-kicker {
@@ -2691,14 +2703,18 @@ html.t8-compact-landscape .t8-tutorial-modal h2 {
   font-size: 13px;
 }
 
+html.t8-compact-landscape .t8-tutorial-style-grid {
+  gap: 6px;
+}
+
 html.t8-compact-landscape .t8-tutorial-style-card {
-  min-height: 0;
-  padding: 6px 8px;
+  min-height: 52px;
+  padding: 6px 7px;
   gap: 3px;
 }
 
 html.t8-compact-landscape .t8-tutorial-style-name {
-  font-size: 12px;
+  font-size: 11px;
 }
 
 html.t8-compact-landscape .t8-tutorial-style-bpm {
@@ -2707,7 +2723,51 @@ html.t8-compact-landscape .t8-tutorial-style-bpm {
 }
 
 html.t8-compact-landscape .t8-tutorial-style-blurb {
-  font-size: 10px;
+  font-size: 9px;
+  line-height: 1.2;
+}
+
+@media (max-height: 380px) {
+  html.t8-compact-landscape .t8-tutorial-modal-root {
+    padding: 8px 12px;
+  }
+
+  html.t8-compact-landscape .t8-tutorial-selector {
+    width: min(636px, calc(100vw - 24px));
+    padding: 6px 8px 8px;
+    gap: 5px;
+  }
+
+  html.t8-compact-landscape .t8-tutorial-modal-kicker {
+    font-size: 8px;
+  }
+
+  html.t8-compact-landscape .t8-tutorial-modal h2 {
+    font-size: 12px;
+  }
+
+  html.t8-compact-landscape .t8-tutorial-style-grid {
+    gap: 5px;
+  }
+
+  html.t8-compact-landscape .t8-tutorial-style-card {
+    min-height: 48px;
+    padding: 5px 6px;
+    gap: 2px;
+  }
+
+  html.t8-compact-landscape .t8-tutorial-style-name {
+    font-size: 10px;
+  }
+
+  html.t8-compact-landscape .t8-tutorial-style-bpm {
+    font-size: 8px;
+    padding: 1px 3px;
+  }
+
+  html.t8-compact-landscape .t8-tutorial-style-blurb {
+    font-size: 8px;
+  }
 }
 
 html.t8-compact-landscape .t8-top-status.is-tutorial-hud {
