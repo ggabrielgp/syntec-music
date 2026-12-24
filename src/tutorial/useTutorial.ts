@@ -17,7 +17,9 @@ import {
   TutorialLesson,
   TutorialStep,
   TutorialStyleId,
+  TutorialTarget,
 } from "./lessons";
+import { resolveTutorialFocus, sameTarget, TutorialFocus } from "./focus";
 
 export type TutorialPhase = "idle" | "select" | "running" | "confirm" | "exit" | "complete";
 
@@ -102,10 +104,8 @@ export function useTutorial({
       setStepIndex(nextIndex);
       setPhase("running");
       captureKnobBaseline(lesson.steps[nextIndex], source);
-      const selectTrack = lesson.steps[nextIndex].apply.selectTrack;
-      if (selectTrack) onSelectTrack(selectTrack);
     },
-    [captureKnobBaseline, finishLesson, lesson, onSelectTrack]
+    [captureKnobBaseline, finishLesson, lesson]
   );
 
   const beginConfirmThenAdvance = useCallback(() => {
@@ -274,12 +274,34 @@ export function useTutorial({
 
   useEffect(() => () => clearConfirmTimer(), []);
 
+  const focus: TutorialFocus | null =
+    active && step
+      ? resolveTutorialFocus(step, { pattern, playing, selectedTrack })
+      : null;
+
   const isTarget = useCallback(
     (query: { play?: boolean; track?: SelectedTrack; step?: number; knob?: TutorialKnobId }) => {
-      if (!active || !step) return false;
-      return step.targets.some((target) => targetMatches(target, query));
+      if (!focus) return false;
+      return focus.targets.some((target) => targetMatches(target, query));
     },
-    [active, step]
+    [focus]
+  );
+
+  const isArrowTarget = useCallback(
+    (query: { play?: boolean; track?: SelectedTrack; step?: number; knob?: TutorialKnobId }) => {
+      if (!focus?.arrow) return false;
+      const probe: TutorialTarget | null = query.play
+        ? { kind: "play" }
+        : query.track
+        ? { kind: "track", track: query.track }
+        : query.step !== undefined
+        ? { kind: "step", step: query.step }
+        : query.knob
+        ? { kind: "knob", knob: query.knob }
+        : null;
+      return sameTarget(focus.arrow, probe);
+    },
+    [focus]
   );
 
   const hudVisible = phase === "running" || phase === "confirm" || phase === "complete";
@@ -291,6 +313,7 @@ export function useTutorial({
       step,
       stepIndex,
       active,
+      focus,
       hudVisible,
       confirming: phase === "confirm",
       snapshot: snapshotRef.current,
@@ -305,13 +328,16 @@ export function useTutorial({
       continuePlaying,
       tryAnotherStyle,
       isTarget,
+      isArrowTarget,
     }),
     [
       active,
+      focus,
       applyCurrentStep,
       closeSelector,
       continuePlaying,
       hudVisible,
+      isArrowTarget,
       isTarget,
       keepWork,
       lesson,

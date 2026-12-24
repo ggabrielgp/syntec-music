@@ -5,7 +5,7 @@ import { Knob } from "./components/Knob";
 import { DrawerTab, StudioMenuDrawer } from "./components/StudioMenuDrawer";
 import { useT8Engine } from "./hooks/useT8Engine";
 import { useViewportLayout } from "./hooks/useViewportLayout";
-import { TutorialExitDialog, TutorialHud, TutorialSelector } from "./tutorial/TutorialUI";
+import { TutorialArrow, TutorialExitDialog, TutorialHud, TutorialSelector } from "./tutorial/TutorialUI";
 import { useTutorial } from "./tutorial/useTutorial";
 import { TutorialKnobId } from "./tutorial/lessons";
 import { clonePresetPattern, T8Preset } from "./presets/t8Presets";
@@ -112,7 +112,10 @@ export default function App() {
   const tutTrack = (track: SelectedTrack) => tutorial.isTarget({ track });
   const tutStep = (step: number) => tutorial.isTarget({ step });
   const tutKnob = (knob: TutorialKnobId) => tutorial.isTarget({ knob });
-  const tutAttr = (on: boolean) => (on ? ({ "data-tutorial-active": "true" } as const) : {});
+  const tutAttr = (on: boolean, arrow = false) => ({
+    ...(on ? ({ "data-tutorial-active": "true" } as const) : {}),
+    ...(arrow ? ({ "data-tutorial-arrow": "true" } as const) : {}),
+  });
   const [patternBankIdx, setPatternBankIdx] = useState<number>(0);
   const [flashingTrack, setFlashingTrack] = useState<SelectedTrack | null>(null);
   const [heldLoopStep, setHeldLoopStep] = useState<number | null>(null);
@@ -685,7 +688,7 @@ export default function App() {
       <div className={`t8-stage ${view3D ? "is-3d" : "is-flat"}`}>
         <div className="t8-rig">
           <div className="t8-desk-shadow" aria-hidden="true" />
-          <main className="t8-hardware">
+          <main className="t8-hardware" {...(tutorial.active ? { "data-tutorial-focus": "true" } : {})}>
             <span className="t8-chassis-grain" aria-hidden="true" />
             {/* TOP HEADER BEZEL */}
             <header className="t8-bezel-header">
@@ -830,7 +833,7 @@ export default function App() {
                         className={`t8-rubber-btn ${telemetry.playing ? "is-lit-green" : ""}`}
                         onClick={togglePlay}
                         title="Play / Stop (Espacio)"
-                        {...tutAttr(tutPlay)}
+                        {...tutAttr(tutPlay, tutorial.isArrowTarget({ play: true }))}
                       >
                         <span className="t8-btn-led" />
                         <span className={`t8-play-tri ${telemetry.playing ? "is-playing" : ""}`} />
@@ -885,7 +888,7 @@ export default function App() {
                     onChange={(v) => updateDrumVoice("BD", { decay: v })}
                     onPreview={setDisplayOverride}
                   />
-                  <button className={drumButtonClass("BD")} onClick={() => handleSelectDrum("BD")} {...tutAttr(tutTrack("BD"))}>
+                  <button className={drumButtonClass("BD")} onClick={() => handleSelectDrum("BD")} {...tutAttr(tutTrack("BD"), tutorial.isArrowTarget({ track: "BD" }))}>
                     <span className="t8-btn-led" />
                     BASS<br />DRUM
                   </button>
@@ -918,7 +921,7 @@ export default function App() {
                     onChange={(v) => updateDrumVoice("SD", { decay: v })}
                     onPreview={setDisplayOverride}
                   />
-                  <button className={drumButtonClass("SD")} onClick={() => handleSelectDrum("SD")} {...tutAttr(tutTrack("SD"))}>
+                  <button className={drumButtonClass("SD")} onClick={() => handleSelectDrum("SD")} {...tutAttr(tutTrack("SD"), tutorial.isArrowTarget({ track: "SD" }))}>
                     <span className="t8-btn-led" />
                     SNARE<br />DRUM
                   </button>
@@ -952,11 +955,11 @@ export default function App() {
                     onPreview={setDisplayOverride}
                     title={`TUNE (${col4Track})`}
                   />
-                  <button className={drumButtonClass("HC")} onClick={() => handleSelectDrum("HC")} {...tutAttr(tutTrack("HC"))}>
+                  <button className={drumButtonClass("HC")} onClick={() => handleSelectDrum("HC")} {...tutAttr(tutTrack("HC"), tutorial.isArrowTarget({ track: "HC" }))}>
                     <span className="t8-btn-led" />
                     HAND<br />CLAP
                   </button>
-                  <button className={drumButtonClass("TOM")} onClick={() => handleSelectDrum("TOM")} {...tutAttr(tutTrack("TOM"))}>
+                  <button className={drumButtonClass("TOM")} onClick={() => handleSelectDrum("TOM")} {...tutAttr(tutTrack("TOM"), tutorial.isArrowTarget({ track: "TOM" }))}>
                     <span className="t8-btn-led" />
                     TOM
                   </button>
@@ -990,11 +993,11 @@ export default function App() {
                     onPreview={setDisplayOverride}
                     title={`DECAY (${col5Track})`}
                   />
-                  <button className={drumButtonClass("CH")} onClick={() => handleSelectDrum("CH")} {...tutAttr(tutTrack("CH"))}>
+                  <button className={drumButtonClass("CH")} onClick={() => handleSelectDrum("CH")} {...tutAttr(tutTrack("CH"), tutorial.isArrowTarget({ track: "CH" }))}>
                     <span className="t8-btn-led" />
                     CLOSED<br />HIHAT
                   </button>
-                  <button className={drumButtonClass("OH")} onClick={() => handleSelectDrum("OH")} {...tutAttr(tutTrack("OH"))}>
+                  <button className={drumButtonClass("OH")} onClick={() => handleSelectDrum("OH")} {...tutAttr(tutTrack("OH"), tutorial.isArrowTarget({ track: "OH" }))}>
                     <span className="t8-btn-led" />
                     OPEN<br />HIHAT
                   </button>
@@ -1020,6 +1023,7 @@ export default function App() {
                       onChange={(v) => updateBass({ cutoff: v })}
                       onPreview={setDisplayOverride}
                       tutorialActive={tutKnob("cutoff")}
+                      tutorialArrow={tutorial.isArrowTarget({ knob: "cutoff" })}
                     />
 
                     <Knob
@@ -1041,6 +1045,7 @@ export default function App() {
                       onChange={(v) => updateBass({ resonance: v })}
                       onPreview={setDisplayOverride}
                       tutorialActive={tutKnob("resonance")}
+                      tutorialArrow={tutorial.isArrowTarget({ knob: "resonance" })}
                     />
 
                     <Knob
@@ -1051,6 +1056,7 @@ export default function App() {
                       onChange={(v) => updateBass({ decay: v })}
                       onPreview={setDisplayOverride}
                       tutorialActive={tutKnob("decay")}
+                      tutorialArrow={tutorial.isArrowTarget({ knob: "decay" })}
                     />
                     <Knob
                       label="ENV MOD"
@@ -1060,12 +1066,13 @@ export default function App() {
                       onChange={(v) => updateBass({ env_mod: v })}
                       onPreview={setDisplayOverride}
                       tutorialActive={tutKnob("env_mod")}
+                      tutorialArrow={tutorial.isArrowTarget({ knob: "env_mod" })}
                     />
 
                     <div className="t8-bass-bottom-pair">
                       <button
                         className={bassButtonClass()}
-                        {...tutAttr(tutTrack("BASS"))}
+                        {...tutAttr(tutTrack("BASS"), tutorial.isArrowTarget({ track: "BASS" }))}
                         onClick={() => {
                           if (shiftHeld) {
                             updateBass({ muted: !activePattern.bass.muted });
@@ -1113,6 +1120,7 @@ export default function App() {
                     }
                     onPreview={setDisplayOverride}
                     tutorialActive={!shiftHeld && tutKnob("delay")}
+                    tutorialArrow={!shiftHeld && tutorial.isArrowTarget({ knob: "delay" })}
                   />
                   <Knob
                     label={shiftHeld ? "REV DC" : "REVERB"}
@@ -1124,6 +1132,7 @@ export default function App() {
                     }
                     onPreview={setDisplayOverride}
                     tutorialActive={!shiftHeld && tutKnob("reverb")}
+                    tutorialArrow={!shiftHeld && tutorial.isArrowTarget({ knob: "reverb" })}
                   />
                   <div style={{ flex: 1 }} />
                   <button
@@ -1211,7 +1220,10 @@ export default function App() {
                           isFocused ? "is-focused" : "",
                           isOut ? "is-out" : "",
                         ].join(" ")}
-                        {...tutAttr(page === 0 && tutStep(stepIdx))}
+                        {...tutAttr(
+                          page === 0 && tutStep(stepIdx),
+                          page === 0 && tutorial.isArrowTarget({ step: stepIdx })
+                        )}
                         onPointerDown={(e) => {
                           if (e.button !== 0) return;
                           handleStepKeyDown(localIdx);
@@ -1375,6 +1387,11 @@ export default function App() {
           onClose={() => setMenuOpen(false)}
         />
       )}
+
+      <TutorialArrow
+        enabled={tutorial.active}
+        token={`${tutorial.stepIndex}-${tutorial.focus?.instruction ?? ""}-${selectedTrack}-${telemetry.playing}-${view3D}`}
+      />
 
       {tutorial.phase === "select" && (
         <TutorialSelector onPick={tutorial.startLesson} onClose={tutorial.closeSelector} />

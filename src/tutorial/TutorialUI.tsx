@@ -1,5 +1,6 @@
 import React from "react";
 import { TUTORIAL_LESSONS, TutorialStyleId } from "./lessons";
+import { TutorialArrow } from "./TutorialArrow";
 import { TutorialController } from "./useTutorial";
 
 interface TutorialHudProps {
@@ -39,7 +40,9 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({ tutorial, compact, onE
         {compact ? tutorial.step.title : `${tutorial.lesson.name} · ${tutorial.step.title}`}
       </span>
       <span className="t8-tutorial-hud-copy">
-        {tutorial.confirming ? tutorial.step.confirmLabel : tutorial.step.instruction}
+        {tutorial.confirming
+          ? tutorial.step.confirmLabel
+          : tutorial.focus?.instruction ?? tutorial.step.instruction}
       </span>
       <button type="button" className="t8-tutorial-hud-btn is-primary" onClick={tutorial.applyCurrentStep}>
         Aplicar paso
@@ -53,6 +56,8 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({ tutorial, compact, onE
     </div>
   );
 };
+
+export { TutorialArrow };
 
 interface TutorialSelectorProps {
   onPick: (id: TutorialStyleId) => void;

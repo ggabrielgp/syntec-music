@@ -16,6 +16,7 @@ interface KnobProps {
   onPreview?: (text: string | null) => void;
   title?: string;
   tutorialActive?: boolean;
+  tutorialArrow?: boolean;
 }
 
 const COLLAR_HEX: Record<KnobCollar, string> = {
@@ -39,6 +40,7 @@ export const Knob: React.FC<KnobProps> = ({
   onPreview,
   title,
   tutorialActive = false,
+  tutorialArrow = false,
 }) => {
   const dragRef = useRef<{ y: number; startVal: number } | null>(null);
   const clamped = Math.max(min, Math.min(max, value));
@@ -88,7 +90,10 @@ export const Knob: React.FC<KnobProps> = ({
 
   const tooltip =
     title ?? `${label ?? "Knob"}: ${fmt(clamped)} (arrastra arriba/abajo · Shift fino · doble clic reset)`;
-  const tutorialAttr = tutorialActive ? ({ "data-tutorial-active": "true" } as const) : {};
+  const tutorialAttr = {
+    ...(tutorialActive ? ({ "data-tutorial-active": "true" } as const) : {}),
+    ...(tutorialArrow ? ({ "data-tutorial-arrow": "true" } as const) : {}),
+  };
 
   const pointerHandlers = {
     onPointerDown,
