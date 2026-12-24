@@ -12,8 +12,11 @@ import {
 } from "../types/t8";
 import {
   buildPatternFromRecipe,
-  TUTORIAL_SONG_RECIPES,
+  LessonRecipe,
+  TUTORIAL_CLASSIC_SONG_RECIPES,
+  TUTORIAL_MODERN_SONG_RECIPES,
   TUTORIAL_STYLE_RECIPES,
+  TutorialSongEra,
 } from "../tutorial/lessons";
 
 export interface T8Preset {
@@ -24,6 +27,7 @@ export interface T8Preset {
   blurb: string;
   pattern: Pattern;
   category?: "style" | "song";
+  era?: TutorialSongEra;
   artist?: string;
 }
 
@@ -115,6 +119,38 @@ function buildPreset(
   build(pattern);
   return { category: "style", ...meta, pattern };
 }
+
+function recipeToSongPreset(recipe: LessonRecipe, era: TutorialSongEra): T8Preset {
+  const styleName =
+    TUTORIAL_STYLE_RECIPES.find((style) => style.id === recipe.styleId)?.name ??
+    recipe.styleId;
+  return {
+    id: recipe.id,
+    name: recipe.name,
+    style: styleName,
+    artist: recipe.artist,
+    category: "song",
+    era,
+    bpm: recipe.bpm,
+    blurb: recipe.presetTagline ?? recipe.blurb,
+    pattern: buildPatternFromRecipe(recipe, recipe.name),
+  };
+}
+
+const hardTechnoRecipe = TUTORIAL_STYLE_RECIPES.find((recipe) => recipe.id === "hard-techno");
+const HARD_TECHNO_PRESETS: T8Preset[] = hardTechnoRecipe
+  ? [
+      {
+        id: hardTechnoRecipe.id,
+        name: hardTechnoRecipe.name,
+        style: "HARD TECHNO",
+        category: "style",
+        bpm: hardTechnoRecipe.bpm,
+        blurb: hardTechnoRecipe.presetTagline ?? hardTechnoRecipe.blurb,
+        pattern: buildPatternFromRecipe(hardTechnoRecipe, hardTechnoRecipe.name),
+      },
+    ]
+  : [];
 
 export const T8_PRESETS: T8Preset[] = [
   buildPreset(
@@ -677,21 +713,9 @@ export const T8_PRESETS: T8Preset[] = [
       ]);
     }
   ),
-  ...TUTORIAL_SONG_RECIPES.map((recipe): T8Preset => {
-    const styleName =
-      TUTORIAL_STYLE_RECIPES.find((style) => style.id === recipe.styleId)?.name ??
-      recipe.styleId;
-    return {
-      id: recipe.id,
-      name: recipe.name,
-      style: styleName,
-      artist: recipe.artist,
-      category: "song",
-      bpm: recipe.bpm,
-      blurb: recipe.presetTagline ?? recipe.blurb,
-      pattern: buildPatternFromRecipe(recipe, recipe.name),
-    };
-  }),
+  ...HARD_TECHNO_PRESETS,
+  ...TUTORIAL_CLASSIC_SONG_RECIPES.map((recipe) => recipeToSongPreset(recipe, "classic")),
+  ...TUTORIAL_MODERN_SONG_RECIPES.map((recipe) => recipeToSongPreset(recipe, "modern")),
 ];
 
 export function clonePresetPattern(preset: T8Preset): Pattern {

@@ -111,6 +111,9 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
   isShaperArrowTarget,
   onClose,
 }) => {
+  const [presetFilter, setPresetFilter] = React.useState<
+    "all" | "style" | "classic" | "modern"
+  >("all");
   const shaperAttr = (id: TutorialShaperId, allowArrow = true) => ({
     ...(isShaperTarget?.(id) ? ({ "data-tutorial-target": "active" } as const) : {}),
     ...(allowArrow && isShaperArrowTarget?.(id) ? ({ "data-tutorial-arrow": "true" } as const) : {}),
@@ -183,15 +186,21 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
 
       {tab === "PRESETS" && (() => {
         const stylePresets = T8_PRESETS.filter((preset) => preset.category !== "song");
-        const songPresets = T8_PRESETS.filter((preset) => preset.category === "song");
+        const classicSongPresets = T8_PRESETS.filter(
+          (preset) => preset.category === "song" && preset.era === "classic"
+        );
+        const modernSongPresets = T8_PRESETS.filter(
+          (preset) => preset.category === "song" && preset.era === "modern"
+        );
         const renderPresetCard = (preset: T8Preset) => {
           const loaded = pattern.name === preset.pattern.name;
           return (
             <button
               key={preset.id}
+              type="button"
               className={`t8-preset-card ${preset.category === "song" ? "is-song" : ""} ${
-                loaded ? "is-loaded" : ""
-              }`}
+                preset.era ? `is-${preset.era}` : ""
+              } ${loaded ? "is-loaded" : ""}`}
               onClick={() => onLoadPreset(preset)}
               title={`Cargar ${preset.name}${
                 preset.artist ? ` — ${preset.artist}` : ""
@@ -215,21 +224,72 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
             className="t8-presets-groups"
             style={{ display: "flex", flexDirection: "column", gap: 12 }}
           >
-            <div
-              className="t8-presets-group"
-              style={{ display: "flex", flexDirection: "column", gap: 6 }}
-            >
-              <span className="t8-drawer-tag">Estilos ({stylePresets.length})</span>
-              <div className="t8-preset-grid">{stylePresets.map(renderPresetCard)}</div>
+            <div className="t8-presets-filter" role="tablist" aria-label="Filtrar presets">
+              <button
+                type="button"
+                className={`t8-presets-filter-btn ${presetFilter === "all" ? "is-on" : ""}`}
+                onClick={() => setPresetFilter("all")}
+              >
+                Todos ({T8_PRESETS.length})
+              </button>
+              <button
+                type="button"
+                className={`t8-presets-filter-btn ${presetFilter === "style" ? "is-on" : ""}`}
+                onClick={() => setPresetFilter("style")}
+              >
+                Estilos ({stylePresets.length})
+              </button>
+              <button
+                type="button"
+                className={`t8-presets-filter-btn ${presetFilter === "classic" ? "is-on" : ""}`}
+                onClick={() => setPresetFilter("classic")}
+              >
+                Clásicos ({classicSongPresets.length})
+              </button>
+              <button
+                type="button"
+                className={`t8-presets-filter-btn ${presetFilter === "modern" ? "is-on" : ""}`}
+                onClick={() => setPresetFilter("modern")}
+              >
+                DJs Actuales ({modernSongPresets.length})
+              </button>
             </div>
 
-            <div
-              className="t8-presets-group"
-              style={{ display: "flex", flexDirection: "column", gap: 6 }}
-            >
-              <span className="t8-drawer-tag">Canciones Icónicas ({songPresets.length})</span>
-              <div className="t8-preset-grid">{songPresets.map(renderPresetCard)}</div>
-            </div>
+            {(presetFilter === "all" || presetFilter === "style") && (
+              <div
+                className="t8-presets-group"
+                style={{ display: "flex", flexDirection: "column", gap: 6 }}
+              >
+                <span className="t8-drawer-tag t8-presets-group-title">
+                  Estilos ({stylePresets.length})
+                </span>
+                <div className="t8-preset-grid">{stylePresets.map(renderPresetCard)}</div>
+              </div>
+            )}
+
+            {(presetFilter === "all" || presetFilter === "classic") && (
+              <div
+                className="t8-presets-group"
+                style={{ display: "flex", flexDirection: "column", gap: 6 }}
+              >
+                <span className="t8-drawer-tag t8-presets-group-title">
+                  Canciones · Clásicos ({classicSongPresets.length})
+                </span>
+                <div className="t8-preset-grid">{classicSongPresets.map(renderPresetCard)}</div>
+              </div>
+            )}
+
+            {(presetFilter === "all" || presetFilter === "modern") && (
+              <div
+                className="t8-presets-group"
+                style={{ display: "flex", flexDirection: "column", gap: 6 }}
+              >
+                <span className="t8-drawer-tag t8-presets-group-title">
+                  Canciones · DJs Actuales ({modernSongPresets.length})
+                </span>
+                <div className="t8-preset-grid">{modernSongPresets.map(renderPresetCard)}</div>
+              </div>
+            )}
           </div>
         );
       })()}
