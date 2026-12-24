@@ -8,6 +8,7 @@ import {
   FxParams,
   Pattern,
   SelectedTrack,
+  StepMotion,
   SubStepMode,
   trackIndex,
 } from "../types/t8";
@@ -167,6 +168,7 @@ export interface BassHitSpec {
   accent?: boolean;
   slide?: boolean;
   gate?: number;
+  tie?: boolean;
 }
 
 export interface KnobGoal {
@@ -329,6 +331,17 @@ export interface LessonRecipe {
     confirmLabel: string;
     check: (pattern: Pattern, baseline?: ShaperBaseline) => boolean;
   };
+  presetExtension?: {
+    lastStep?: number;
+    bassLastStep?: number;
+    rhythmAccentSteps?: number[];
+    drumHits?: DrumHitSpec[];
+    bassHits?: BassHitSpec[];
+    drums?: Partial<Record<DrumTrack, Partial<DrumVoiceParams>>>;
+    bass?: Partial<BassParams>;
+    fx?: Partial<FxParams>;
+    motionSteps?: Record<number, StepMotion>;
+  };
 }
 
 const DELTA_NORMALIZED = 0.1;
@@ -347,14 +360,15 @@ export function drumStepValue(hit: DrumHitSpec): DrumStep {
 
 export function bassStepValue(hit: BassHitSpec): BassStep {
   const slide = hit.slide ?? false;
+  const tie = hit.tie ?? false;
   return {
     active: true,
     note: hit.note,
     accent: hit.accent ?? false,
     slide,
     probability: 100,
-    gate: hit.gate ?? (slide ? 0.95 : 0.55),
-    tie: false,
+    gate: hit.gate ?? (slide || tie ? 0.95 : 0.55),
+    tie,
   };
 }
 
@@ -738,13 +752,18 @@ export function buildPatternFromRecipe(recipe: LessonRecipe, nameOverride?: stri
   const applyDrums = (hits?: DrumHitSpec[]) => {
     if (!hits) return;
     for (const hit of hits) {
-      pattern.drum_steps[trackIndex(hit.track)][hit.step] = drumStepValue(hit);
+      const row = pattern.drum_steps[trackIndex(hit.track)];
+      if (row && hit.step >= 0 && hit.step < row.length) {
+        row[hit.step] = drumStepValue(hit);
+      }
     }
   };
   const applyBass = (hits?: BassHitSpec[]) => {
     if (!hits) return;
     for (const hit of hits) {
-      pattern.bass_steps[hit.step] = bassStepValue(hit);
+      if (hit.step >= 0 && hit.step < pattern.bass_steps.length) {
+        pattern.bass_steps[hit.step] = bassStepValue(hit);
+      }
     }
   };
 
@@ -778,6 +797,43 @@ export function buildPatternFromRecipe(recipe: LessonRecipe, nameOverride?: stri
   applyDrums(recipe.expertoStudio.drumHits);
   if (recipe.expertoStudio.shuffle !== undefined) {
     pattern.shuffle = recipe.expertoStudio.shuffle;
+  }
+
+  if (recipe.presetExtension) {
+    const ext = recipe.presetExtension;
+    if (ext.lastStep !== undefined) {
+      pattern.last_step = ext.lastStep;
+    }
+    if (ext.bassLastStep !== undefined) {
+      pattern.bass_last_step = ext.bassLastStep;
+    }
+    if (ext.rhythmAccentSteps) {
+      const accentRow = Array.from({ length: 32 }, () => false);
+      for (const step of ext.rhythmAccentSteps) {
+        if (step >= 0 && step < 32) {
+          accentRow[step] = true;
+        }
+      }
+      pattern.rhythm_accent_steps = accentRow;
+    }
+    applyDrums(ext.drumHits);
+    applyBass(ext.bassHits);
+    mergeDrumParams(pattern, ext.drums);
+    if (ext.bass) {
+      pattern.bass = { ...pattern.bass, ...ext.bass };
+    }
+    if (ext.fx) {
+      pattern.fx = { ...pattern.fx, ...ext.fx };
+    }
+    if (ext.motionSteps) {
+      pattern.motion_enabled = true;
+      for (const [stepKey, motion] of Object.entries(ext.motionSteps)) {
+        const step = Number(stepKey);
+        if (Number.isInteger(step) && step >= 0 && step < pattern.motion_steps.length) {
+          pattern.motion_steps[step] = { ...pattern.motion_steps[step], ...motion };
+        }
+      }
+    }
   }
 
   return pattern;
