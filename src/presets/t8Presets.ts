@@ -10,6 +10,11 @@ import {
   SubStepMode,
   trackIndex,
 } from "../types/t8";
+import {
+  buildPatternFromRecipe,
+  TUTORIAL_SONG_RECIPES,
+  TUTORIAL_STYLE_RECIPES,
+} from "../tutorial/lessons";
 
 export interface T8Preset {
   id: string;
@@ -18,6 +23,8 @@ export interface T8Preset {
   bpm: number;
   blurb: string;
   pattern: Pattern;
+  category?: "style" | "song";
+  artist?: string;
 }
 
 type DrumHit = {
@@ -106,7 +113,7 @@ function buildPreset(
   pattern.fill_pattern = 2;
   pattern.motion_enabled = true;
   build(pattern);
-  return { ...meta, pattern };
+  return { category: "style", ...meta, pattern };
 }
 
 export const T8_PRESETS: T8Preset[] = [
@@ -670,6 +677,21 @@ export const T8_PRESETS: T8Preset[] = [
       ]);
     }
   ),
+  ...TUTORIAL_SONG_RECIPES.map((recipe): T8Preset => {
+    const styleName =
+      TUTORIAL_STYLE_RECIPES.find((style) => style.id === recipe.styleId)?.name ??
+      recipe.styleId;
+    return {
+      id: recipe.id,
+      name: recipe.name,
+      style: styleName,
+      artist: recipe.artist,
+      category: "song",
+      bpm: recipe.bpm,
+      blurb: recipe.presetTagline ?? recipe.blurb,
+      pattern: buildPatternFromRecipe(recipe, recipe.name),
+    };
+  }),
 ];
 
 export function clonePresetPattern(preset: T8Preset): Pattern {

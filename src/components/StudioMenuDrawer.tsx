@@ -172,26 +172,58 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
         onBeforeMutate={onBeforeBackupMutate}
       />
 
-      {tab === "PRESETS" && (
-        <div className="t8-preset-grid">
-          {T8_PRESETS.map((preset) => {
-            const loaded = pattern.name === preset.pattern.name;
-            return (
-              <button
-                key={preset.id}
-                className={`t8-preset-card ${loaded ? "is-loaded" : ""}`}
-                onClick={() => onLoadPreset(preset)}
-                title={`Cargar ${preset.name} (${preset.bpm} BPM) en el patrón activo`}
-              >
-                <span className="t8-preset-style">{preset.style}</span>
-                <span className="t8-preset-name">{preset.name}</span>
-                <span className="t8-preset-bpm">{preset.bpm.toFixed(0)} BPM</span>
-                <span className="t8-preset-blurb">{preset.blurb}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {tab === "PRESETS" && (() => {
+        const stylePresets = T8_PRESETS.filter((preset) => preset.category !== "song");
+        const songPresets = T8_PRESETS.filter((preset) => preset.category === "song");
+        const renderPresetCard = (preset: T8Preset) => {
+          const loaded = pattern.name === preset.pattern.name;
+          return (
+            <button
+              key={preset.id}
+              className={`t8-preset-card ${preset.category === "song" ? "is-song" : ""} ${
+                loaded ? "is-loaded" : ""
+              }`}
+              onClick={() => onLoadPreset(preset)}
+              title={`Cargar ${preset.name}${
+                preset.artist ? ` — ${preset.artist}` : ""
+              } (${preset.bpm} BPM) en el patrón activo`}
+            >
+              <span className="t8-preset-style">{preset.style}</span>
+              <span className="t8-preset-name">{preset.name}</span>
+              {preset.artist && (
+                <span className="t8-preset-artist" style={{ fontSize: 11, color: "#c2cbd8" }}>
+                  {preset.artist}
+                </span>
+              )}
+              <span className="t8-preset-bpm">{preset.bpm.toFixed(0)} BPM</span>
+              <span className="t8-preset-blurb">{preset.blurb}</span>
+            </button>
+          );
+        };
+
+        return (
+          <div
+            className="t8-presets-groups"
+            style={{ display: "flex", flexDirection: "column", gap: 12 }}
+          >
+            <div
+              className="t8-presets-group"
+              style={{ display: "flex", flexDirection: "column", gap: 6 }}
+            >
+              <span className="t8-drawer-tag">Estilos ({stylePresets.length})</span>
+              <div className="t8-preset-grid">{stylePresets.map(renderPresetCard)}</div>
+            </div>
+
+            <div
+              className="t8-presets-group"
+              style={{ display: "flex", flexDirection: "column", gap: 6 }}
+            >
+              <span className="t8-drawer-tag">Canciones Icónicas ({songPresets.length})</span>
+              <div className="t8-preset-grid">{songPresets.map(renderPresetCard)}</div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ============================================================
           TAB 1: 7-TRACK MULTI-TRACK MATRIX + CHANNEL MIXER CONSOLE
