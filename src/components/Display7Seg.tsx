@@ -11,6 +11,7 @@ export const Display7Seg: React.FC<Display7SegProps> = ({ value }) => {
         888.8
       </span>
       <span className="t8-seg-value">{value}</span>
+      <span className="t8-seg-lens" aria-hidden="true" />
       <span className="t8-seg-glare" aria-hidden="true" />
     </div>
   );

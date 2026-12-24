@@ -38,6 +38,7 @@ function applyCompactFit(compact: boolean): void {
   const desk = document.querySelector<HTMLElement>(".t8-desk");
   if (!stage || !top || !desk) return;
 
+  root.style.setProperty("--t8-design-width", `${DESIGN_WIDTH}px`);
   root.style.setProperty("--t8-fit-scale", "1");
   const { width, height } = readViewportSize();
   const deskStyle = getComputedStyle(desk);
@@ -46,15 +47,26 @@ function applyCompactFit(compact: boolean): void {
   const gap = parseFloat(deskStyle.rowGap || deskStyle.gap) || 0;
   const availW = Math.max(1, width - padX);
   const availH = Math.max(1, height - padY - top.offsetHeight - gap);
-  const designW = Math.max(stage.offsetWidth, DESIGN_WIDTH, 1);
-  const designH = Math.max(stage.offsetHeight, 1);
-  const scale = Math.min(1, availW / designW, availH / designH);
-  root.style.setProperty("--t8-design-width", `${designW}px`);
-  root.style.setProperty("--t8-design-height", `${designH}px`);
+  const rig = stage.querySelector<HTMLElement>(".t8-rig");
+  const hardware = stage.querySelector<HTMLElement>(".t8-hardware");
+  const base = stage.querySelector<HTMLElement>(".t8-orange-base");
+  const stageRect = stage.getBoundingClientRect();
+  const visualRects = [rig, hardware, base]
+    .filter((el): el is HTMLElement => Boolean(el))
+    .map((el) => el.getBoundingClientRect());
+  const visualLeft = Math.min(stageRect.left, ...visualRects.map((r) => r.left));
+  const visualRight = Math.max(stageRect.right, ...visualRects.map((r) => r.right));
+  const visualTop = Math.min(stageRect.top, ...visualRects.map((r) => r.top));
+  const visualBottom = Math.max(stageRect.bottom, ...visualRects.map((r) => r.bottom));
+  const visualW = Math.max(stage.offsetWidth, DESIGN_WIDTH, visualRight - visualLeft, 1);
+  const visualH = Math.max(stage.offsetHeight, visualBottom - visualTop, 1);
+  const scale = Math.min(1, availW / visualW, availH / visualH);
+  root.style.setProperty("--t8-design-width", `${DESIGN_WIDTH}px`);
+  root.style.setProperty("--t8-design-height", `${visualH}px`);
   root.style.setProperty("--t8-fit-scale", String(Math.max(0.28, scale)));
 }
 
-export function useViewportLayout(menuOpen: boolean): ViewportLayout {
+export function useViewportLayout(menuOpen: boolean, view3D = true): ViewportLayout {
   const [layout, setLayout] = useState<ViewportLayout>(() => {
     if (typeof window === "undefined") {
       return { portraitLock: false, compactLandscape: false };
@@ -92,7 +104,7 @@ export function useViewportLayout(menuOpen: boolean): ViewportLayout {
       document.documentElement.style.removeProperty("--t8-design-height");
       document.documentElement.style.removeProperty("--t8-design-width");
     };
-  }, [menuOpen]);
+  }, [menuOpen, view3D]);
 
   return layout;
 }

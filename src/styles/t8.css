@@ -144,6 +144,22 @@ body,
   transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.t8-stage.is-3d .t8-hardware,
+.t8-stage.is-3d .t8-bezel-header,
+.t8-stage.is-3d .t8-volume-slot,
+.t8-stage.is-3d .t8-faceplate,
+.t8-stage.is-3d .t8-columns-grid,
+.t8-stage.is-3d .t8-col,
+.t8-stage.is-3d .t8-bass-inner-grid,
+.t8-stage.is-3d .t8-bass-bottom-pair,
+.t8-stage.is-3d .t8-transport-2x2,
+.t8-stage.is-3d .t8-btn-cell,
+.t8-stage.is-3d .t8-keys-row,
+.t8-stage.is-3d .t8-key-slot,
+.t8-stage.is-3d .t8k-wrap {
+  transform-style: preserve-3d;
+}
+
 /* Exact diagonal camera tilt matching the studio product photo */
 .t8-stage.is-3d .t8-rig {
   transform: rotateX(23deg) translateY(-4px);
@@ -180,21 +196,33 @@ body,
   /* Layered matte ABS grain + studio overhead softbox reflection */
   background:
     var(--abs-grain),
-    linear-gradient(155deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.015) 36%, transparent 60%),
-    linear-gradient(180deg, #35383e 0%, #24272c 6%, #1c1e22 83%, #2a2d33 94%, #15171a 100%);
-  border: 1.5px solid #393e46;
-  border-bottom: 2.5px solid #0b0c0e;
+    linear-gradient(155deg, rgba(255, 255, 255, 0.11) 0%, rgba(255, 255, 255, 0.02) 34%, transparent 58%),
+    linear-gradient(180deg, #3a3d44 0%, #26292e 7%, #1b1d21 82%, #2c2f35 94%, #141619 100%);
+  border: 1.5px solid #3d434c;
+  border-bottom: 3px solid #090a0c;
   /* Subtle optical chromatic aberration micro-fringe on the outer chassis edges */
   box-shadow:
     -1px 0 1px rgba(45, 225, 255, 0.14),
     1px 0 1px rgba(255, 50, 75, 0.14),
-    inset 0 2px 1.5px rgba(255, 255, 255, 0.22),
-    inset 0 -3px 5px rgba(0, 0, 0, 0.82),
-    inset 3px 0 4px rgba(255, 255, 255, 0.05),
-    inset -3px 0 4px rgba(255, 255, 255, 0.05);
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.26),
+    inset 0 -4px 7px rgba(0, 0, 0, 0.86),
+    inset 3px 0 4px rgba(255, 255, 255, 0.06),
+    inset -4px 0 6px rgba(0, 0, 0, 0.38);
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.t8-stage.is-3d .t8-hardware {
+  box-shadow:
+    -1px 0 1px rgba(45, 225, 255, 0.14),
+    1px 0 1px rgba(255, 50, 75, 0.14),
+    inset 0 2px 1.5px rgba(255, 255, 255, 0.26),
+    inset 0 -4px 7px rgba(0, 0, 0, 0.86),
+    inset 3px 0 4px rgba(255, 255, 255, 0.06),
+    inset -4px 0 6px rgba(0, 0, 0, 0.38),
+    0 8px 0 #0e1013,
+    0 16px 26px rgba(0, 0, 0, 0.58);
 }
 
 /* Satin light catch along the chamfered front lip right above the orange base */
@@ -326,10 +354,13 @@ body,
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #75ffad 0%, #10b857 65%, #074722 100%);
+  background: radial-gradient(circle at 32% 28%, #d8ffe8 0%, #75ffad 28%, #10b857 62%, #074722 100%);
   border: 1.5px solid #101215;
   box-shadow:
-    0 0 8px rgba(22, 214, 104, 0.7),
+    0 0 4px rgba(180, 255, 210, 0.95),
+    0 0 10px rgba(22, 214, 104, 0.85),
+    0 0 18px rgba(22, 214, 104, 0.4),
+    inset 0 1px 1px rgba(255, 255, 255, 0.55),
     -0.6px 0 1px rgba(45, 225, 255, 0.35),
     0.6px 0 1px rgba(255, 50, 75, 0.35);
 }
@@ -411,13 +442,14 @@ body,
 .t8-faceplate {
   background:
     var(--panel-grain),
-    linear-gradient(160deg, rgba(255, 255, 255, 0.035) 0%, transparent 45%),
-    linear-gradient(180deg, #0e1013 0%, #090a0c 100%);
+    linear-gradient(148deg, rgba(255, 255, 255, 0.055) 0%, transparent 38%),
+    linear-gradient(180deg, #101317 0%, #090a0c 100%);
   border-radius: 8px;
   border: 1.5px solid #101215;
   box-shadow:
-    inset 0 5px 14px rgba(0, 0, 0, 0.96),
-    0 1.5px 0 rgba(255, 255, 255, 0.14);
+    inset 0 6px 16px rgba(0, 0, 0, 0.96),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.04),
+    0 1.5px 0 rgba(255, 255, 255, 0.16);
   padding: 20px 16px 12px;
   display: flex;
   flex-direction: column;
@@ -469,8 +501,10 @@ body,
   border: 1px solid #282c33;
   border-radius: 5px;
   box-shadow:
-    inset 0 4px 14px rgba(0, 0, 0, 0.96),
-    0 1px 0 rgba(255, 255, 255, 0.08);
+    inset 0 5px 16px rgba(0, 0, 0, 0.96),
+    inset 0 0 18px rgba(255, 28, 58, 0.08),
+    0 1px 0 rgba(255, 255, 255, 0.1),
+    0 3px 8px rgba(0, 0, 0, 0.55);
   position: relative;
   display: flex;
   align-items: center;
@@ -479,13 +513,37 @@ body,
   overflow: hidden;
 }
 
+.t8-seg-lens {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      155deg,
+      rgba(255, 255, 255, 0.16) 0%,
+      rgba(255, 255, 255, 0.04) 22%,
+      transparent 38%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(180, 210, 230, 0.08) 0%,
+      transparent 42%,
+      rgba(0, 0, 0, 0.28) 100%
+    );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -8px 12px rgba(0, 0, 0, 0.45),
+    inset 1px 0 0 rgba(255, 255, 255, 0.08);
+}
+
 .t8-seg-glare {
   position: absolute;
   inset: 0;
   background: linear-gradient(
     148deg,
-    rgba(255, 255, 255, 0.1) 0%,
-    rgba(255, 255, 255, 0.03) 34%,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.04) 30%,
     transparent 36%
   );
   pointer-events: none;
@@ -577,7 +635,7 @@ body,
 }
 
 /* ================================================================
-   TALL FLUTED 3D PROTRUDING CYLINDRICAL ROLAND T-8 KNOBS!
+   TRUE CSS-3D CYLINDRICAL ROLAND T-8 KNOBS (Z-EXTRUDED HARDWARE)
    ================================================================ */
 .t8k-wrap {
   display: flex;
@@ -586,271 +644,316 @@ body,
   gap: 2px;
 }
 
-.t8k-pot3d {
+.t8k-pot3d,
+.t8k-encoder-3d,
+.t8k-decay-dial {
   position: relative;
   cursor: ns-resize;
   display: flex;
   align-items: center;
   justify-content: center;
+  transform-style: preserve-3d;
 }
 
 .t8k-pot3d--halo {
-  width: 48px;
-  height: 46px;
+  width: 50px;
+  height: 50px;
+  --knob-z: 20px;
 }
 
 .t8k-pot3d--mini {
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
+  --knob-z: 16px;
 }
 
-/* Base colored halo ring flush on the faceplate */
 .t8k-collar {
   position: absolute;
-  bottom: 0;
   left: 50%;
-  transform: translateX(-50%);
+  top: 50%;
+  transform: translate(-50%, -50%);
   border-radius: 50%;
   background: #08090b;
+  pointer-events: none;
 }
 
 .t8k-collar--halo {
   width: 46px;
-  height: 34px;
+  height: 46px;
   border: 4.5px solid #eceff4;
 }
 
 .t8k-collar--mini {
   width: 34px;
-  height: 24px;
+  height: 34px;
   border: 2px solid #2b2f36;
   box-shadow: inset 0 1px 2px rgba(255, 255, 255, 0.14);
 }
 
-/* Directional studio softbox cast shadow behind/right of each knob stalk */
+.t8k-skirt {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at 34% 28%, #2a2e35 0%, #121418 62%, #07080a 100%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.16),
+    0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+.t8k-skirt--halo {
+  width: 32px;
+  height: 32px;
+  margin: -16px 0 0 -16px;
+}
+
+.t8k-skirt--mini {
+  width: 28px;
+  height: 28px;
+  margin: -14px 0 0 -14px;
+}
+
+.t8k-skirt--encoder {
+  width: 50px;
+  height: 50px;
+  margin: -25px 0 0 -25px;
+}
+
+.t8k-skirt--decay {
+  width: 46px;
+  height: 46px;
+  margin: -23px 0 0 -23px;
+}
+
 .t8k-cast-shadow {
   position: absolute;
-  bottom: -4px;
-  left: 55%;
-  transform: translateX(-50%);
-  width: 90%;
-  height: 15px;
+  left: 58%;
+  top: 62%;
+  transform: translate(-50%, -50%);
   border-radius: 50%;
-  background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.96) 0%, transparent 74%);
+  background: radial-gradient(ellipse at 40% 40%, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.45) 48%, transparent 74%);
   pointer-events: none;
+  filter: blur(1.4px);
 }
 
-/* Tall protruding fluted vertical cylindrical barrel (matches photo's tall stalks!) */
-.t8k-barrel {
+.t8k-cast-shadow--halo {
+  width: 42px;
+  height: 28px;
+}
+
+.t8k-cast-shadow--mini {
+  width: 34px;
+  height: 22px;
+}
+
+.t8k-cast-shadow--encoder {
+  width: 58px;
+  height: 36px;
+}
+
+.t8k-cast-shadow--decay {
+  width: 50px;
+  height: 30px;
+}
+
+.t8k-cyl {
+  position: relative;
+  transform-style: preserve-3d;
+  pointer-events: auto;
+}
+
+.t8k-cyl-bottom {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: #090a0c;
+  transform: translateZ(0.4px);
+}
+
+.t8k-face {
   position: absolute;
   left: 50%;
-  transform: translateX(-50%);
-  border-radius: 14px / 7px;
-  /* Realistic micro-fluted cylindrical vertical ribbing + studio rim light */
+  top: 50%;
+  backface-visibility: hidden;
+  transform-origin: center center;
+  border-radius: 0.4px;
+  --face-shade: 0.7;
+}
+
+.t8k-face--knurl {
   background:
+    linear-gradient(rgba(0, 0, 0, calc(1 - var(--face-shade))), rgba(0, 0, 0, calc(1 - var(--face-shade)))),
     repeating-linear-gradient(
       90deg,
-      rgba(255, 255, 255, 0.065) 0px,
-      rgba(255, 255, 255, 0.065) 1.5px,
-      rgba(0, 0, 0, 0.42) 1.5px,
-      rgba(0, 0, 0, 0.42) 3.5px
+      rgba(255, 255, 255, 0.2) 0px,
+      rgba(255, 255, 255, 0.2) 0.7px,
+      rgba(0, 0, 0, 0.42) 0.7px,
+      rgba(0, 0, 0, 0.42) 1.7px
     ),
     linear-gradient(
-      90deg,
-      #060708 0%,
-      #23272e 16%,
-      #424852 28%,
-      #1a1d22 48%,
-      #0b0d10 72%,
-      #2d323a 88%,
-      #070809 100%
+      180deg,
+      #6a7280 0%,
+      #343a44 28%,
+      #1b1f24 62%,
+      #0c0e11 100%
     );
-  border-left: 1px solid rgba(255, 255, 255, 0.14);
-  border-right: 1px solid rgba(0, 0, 0, 0.9);
-  box-shadow:
-    inset 0 -5px 8px rgba(0, 0, 0, 0.9),
-    -0.5px 0 0 rgba(45, 225, 255, 0.12),
-    0.5px 0 0 rgba(255, 50, 75, 0.12);
-  pointer-events: none;
-  transition: height 0.25s ease, bottom 0.25s ease;
 }
 
-.t8k-barrel--halo {
-  width: 26px;
-  height: 36px;
-  bottom: 7px;
+.t8k-face--smooth {
+  background:
+    linear-gradient(rgba(0, 0, 0, calc(1 - var(--face-shade))), rgba(0, 0, 0, calc(1 - var(--face-shade)))),
+    linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.1) 0%,
+      transparent 28%,
+      rgba(0, 0, 0, 0.22) 100%
+    ),
+    linear-gradient(
+      180deg,
+      #5a6270 0%,
+      #30363e 32%,
+      #181b20 68%,
+      #0b0d10 100%
+    );
 }
 
-.t8k-barrel--mini {
-  width: 23px;
-  height: 32px;
-  bottom: 5px;
+.t8k-face--decay {
+  background:
+    linear-gradient(rgba(0, 0, 0, calc(1 - var(--face-shade))), rgba(0, 0, 0, calc(1 - var(--face-shade)))),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.12) 0px,
+      rgba(255, 255, 255, 0.12) 0.6px,
+      rgba(0, 0, 0, 0.34) 0.6px,
+      rgba(0, 0, 0, 0.34) 1.5px
+    ),
+    linear-gradient(
+      180deg,
+      #4a515c 0%,
+      #272c33 40%,
+      #13161a 100%
+    );
 }
 
-/* Circular chamfered top cap perched at the top of the tall cylinder */
 .t8k-topcap {
   position: absolute;
-  left: 50%;
+  inset: 0;
   border-radius: 50%;
+  transform: translateZ(var(--knob-z, 0px));
+  transform-style: flat;
+  pointer-events: auto;
   background:
     var(--panel-grain),
-    radial-gradient(circle at 36% 28%, #424852 0%, #1d2025 60%, #0d0f12 100%);
-  border: 1.5px solid #4e5560;
+    radial-gradient(circle at 32% 26%, #5a616c 0%, #2a2e35 42%, #14171b 78%, #0c0e11 100%);
+  border: 1.4px solid #5a6270;
   box-shadow:
-    inset 0 1.5px 2px rgba(255, 255, 255, 0.3),
-    0 2px 4px rgba(0, 0, 0, 0.88);
-  transition: top 0.25s ease;
+    inset 0 1.6px 2px rgba(255, 255, 255, 0.38),
+    inset 0 -2px 3px rgba(0, 0, 0, 0.72),
+    0 1px 2px rgba(0, 0, 0, 0.55);
 }
 
-.t8k-topcap--halo {
-  width: 26px;
-  height: 21px;
-  margin-left: -13px;
-  top: -14px;
+.t8k-cap-rotor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform-style: flat;
+  z-index: 2;
 }
 
-.t8k-topcap--mini {
-  width: 23px;
-  height: 19px;
-  margin-left: -11.5px;
-  top: -12px;
+.t8k-cap-bevel {
+  position: absolute;
+  inset: 2.5px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 1;
+  background:
+    radial-gradient(circle at 34% 28%, rgba(255, 255, 255, 0.16) 0%, transparent 42%),
+    radial-gradient(circle at 50% 50%, #2a2e34 0%, #16191d 70%, #0e1013 100%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.22),
+    inset 0 -1.5px 2px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(0, 0, 0, 0.45);
 }
 
-/* Flat TOP VIEW collapses the barrel extrusion smoothly */
-.t8-stage.is-flat .t8k-collar--halo {
-  height: 46px;
+.t8k-cap-spec {
+  position: absolute;
+  left: 18%;
+  top: 14%;
+  width: 38%;
+  height: 26%;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(ellipse at 40% 40%, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.08) 48%, transparent 72%);
 }
-.t8-stage.is-flat .t8k-collar--mini {
-  height: 34px;
-}
-.t8-stage.is-flat .t8k-barrel {
-  height: 0;
-  opacity: 0;
-}
-.t8-stage.is-flat .t8k-topcap--halo {
-  height: 26px;
-  top: 10px;
-}
-.t8-stage.is-flat .t8k-topcap--mini {
-  height: 23px;
-  top: 7px;
+
+.t8k-topcap--halo,
+.t8k-topcap--mini,
+.t8k-topcap--encoder,
+.t8k-topcap--decay {
+  width: auto;
+  height: auto;
 }
 
 .t8k-pointer {
   position: absolute;
   top: 2px;
   left: 50%;
-  transform: translateX(-50%);
-  width: 2.5px;
-  height: 8px;
-  border-radius: 1.5px;
-  background: #f4f7fc;
-  box-shadow: 0 0 3px rgba(255, 255, 255, 0.78);
-}
-
-/* Big protruding 3D TEMPO / VALUE smooth matte encoder */
-.t8k-encoder-3d {
-  width: 54px;
-  height: 52px;
-  position: relative;
-  cursor: ns-resize;
-}
-
-.t8k-encoder-shadow {
-  position: absolute;
-  bottom: -4px;
-  left: 54%;
-  transform: translateX(-50%);
-  width: 58px;
-  height: 22px;
-  border-radius: 50%;
-  background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.96) 0%, transparent 74%);
-}
-
-.t8k-encoder-barrel {
-  position: absolute;
-  bottom: 4px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 46px;
-  height: 42px;
-  border-radius: 23px / 10px;
-  background: linear-gradient(
-    90deg,
-    #060708 0%,
-    #252930 18%,
-    #424852 32%,
-    #181b1f 55%,
-    #0b0d10 76%,
-    #2b3038 90%,
-    #060708 100%
-  );
-  box-shadow: inset 0 -5px 8px rgba(0, 0, 0, 0.9);
-  transition: height 0.25s ease;
-}
-
-.t8k-encoder-top {
-  position: absolute;
-  top: -12px;
-  left: 50%;
-  margin-left: -23px;
-  width: 46px;
-  height: 36px;
-  border-radius: 50%;
-  background:
-    var(--panel-grain),
-    radial-gradient(circle at 35% 28%, #424852 0%, #1b1e23 64%, #0e1013 100%);
-  border: 2px solid #565d68;
+  transform: translateX(-50%) translateZ(1.6px);
+  width: 2.8px;
+  height: 9px;
+  border-radius: 1.6px;
+  background: linear-gradient(180deg, #ffffff 0%, #e8edf4 55%, #b7c0cc 100%);
   box-shadow:
-    inset 0 2px 3px rgba(255, 255, 255, 0.28),
-    0 2px 5px rgba(0, 0, 0, 0.88);
-  transition: top 0.25s ease;
+    0 0 4px rgba(255, 255, 255, 0.9),
+    0 1px 0 rgba(255, 255, 255, 0.35),
+    0 1.5px 2px rgba(0, 0, 0, 0.7);
+  z-index: 2;
 }
 
-.t8-stage.is-flat .t8k-encoder-barrel {
-  height: 0;
-  opacity: 0;
-}
-.t8-stage.is-flat .t8k-encoder-top {
-  height: 46px;
-  top: 2px;
+.t8k-encoder-3d {
+  width: 58px;
+  height: 58px;
+  --knob-z: 24px;
 }
 
 .t8k-encoder-dimple {
   position: absolute;
-  top: 5px;
+  top: 7px;
   left: 50%;
-  transform: translateX(-50%);
-  width: 4.5px;
-  height: 4.5px;
+  transform: translateX(-50%) translateZ(1.4px);
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.45);
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #c5ccd6 55%, #8b939e 100%);
+  box-shadow:
+    0 0 4px rgba(255, 255, 255, 0.55),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.45);
+  z-index: 2;
 }
 
-/* Raised 3D Circular DECAY Dial (Under BD and SD) */
 .t8k-decay-dial {
-  width: 46px;
-  height: 40px;
-  border-radius: 50%;
-  background:
-    var(--panel-grain),
-    radial-gradient(circle at 35% 28%, #31363e 0%, #191b1f 64%, #0f1114 100%);
-  border: 1.5px solid #383e47;
-  box-shadow:
-    0 7px 0 #090a0c,
-    0 10px 14px rgba(0, 0, 0, 0.92),
-    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.2);
+  width: 48px;
+  height: 48px;
+  --knob-z: 14px;
+}
+
+.t8k-topcap--decay {
   display: flex;
   align-items: center;
   justify-content: center;
-  position: relative;
-  cursor: ns-resize;
+  background:
+    var(--panel-grain),
+    radial-gradient(circle at 32% 26%, #454b55 0%, #22262c 58%, #101215 100%);
 }
 
 .t8k-decay-indicator {
   position: absolute;
   inset: 2px;
   pointer-events: none;
+  z-index: 2;
 }
 
 .t8k-decay-indicator i {
@@ -858,20 +961,60 @@ body,
   width: 3px;
   height: 5px;
   border-radius: 2px;
-  background: var(--tr-orange);
+  background: linear-gradient(180deg, #ffd2a0 0%, var(--tr-orange) 100%);
   margin: 0 auto;
-  box-shadow: 0 0 6px var(--tr-orange-glow);
+  box-shadow:
+    0 0 6px var(--tr-orange-glow),
+    0 1px 1px rgba(0, 0, 0, 0.55);
 }
 
 .t8k-decay-text {
-  font-size: 9px;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 5;
+  pointer-events: none;
+  white-space: nowrap;
+  font-size: 8.5px;
   font-weight: 800;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   color: var(--tr-orange);
   text-shadow:
     -0.45px 0 0 rgba(45, 225, 255, 0.25),
     0.45px 0 0 rgba(255, 55, 30, 0.45),
     0 0 8px rgba(255, 123, 28, 0.55);
+}
+
+/* Flat TOP VIEW: collapse Z extrusion so caps sit flush as clean 2D discs */
+.t8-stage.is-flat .t8k-face,
+.t8-stage.is-flat .t8k-cyl-bottom,
+.t8-stage.is-flat .t8k-skirt {
+  display: none;
+}
+
+.t8-stage.is-flat .t8k-cyl,
+.t8-stage.is-flat .t8k-topcap,
+.t8-stage.is-flat .t8k-pot3d,
+.t8-stage.is-flat .t8k-encoder-3d,
+.t8-stage.is-flat .t8k-decay-dial {
+  transform-style: flat;
+}
+
+.t8-stage.is-flat {
+  --knob-z: 0px;
+}
+
+.t8-stage.is-flat .t8k-pot3d,
+.t8-stage.is-flat .t8k-encoder-3d,
+.t8-stage.is-flat .t8k-decay-dial {
+  --knob-z: 0px;
+}
+
+.t8-stage.is-flat .t8k-cast-shadow {
+  opacity: 0.35;
+  filter: none;
+  top: 70%;
 }
 
 /* Iconic Roland 2 White Min/Max Dots under each knob */
@@ -953,6 +1096,41 @@ body,
   transition: background 0.08s ease, box-shadow 0.08s ease;
 }
 
+.t8-stage.is-3d .t8-btn-led {
+  box-shadow:
+    inset 0 1px 1px rgba(0, 0, 0, 0.9),
+    0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+
+.t8-stage.is-3d .t8-rubber-btn.is-armed .t8-btn-led {
+  box-shadow:
+    0 0 4px #fff3d6,
+    0 0 10px rgba(255, 123, 28, 0.95),
+    0 0 18px rgba(255, 118, 24, 0.45);
+}
+
+.t8-stage.is-3d .t8-rubber-btn.is-lit-orange .t8-btn-led,
+.t8-stage.is-3d .t8-rubber-btn.is-hitting .t8-btn-led {
+  box-shadow:
+    0 0 5px #ffffff,
+    0 0 12px #ff8c2e,
+    0 0 22px rgba(255, 140, 40, 0.7);
+}
+
+.t8-stage.is-3d .t8-rubber-btn.is-lit-green .t8-btn-led {
+  box-shadow:
+    0 0 5px #eafff2,
+    0 0 12px #1ee06e,
+    0 0 20px rgba(30, 224, 110, 0.55);
+}
+
+.t8-stage.is-3d .t8-rubber-btn.is-lit-red .t8-btn-led {
+  box-shadow:
+    0 0 5px #ffe0e6,
+    0 0 12px #ff2e4c,
+    0 0 20px rgba(255, 46, 76, 0.55);
+}
+
 .t8-rubber-btn:hover {
   color: #d6dce4;
 }
@@ -963,6 +1141,62 @@ body,
     0 2px 0 #090a0c,
     0 3px 5px rgba(0, 0, 0, 0.9),
     inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.t8-stage.is-3d .t8-rubber-btn {
+  transform: translateZ(7px);
+  box-shadow:
+    3px 7px 0 #090a0c,
+    5px 11px 14px rgba(0, 0, 0, 0.78),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.65);
+}
+
+.t8-stage.is-3d .t8-rubber-btn:active {
+  transform: translateZ(2px) translateY(1px);
+  box-shadow:
+    1px 2px 0 #090a0c,
+    2px 4px 6px rgba(0, 0, 0, 0.88),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.t8-stage.is-3d .t8-rubber-btn.is-outlined {
+  box-shadow:
+    3px 7px 0 #090a0c,
+    5px 11px 14px rgba(0, 0, 0, 0.78),
+    inset 0 0 0 1.2px rgba(255, 255, 255, 0.54);
+}
+
+.t8-stage.is-3d .t8-rubber-btn.is-lit-orange {
+  box-shadow:
+    3px 7px 0 #471c06,
+    0 0 18px rgba(255, 122, 24, 0.62),
+    5px 12px 16px rgba(0, 0, 0, 0.78),
+    inset 0 1.5px 4px rgba(255, 210, 155, 0.58);
+}
+
+.t8-stage.is-3d .t8-rubber-btn.is-hitting {
+  box-shadow:
+    3px 7px 0 #5c2408,
+    0 0 24px rgba(255, 145, 40, 0.88),
+    5px 12px 16px rgba(0, 0, 0, 0.78),
+    inset 0 1.5px 6px rgba(255, 244, 220, 0.88);
+}
+
+.t8-stage.is-3d .t8-rubber-btn.is-lit-green {
+  box-shadow:
+    3px 7px 0 #072b16,
+    0 0 18px rgba(30, 224, 110, 0.56),
+    5px 12px 16px rgba(0, 0, 0, 0.78),
+    inset 0 1.5px 4px rgba(160, 255, 200, 0.48);
+}
+
+.t8-stage.is-3d .t8-rubber-btn.is-lit-red {
+  box-shadow:
+    3px 7px 0 #3d0912,
+    0 0 18px rgba(255, 46, 76, 0.58),
+    5px 12px 16px rgba(0, 0, 0, 0.78),
+    inset 0 1.5px 4px rgba(255, 170, 185, 0.48);
 }
 
 .t8-rubber-btn.is-outlined {
@@ -1178,6 +1412,53 @@ body,
   box-shadow:
     0 3px 0 #101216,
     0 5px 7px rgba(0, 0, 0, 0.92);
+}
+
+.t8-stage.is-3d .t8-silicone-key {
+  transform: translateZ(8px);
+  box-shadow:
+    3px 8px 0 #101216,
+    6px 12px 14px rgba(0, 0, 0, 0.82),
+    inset 0 2px 2px rgba(255, 255, 255, 0.8),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.82);
+}
+
+.t8-stage.is-3d .t8-silicone-key:active,
+.t8-stage.is-3d .t8-silicone-key.is-pressed {
+  transform: translateZ(2px) translateY(1px);
+  box-shadow:
+    1px 3px 0 #101216,
+    2px 5px 7px rgba(0, 0, 0, 0.92);
+}
+
+.t8-stage.is-3d .t8-silicone-key.is-orange {
+  box-shadow:
+    3px 8px 0 #592006,
+    -1px 0 3px rgba(45, 225, 255, 0.22),
+    1px 0 3px rgba(255, 45, 30, 0.35),
+    0 0 20px rgba(255, 118, 24, 0.72),
+    6px 12px 14px rgba(0, 0, 0, 0.82),
+    inset 0 2px 4px rgba(255, 242, 212, 0.95);
+}
+
+.t8-stage.is-3d .t8-silicone-key.is-accent {
+  box-shadow:
+    3px 8px 0 #4d0d0a,
+    -1px 0 4px rgba(45, 225, 255, 0.25),
+    1px 0 4px rgba(255, 30, 40, 0.45),
+    0 0 24px rgba(255, 58, 30, 0.86),
+    6px 12px 14px rgba(0, 0, 0, 0.82),
+    inset 0 2px 4px rgba(255, 232, 220, 0.95);
+}
+
+.t8-stage.is-3d .t8-silicone-key.is-playhead {
+  box-shadow:
+    3px 8px 0 #783308,
+    -1.2px 0 4px rgba(45, 225, 255, 0.45),
+    1.2px 0 4px rgba(255, 50, 75, 0.45),
+    0 0 26px rgba(255, 222, 155, 0.96),
+    0 0 8px #ffffff,
+    inset 0 2px 4px #ffffff;
 }
 
 /* Active step: Subsurface glowing TR-808 Warm Amber-Orange Silicone + Optical CA Bloom */
@@ -1844,7 +2125,7 @@ html.t8-compact-landscape .t8-desk-select {
 }
 
 html.t8-compact-landscape .t8-view-toggle {
-  display: none;
+  display: inline-flex;
 }
 
 html.t8-compact-landscape .t8-stage-slot {
@@ -1866,37 +2147,26 @@ html.t8-compact-landscape .t8-stage {
   transform-origin: top center;
 }
 
-html.t8-compact-landscape .t8-stage.is-3d .t8-rig,
-html.t8-compact-landscape .t8-rig {
+html.t8-compact-landscape .t8-stage.is-flat .t8-rig {
   transform: none;
 }
 
-html.t8-compact-landscape .t8k-collar--halo {
-  height: 46px;
+html.t8-compact-landscape .t8-stage.is-3d {
+  perspective: 980px;
+  perspective-origin: 50% 18%;
 }
-html.t8-compact-landscape .t8k-collar--mini {
-  height: 34px;
+
+html.t8-compact-landscape .t8-stage.is-3d .t8-rig {
+  transform: rotateX(16deg) translateY(-2px);
 }
-html.t8-compact-landscape .t8k-barrel,
-html.t8-compact-landscape .t8k-encoder-barrel {
-  height: 0;
-  opacity: 0;
-}
-html.t8-compact-landscape .t8k-topcap--halo {
-  height: 26px;
-  top: 10px;
-}
-html.t8-compact-landscape .t8k-topcap--mini {
-  height: 23px;
-  top: 7px;
-}
-html.t8-compact-landscape .t8k-encoder-top {
-  height: 46px;
-  top: 2px;
-}
-html.t8-compact-landscape .t8-orange-base {
+
+html.t8-compact-landscape .t8-stage.is-flat .t8-orange-base {
   height: 8px;
   opacity: 0.92;
+}
+
+html.t8-compact-landscape .t8-stage.is-3d .t8-orange-base {
+  height: 22px;
 }
 
 html.t8-compact-landscape .t8k-wrap {

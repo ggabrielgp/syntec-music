@@ -80,9 +80,9 @@ export default function App() {
   const [accentMode, setAccentMode] = useState<boolean>(false);
   const [recMode, setRecMode] = useState<boolean>(false);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
-  const { portraitLock, compactLandscape } = useViewportLayout(menuOpen);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
   const [view3D, setView3D] = useState<boolean>(true);
+  const { portraitLock, compactLandscape } = useViewportLayout(menuOpen, view3D);
   const [patternBankIdx, setPatternBankIdx] = useState<number>(0);
   const [flashingTrack, setFlashingTrack] = useState<SelectedTrack | null>(null);
   const [heldLoopStep, setHeldLoopStep] = useState<number | null>(null);
@@ -613,7 +613,7 @@ export default function App() {
           3D STUDIO STAGE — PHOTOREALISTIC ROLAND AIRA COMPACT T-8
           ================================================================ */}
       <div className="t8-stage-slot">
-      <div className={`t8-stage ${view3D && !compactLandscape ? "is-3d" : "is-flat"}`}>
+      <div className={`t8-stage ${view3D ? "is-3d" : "is-flat"}`}>
         <div className="t8-rig">
           <div className="t8-desk-shadow" aria-hidden="true" />
           <main className="t8-hardware">
