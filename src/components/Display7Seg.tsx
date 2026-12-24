@@ -147,7 +147,7 @@ function parseDisplayCells(raw: string): ParsedCell[] {
   return cells.concat(parsed);
 }
 
-export const Display7Seg: React.FC<Display7SegProps> = ({ value }) => {
+export const Display7Seg: React.FC<Display7SegProps> = React.memo(({ value }) => {
   const uid = useId().replace(/:/g, "");
   const glowFilterId = `t8-led-glow-${uid}`;
   const gradId = `t8-led-fill-${uid}`;
@@ -272,4 +272,4 @@ export const Display7Seg: React.FC<Display7SegProps> = ({ value }) => {
       <span className="t8-seg-glare" aria-hidden="true" />
     </div>
   );
-};
+});

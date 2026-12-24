@@ -126,6 +126,7 @@ body,
 
 /* Minimal translucent status line above the unit */
 .t8-top-status {
+  position: relative;
   width: 100%;
   max-width: 1120px;
   display: flex;
@@ -135,7 +136,17 @@ body,
   font-size: 11px;
   color: #939aa6;
   padding: 0 8px;
-  z-index: 5;
+  z-index: 30;
+  isolation: isolate;
+}
+
+.t8-stage-slot {
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
+  width: 100%;
+  display: flex;
+  justify-content: center;
 }
 
 .t8-top-status-left,
@@ -161,9 +172,19 @@ body,
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.t8-desk-pill:hover {
+@media (hover: hover) {
+  .t8-desk-pill:hover {
+    border-color: var(--tr-orange);
+    color: #fff;
+  }
+}
+
+.t8-desk-pill:active {
+  transform: scale(0.96);
   border-color: var(--tr-orange);
   color: #fff;
 }
@@ -2274,6 +2295,23 @@ html.t8-compact-landscape .t8-top-status-left span {
 html.t8-compact-landscape .t8-top-status-right {
   flex-shrink: 0;
   gap: 5px;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+html.t8-compact-landscape .t8-top-status-right::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 780px) {
+  html.t8-compact-landscape .t8-top-status:not(.is-tutorial-hud):not(.is-howitworks-hud) .t8-top-status-left {
+    display: none;
+  }
+  html.t8-compact-landscape .t8-top-status:not(.is-tutorial-hud):not(.is-howitworks-hud) {
+    justify-content: flex-end;
+  }
 }
 
 html.t8-compact-landscape .t8-export-cluster {
@@ -2282,8 +2320,8 @@ html.t8-compact-landscape .t8-export-cluster {
 
 html.t8-compact-landscape .t8-desk-pill,
 html.t8-compact-landscape .t8-desk-select {
-  padding: 5px 7px;
-  min-height: 28px;
+  padding: 6px 8px;
+  min-height: 32px;
 }
 
 html.t8-compact-landscape .t8-view-toggle {
