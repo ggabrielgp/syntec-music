@@ -15,6 +15,7 @@ interface KnobProps {
   onChange: (value: number) => void;
   onPreview?: (text: string | null) => void;
   title?: string;
+  tutorialActive?: boolean;
 }
 
 const COLLAR_HEX: Record<KnobCollar, string> = {
@@ -37,6 +38,7 @@ export const Knob: React.FC<KnobProps> = ({
   onChange,
   onPreview,
   title,
+  tutorialActive = false,
 }) => {
   const dragRef = useRef<{ y: number; startVal: number } | null>(null);
   const clamped = Math.max(min, Math.min(max, value));
@@ -86,6 +88,7 @@ export const Knob: React.FC<KnobProps> = ({
 
   const tooltip =
     title ?? `${label ?? "Knob"}: ${fmt(clamped)} (arrastra arriba/abajo · Shift fino · doble clic reset)`;
+  const tutorialAttr = tutorialActive ? ({ "data-tutorial-active": "true" } as const) : {};
 
   const pointerHandlers = {
     onPointerDown,
@@ -103,6 +106,7 @@ export const Knob: React.FC<KnobProps> = ({
           className="t8k-decay-dial"
           style={{ touchAction: "none" }}
           {...pointerHandlers}
+          {...tutorialAttr}
           title={tooltip}
         >
           <div className="t8k-barrel t8k-barrel--decay" />
@@ -126,6 +130,7 @@ export const Knob: React.FC<KnobProps> = ({
           className="t8k-encoder-3d"
           style={{ touchAction: "none" }}
           {...pointerHandlers}
+          {...tutorialAttr}
           title={tooltip}
         >
           <div className="t8k-barrel t8k-barrel--encoder" />
@@ -148,6 +153,7 @@ export const Knob: React.FC<KnobProps> = ({
         className={`t8k-pot3d ${isHalo ? "t8k-pot3d--halo" : "t8k-pot3d--mini"}`}
         style={{ touchAction: "none" }}
         {...pointerHandlers}
+        {...tutorialAttr}
         title={tooltip}
       >
         <div

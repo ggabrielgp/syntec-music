@@ -5,6 +5,9 @@ import { Knob } from "./components/Knob";
 import { DrawerTab, StudioMenuDrawer } from "./components/StudioMenuDrawer";
 import { useT8Engine } from "./hooks/useT8Engine";
 import { useViewportLayout } from "./hooks/useViewportLayout";
+import { TutorialExitDialog, TutorialHud, TutorialSelector } from "./tutorial/TutorialUI";
+import { useTutorial } from "./tutorial/useTutorial";
+import { TutorialKnobId } from "./tutorial/lessons";
 import { clonePresetPattern, T8Preset } from "./presets/t8Presets";
 import {
   BassParams,
@@ -84,6 +87,32 @@ export default function App() {
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
   const [view3D, setView3D] = useState<boolean>(true);
   const { portraitLock, compactLandscape } = useViewportLayout(menuOpen);
+  const tutorial = useTutorial({
+    pattern: activePattern,
+    patternIndex: bank.active_pattern,
+    playing: telemetry.playing,
+    selectedTrack,
+    sendCommand,
+    replacePattern,
+    onSelectTrack: (track) => {
+      setSelectedTrack(track);
+      if (track === "HC" || track === "TOM") setCol4Track(track);
+      if (track === "CH" || track === "OH") setCol5Track(track);
+    },
+    onPrepareDeck: () => {
+      setDeckMode("STEP");
+      setPage(0);
+      setSelectedStep(0);
+      setShiftHeld(false);
+      setAccentMode(false);
+      setMenuOpen(false);
+    },
+  });
+  const tutPlay = tutorial.isTarget({ play: true });
+  const tutTrack = (track: SelectedTrack) => tutorial.isTarget({ track });
+  const tutStep = (step: number) => tutorial.isTarget({ step });
+  const tutKnob = (knob: TutorialKnobId) => tutorial.isTarget({ knob });
+  const tutAttr = (on: boolean) => (on ? ({ "data-tutorial-active": "true" } as const) : {});
   const [patternBankIdx, setPatternBankIdx] = useState<number>(0);
   const [flashingTrack, setFlashingTrack] = useState<SelectedTrack | null>(null);
   const [heldLoopStep, setHeldLoopStep] = useState<number | null>(null);
@@ -575,14 +604,41 @@ export default function App() {
       {/* SUBTLE DESK UTILITY BAR */}
       <div className="t8-top-status">
         <div className="t8-top-status-left">
-          <span>{statusMessage}</span>
-          <span style={{ opacity: 0.58 }}>
-            · {patternCode(bank.active_pattern)} ({activePattern.name}) · RHY {activePattern.last_step}S / BAS{" "}
-            {activePattern.bass_last_step}S
-            {isTauri ? ` · ${Math.round(sampleRate)} Hz` : ""}
-          </span>
+          {tutorial.hudVisible ? (
+            <TutorialHud
+              tutorial={tutorial}
+              compact={compactLandscape}
+              onExplorePresets={() => {
+                tutorial.keepWork();
+                setDrawerTab("PRESETS");
+                setMenuOpen(true);
+              }}
+            />
+          ) : (
+            <>
+              <span>{statusMessage}</span>
+              <span style={{ opacity: 0.58 }}>
+                · {patternCode(bank.active_pattern)} ({activePattern.name}) · RHY {activePattern.last_step}S / BAS{" "}
+                {activePattern.bass_last_step}S
+                {isTauri ? ` · ${Math.round(sampleRate)} Hz` : ""}
+              </span>
+            </>
+          )}
         </div>
         <div className="t8-top-status-right">
+          <button
+            className={`t8-desk-pill t8-tutorial-entry ${tutorial.phase !== "idle" ? "is-active" : ""}`}
+            onClick={() => {
+              if (tutorial.phase === "running" || tutorial.phase === "confirm" || tutorial.phase === "complete") {
+                tutorial.requestExit();
+                return;
+              }
+              tutorial.openSelector();
+            }}
+            title="Abrir el tutorial interactivo"
+          >
+            TUTORIAL
+          </button>
           <button
             className={`t8-desk-pill t8-view-toggle ${view3D ? "is-active" : ""}`}
             onClick={() => setView3D((v) => !v)}
@@ -596,27 +652,29 @@ export default function App() {
           >
             <SlidersHorizontal size={11} /> MIXER / MENU
           </button>
-          <select
-            className="t8-desk-select"
-            value={exportBars}
-            onChange={(e) => setExportBars(Number(e.target.value))}
-            title="Compases a exportar a WAV"
-          >
-            {[1, 2, 4, 8].map((b) => (
-              <option key={b} value={b}>
-                {b}B
-              </option>
-            ))}
-          </select>
-          <button className="t8-desk-pill" onClick={() => exportWav(exportBars)}>
-            <Download size={11} /> WAV
-          </button>
-          <button className="t8-desk-pill" onClick={saveBankToDisk} title="Guardar banco de 64 patrones">
-            <Save size={11} /> WRITE
-          </button>
-          <button className="t8-desk-pill" onClick={resetFactory} title="Restaurar presets de fábrica">
-            <RotateCcw size={11} />
-          </button>
+          <span className="t8-export-cluster">
+            <select
+              className="t8-desk-select"
+              value={exportBars}
+              onChange={(e) => setExportBars(Number(e.target.value))}
+              title="Compases a exportar a WAV"
+            >
+              {[1, 2, 4, 8].map((b) => (
+                <option key={b} value={b}>
+                  {b}B
+                </option>
+              ))}
+            </select>
+            <button className="t8-desk-pill" onClick={() => exportWav(exportBars)}>
+              <Download size={11} /> WAV
+            </button>
+            <button className="t8-desk-pill" onClick={saveBankToDisk} title="Guardar banco de 64 patrones">
+              <Save size={11} /> WRITE
+            </button>
+            <button className="t8-desk-pill" onClick={resetFactory} title="Restaurar presets de fábrica">
+              <RotateCcw size={11} />
+            </button>
+          </span>
         </div>
       </div>
 
@@ -772,6 +830,7 @@ export default function App() {
                         className={`t8-rubber-btn ${telemetry.playing ? "is-lit-green" : ""}`}
                         onClick={togglePlay}
                         title="Play / Stop (Espacio)"
+                        {...tutAttr(tutPlay)}
                       >
                         <span className="t8-btn-led" />
                         <span className={`t8-play-tri ${telemetry.playing ? "is-playing" : ""}`} />
@@ -826,7 +885,7 @@ export default function App() {
                     onChange={(v) => updateDrumVoice("BD", { decay: v })}
                     onPreview={setDisplayOverride}
                   />
-                  <button className={drumButtonClass("BD")} onClick={() => handleSelectDrum("BD")}>
+                  <button className={drumButtonClass("BD")} onClick={() => handleSelectDrum("BD")} {...tutAttr(tutTrack("BD"))}>
                     <span className="t8-btn-led" />
                     BASS<br />DRUM
                   </button>
@@ -859,7 +918,7 @@ export default function App() {
                     onChange={(v) => updateDrumVoice("SD", { decay: v })}
                     onPreview={setDisplayOverride}
                   />
-                  <button className={drumButtonClass("SD")} onClick={() => handleSelectDrum("SD")}>
+                  <button className={drumButtonClass("SD")} onClick={() => handleSelectDrum("SD")} {...tutAttr(tutTrack("SD"))}>
                     <span className="t8-btn-led" />
                     SNARE<br />DRUM
                   </button>
@@ -893,11 +952,11 @@ export default function App() {
                     onPreview={setDisplayOverride}
                     title={`TUNE (${col4Track})`}
                   />
-                  <button className={drumButtonClass("HC")} onClick={() => handleSelectDrum("HC")}>
+                  <button className={drumButtonClass("HC")} onClick={() => handleSelectDrum("HC")} {...tutAttr(tutTrack("HC"))}>
                     <span className="t8-btn-led" />
                     HAND<br />CLAP
                   </button>
-                  <button className={drumButtonClass("TOM")} onClick={() => handleSelectDrum("TOM")}>
+                  <button className={drumButtonClass("TOM")} onClick={() => handleSelectDrum("TOM")} {...tutAttr(tutTrack("TOM"))}>
                     <span className="t8-btn-led" />
                     TOM
                   </button>
@@ -931,11 +990,11 @@ export default function App() {
                     onPreview={setDisplayOverride}
                     title={`DECAY (${col5Track})`}
                   />
-                  <button className={drumButtonClass("CH")} onClick={() => handleSelectDrum("CH")}>
+                  <button className={drumButtonClass("CH")} onClick={() => handleSelectDrum("CH")} {...tutAttr(tutTrack("CH"))}>
                     <span className="t8-btn-led" />
                     CLOSED<br />HIHAT
                   </button>
-                  <button className={drumButtonClass("OH")} onClick={() => handleSelectDrum("OH")}>
+                  <button className={drumButtonClass("OH")} onClick={() => handleSelectDrum("OH")} {...tutAttr(tutTrack("OH"))}>
                     <span className="t8-btn-led" />
                     OPEN<br />HIHAT
                   </button>
@@ -960,6 +1019,7 @@ export default function App() {
                       defaultValue={0.36}
                       onChange={(v) => updateBass({ cutoff: v })}
                       onPreview={setDisplayOverride}
+                      tutorialActive={tutKnob("cutoff")}
                     />
 
                     <Knob
@@ -980,6 +1040,7 @@ export default function App() {
                       defaultValue={0.62}
                       onChange={(v) => updateBass({ resonance: v })}
                       onPreview={setDisplayOverride}
+                      tutorialActive={tutKnob("resonance")}
                     />
 
                     <Knob
@@ -989,6 +1050,7 @@ export default function App() {
                       defaultValue={0.45}
                       onChange={(v) => updateBass({ decay: v })}
                       onPreview={setDisplayOverride}
+                      tutorialActive={tutKnob("decay")}
                     />
                     <Knob
                       label="ENV MOD"
@@ -997,11 +1059,13 @@ export default function App() {
                       defaultValue={0.68}
                       onChange={(v) => updateBass({ env_mod: v })}
                       onPreview={setDisplayOverride}
+                      tutorialActive={tutKnob("env_mod")}
                     />
 
                     <div className="t8-bass-bottom-pair">
                       <button
                         className={bassButtonClass()}
+                        {...tutAttr(tutTrack("BASS"))}
                         onClick={() => {
                           if (shiftHeld) {
                             updateBass({ muted: !activePattern.bass.muted });
@@ -1048,6 +1112,7 @@ export default function App() {
                         : updateFx({ delay_level: v })
                     }
                     onPreview={setDisplayOverride}
+                    tutorialActive={!shiftHeld && tutKnob("delay")}
                   />
                   <Knob
                     label={shiftHeld ? "REV DC" : "REVERB"}
@@ -1058,6 +1123,7 @@ export default function App() {
                       shiftHeld ? updateFx({ reverb_decay: v }) : updateFx({ reverb_level: v })
                     }
                     onPreview={setDisplayOverride}
+                    tutorialActive={!shiftHeld && tutKnob("reverb")}
                   />
                   <div style={{ flex: 1 }} />
                   <button
@@ -1145,6 +1211,7 @@ export default function App() {
                           isFocused ? "is-focused" : "",
                           isOut ? "is-out" : "",
                         ].join(" ")}
+                        {...tutAttr(page === 0 && tutStep(stepIdx))}
                         onPointerDown={(e) => {
                           if (e.button !== 0) return;
                           handleStepKeyDown(localIdx);
@@ -1301,8 +1368,19 @@ export default function App() {
           updateFx={updateFx}
           onLoadMixIn={loadMixInFile}
           onLoadPreset={handleLoadPreset}
+          onOpenTutorial={() => {
+            setMenuOpen(false);
+            tutorial.openSelector();
+          }}
           onClose={() => setMenuOpen(false)}
         />
+      )}
+
+      {tutorial.phase === "select" && (
+        <TutorialSelector onPick={tutorial.startLesson} onClose={tutorial.closeSelector} />
+      )}
+      {tutorial.phase === "exit" && (
+        <TutorialExitDialog onRestore={tutorial.restoreSnapshot} onKeep={tutorial.keepWork} />
       )}
     </div>
   );

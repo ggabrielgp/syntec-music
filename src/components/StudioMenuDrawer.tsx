@@ -47,6 +47,7 @@ interface StudioMenuDrawerProps {
   updateFx: (patch: Partial<FxParams>) => void;
   onLoadMixIn: () => void;
   onLoadPreset: (preset: T8Preset) => void;
+  onOpenTutorial: () => void;
   onClose: () => void;
 }
 
@@ -95,6 +96,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
   updateFx,
   onLoadMixIn,
   onLoadPreset,
+  onOpenTutorial,
   onClose,
 }) => {
   const isBass = selectedTrack === "BASS";
@@ -147,6 +149,14 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
           CLOSE
         </button>
       </div>
+
+      <button
+        type="button"
+        className="t8-tutorial-drawer-entry"
+        onClick={onOpenTutorial}
+      >
+        TUTORIAL INTERACTIVO
+      </button>
 
       {tab === "PRESETS" && (
         <div className="t8-preset-grid">
