@@ -650,6 +650,7 @@ export default function App() {
                 setDrawerTab("PRESETS");
                 setMenuOpen(true);
               }}
+              onUpgradeDifficulty={tutorial.upgradeDifficulty}
             />
           ) : (
             <>
@@ -1452,9 +1453,13 @@ export default function App() {
         token={`${tutorial.stepIndex}-${tutorial.focus?.instruction ?? ""}-${selectedTrack}-${telemetry.playing}-${view3D}-${menuOpen}-${drawerTab}`}
       />
 
-      {tutorial.phase === "select" && (
-        <TutorialSelector onPick={tutorial.startLesson} onClose={tutorial.closeSelector} />
-      )}
+      <TutorialSelector
+        open={tutorial.phase === "select"}
+        difficulty={tutorial.difficulty}
+        onSelectDifficulty={tutorial.setDifficulty}
+        onSelect={(id, diff) => tutorial.startLesson(id, diff)}
+        onClose={tutorial.closeSelector}
+      />
       {tutorial.phase === "exit" && (
         <TutorialExitDialog onRestore={tutorial.restoreSnapshot} onKeep={tutorial.keepWork} />
       )}
