@@ -1,6 +1,7 @@
+import { BANK_STORAGE_KEY } from "../storage/backup";
 import { EngineCommand, normalizeBank, PatternBank, TelemetrySnapshot } from "../types/t8";
 
-const STORAGE_KEY = "syntec_t8_bank_v1";
+const STORAGE_KEY = BANK_STORAGE_KEY;
 const WORKLET_URL = "/t8-worklet.js?v=3";
 
 export interface WebAudioCallbacks {
@@ -44,7 +45,9 @@ export class WebT8AudioBridge {
   private callbacks: WebAudioCallbacks;
   private unlockPrimed = false;
   private watchingVisibility = false;
+  private pendingBank: PatternBank | null = null;
   public sampleRate = 48000;
+  public lastEngineBank: PatternBank | null = null;
 
   constructor(callbacks: WebAudioCallbacks) {
     this.callbacks = callbacks;
@@ -125,6 +128,7 @@ export class WebT8AudioBridge {
             if (!msg) return;
             if (msg.type === "ready") {
               this.sampleRate = msg.sampleRate || ctx.sampleRate;
+              this.rememberEngineBank(msg.bankJson);
               this.callbacks.onStatus(`WebAssembly Rust DSP Ready (${Math.round(this.sampleRate)} Hz)`);
               resolve();
             } else if (msg.type === "telemetry") {
@@ -133,6 +137,8 @@ export class WebT8AudioBridge {
               } catch {
                 // ignore
               }
+            } else if (msg.type === "bank_loaded") {
+              this.rememberEngineBank(msg.bankJson);
             } else if (msg.type === "wav_ready") {
               const req = this.wavRequests.get(msg.requestId);
               if (req) {
@@ -162,11 +168,17 @@ export class WebT8AudioBridge {
           );
         });
 
-        // Flush any queued commands that arrived during WASM boot
-        for (const cmd of this.pendingCommands) {
-          this.postCommand(cmd);
+        if (this.pendingBank) {
+          this.postLoadBank(this.pendingBank);
+          this.pendingBank = null;
+          this.pendingCommands = [];
+        } else {
+          // Flush any queued commands that arrived during WASM boot
+          for (const cmd of this.pendingCommands) {
+            this.postCommand(cmd);
+          }
+          this.pendingCommands = [];
         }
-        this.pendingCommands = [];
 
         if (contextNeedsResume(ctx)) {
           try {
@@ -206,11 +218,32 @@ export class WebT8AudioBridge {
   }
 
   public loadBank(bank: PatternBank): void {
+    this.pendingCommands = [];
+    this.pendingBank = bank;
     if (!this.node) return;
-    this.node.port.postMessage({
+    this.postLoadBank(bank);
+    this.pendingBank = null;
+  }
+
+  private postLoadBank(bank: PatternBank): void {
+    this.node?.port.postMessage({
       type: "load_bank",
       bankJson: JSON.stringify(bank),
     });
+  }
+
+  private rememberEngineBank(bankJson: unknown): void {
+    if (typeof bankJson !== "string") return;
+    try {
+      const parsed = JSON.parse(bankJson) as PatternBank;
+      if (Array.isArray(parsed.patterns) && parsed.patterns.length === 64) {
+        this.lastEngineBank = normalizeBank(parsed);
+        (window as unknown as { __syntecT8EngineBank?: PatternBank | null }).__syntecT8EngineBank =
+          this.lastEngineBank;
+      }
+    } catch {
+      // Keep the previous engine snapshot if WASM returns unreadable JSON.
+    }
   }
 
   public async exportWav(bars: number, fileName: string, currentBank: PatternBank): Promise<string> {

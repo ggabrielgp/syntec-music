@@ -332,25 +332,48 @@ export function useT8Engine() {
     }
   }, []);
 
+  const applyBank = useCallback((nextBank: PatternBank, status?: string) => {
+    const next = structuredClone(nextBank);
+    bankRef.current = next;
+    committedBankRef.current = structuredClone(next);
+    setBank(next);
+    setTelemetry((prev) => ({
+      ...prev,
+      active_pattern: next.active_pattern,
+      bpm: next.patterns[next.active_pattern]?.bpm ?? prev.bpm,
+    }));
+
+    if (isTauriRuntime()) {
+      next.patterns.forEach((pattern, index) => {
+        invoke("send_command", { cmd: { type: "load_pattern", index, pattern } }).catch((err) => {
+          setStatusMessage(`Engine error: ${String(err)}`);
+        });
+      });
+      invoke("send_command", { cmd: { type: "set_pattern_chain", chain: next.chain } }).catch(() => {});
+      invoke("send_command", { cmd: { type: "select_pattern", index: next.active_pattern } }).catch(
+        () => {}
+      );
+      invoke("send_command", { cmd: { type: "commit_bank" } }).catch(() => {});
+    } else {
+      webBridgeRef.current?.loadBank(next);
+      webBridgeRef.current?.saveStoredBank(next);
+    }
+
+    if (status) setStatusMessage(status);
+  }, []);
+
   const resetFactory = useCallback(async () => {
     if (!isTauriRuntime()) {
-      const fresh = createFallbackBank();
-      setBank(fresh);
-      committedBankRef.current = structuredClone(fresh);
-      webBridgeRef.current?.loadBank(fresh);
-      webBridgeRef.current?.saveStoredBank(fresh);
-      setStatusMessage("Factory 64-pattern bank restored");
+      applyBank(createFallbackBank(), "Factory 64-pattern bank restored");
       return;
     }
     try {
       const fresh = await invoke<PatternBank>("reset_factory_bank");
-      setBank(fresh);
-      committedBankRef.current = structuredClone(fresh);
-      setStatusMessage("Factory 64-pattern bank restored");
+      applyBank(fresh, "Factory 64-pattern bank restored");
     } catch (err) {
       setStatusMessage(`Reset failed: ${String(err)}`);
     }
-  }, []);
+  }, [applyBank]);
 
   const exportWav = useCallback(async (bars: number) => {
     const activePat = bankRef.current.patterns[bankRef.current.active_pattern];
@@ -436,6 +459,7 @@ export function useT8Engine() {
     togglePlay,
     setStepLoop,
     saveBankToDisk,
+    applyBank,
     resetFactory,
     exportWav,
     loadMixInFile,

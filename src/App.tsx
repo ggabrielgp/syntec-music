@@ -67,6 +67,7 @@ export default function App() {
     togglePlay,
     setStepLoop,
     saveBankToDisk,
+    applyBank,
     resetFactory,
     exportWav,
     loadMixInFile,
@@ -388,6 +389,20 @@ export default function App() {
     setStatusMessage(`Cleared ${selectedTrack} steps`);
   };
 
+  const closeTutorialForBankChange = () => {
+    if (tutorial.phase !== "idle") {
+      tutorial.dismissQuietly();
+    }
+  };
+
+  const handleRestoreBank = (nextBank: typeof bank) => {
+    applyBank(nextBank, "Backup importado y sincronizado con el motor");
+  };
+
+  const handleFactoryResetFromDrawer = () => {
+    void resetFactory();
+  };
+
   const handleLoadPreset = (preset: T8Preset) => {
     const next = clonePresetPattern(preset);
     replacePattern(bank.active_pattern, next);
@@ -590,7 +605,15 @@ export default function App() {
       : activePattern.bpm.toFixed(1));
 
   return (
-    <div className={`t8-desk ${compactLandscape ? "is-compact-landscape" : ""} ${portraitLock ? "is-portrait-lock" : ""}`}>
+    <div
+      className={`t8-desk ${compactLandscape ? "is-compact-landscape" : ""} ${portraitLock ? "is-portrait-lock" : ""}`}
+      data-engine-bpm={telemetry.bpm.toFixed(1)}
+      data-engine-pattern={String(telemetry.active_pattern)}
+      data-engine-playing={telemetry.playing ? "1" : "0"}
+      data-pattern-name={activePattern.name}
+      data-pattern-bpm={activePattern.bpm.toFixed(1)}
+      data-bd-step0={activePattern.drum_steps[0][0]?.active ? "1" : "0"}
+    >
       <div className="t8-studio-vignette" aria-hidden="true" />
       <div className="t8-studio-grain" aria-hidden="true" />
       {portraitLock && (
@@ -1384,6 +1407,9 @@ export default function App() {
             setMenuOpen(false);
             tutorial.openSelector();
           }}
+          onRestoreBank={handleRestoreBank}
+          onFactoryReset={handleFactoryResetFromDrawer}
+          onBeforeBackupMutate={closeTutorialForBankChange}
           onClose={() => setMenuOpen(false)}
         />
       )}

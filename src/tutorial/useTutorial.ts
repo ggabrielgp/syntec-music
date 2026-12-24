@@ -234,6 +234,17 @@ export function useTutorial({
     advancingRef.current = false;
   }, []);
 
+  const dismissQuietly = useCallback(() => {
+    clearConfirmTimer();
+    snapshotRef.current = null;
+    knobBaselineRef.current = {};
+    resumePhaseRef.current = "idle";
+    advancingRef.current = false;
+    setStyleId(null);
+    setStepIndex(0);
+    setPhase("idle");
+  }, []);
+
   const continuePlaying = useCallback(() => {
     keepWork();
   }, [keepWork]);
@@ -325,6 +336,7 @@ export function useTutorial({
       requestExit,
       restoreSnapshot,
       keepWork,
+      dismissQuietly,
       continuePlaying,
       tryAnotherStyle,
       isTarget,
@@ -339,6 +351,7 @@ export function useTutorial({
       hudVisible,
       isArrowTarget,
       isTarget,
+      dismissQuietly,
       keepWork,
       lesson,
       openSelector,
