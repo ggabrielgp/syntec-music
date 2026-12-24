@@ -1,4 +1,5 @@
-import React, { useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export type KnobCollar = "red" | "orange" | "yellow" | "white" | "none";
 export type KnobVariant = "halo" | "mini" | "encoder" | "decay-dial";
@@ -19,6 +20,27 @@ interface KnobProps {
   tutorialArrow?: boolean;
 }
 
+interface VernierTick {
+  val: number;
+  pos: number;
+  tier: "minor" | "mid" | "major";
+  label?: string;
+}
+
+interface VernierScale {
+  scaleMin: number;
+  scaleMax: number;
+  pxPerUnit: number;
+  normalizedPercent: boolean;
+  ticks: VernierTick[];
+}
+
+interface VernierAnchor {
+  top: number;
+  left: number;
+  side: "right" | "left";
+}
+
 const COLLAR_HEX: Record<KnobCollar, string> = {
   red: "#d92222",
   orange: "#f07216",
@@ -26,6 +48,82 @@ const COLLAR_HEX: Record<KnobCollar, string> = {
   white: "#eceff4",
   none: "transparent",
 };
+
+const VERNIER_WIDTH = 54;
+const VERNIER_GAP = 10;
+
+function computeVernierScale(min: number, max: number): VernierScale {
+  const span = max - min;
+  const normalizedPercent = min === 0 && span > 0 && span <= 1.001;
+  const scaleMin = normalizedPercent ? 0 : min;
+  const scaleMax = normalizedPercent ? 100 : max;
+  const displaySpan = Math.max(0.0001, scaleMax - scaleMin);
+  const signed = scaleMin < 0 && scaleMax > 0;
+
+  let minor: number;
+  let mid: number;
+  let major: number;
+  let pxPerUnit: number;
+
+  if (displaySpan <= 12) {
+    minor = 0.5;
+    mid = 1;
+    major = 2;
+    pxPerUnit = 16;
+  } else if (displaySpan <= 30) {
+    minor = 1;
+    mid = 3;
+    major = 6;
+    pxPerUnit = 7.4;
+  } else if (displaySpan <= 110) {
+    minor = 2;
+    mid = 10;
+    major = 20;
+    pxPerUnit = 2.45;
+  } else {
+    minor = 2;
+    mid = 10;
+    major = 20;
+    pxPerUnit = 2.2;
+  }
+
+  const ticks: VernierTick[] = [];
+  const count = Math.round(displaySpan / minor);
+  for (let i = 0; i <= count; i += 1) {
+    const rawVal = scaleMin + i * minor;
+    const val = Math.round(rawVal * 1000) / 1000;
+    const pos = -(val - scaleMin) * pxPerUnit;
+    const remMajor = Math.abs(val % major);
+    const isMajor = remMajor < 0.001 || Math.abs(remMajor - major) < 0.001;
+    const remMid = Math.abs(val % mid);
+    const isMid = !isMajor && (remMid < 0.001 || Math.abs(remMid - mid) < 0.001);
+
+    let tickLabel: string | undefined;
+    if (isMajor) {
+      const formatted = Number.isInteger(val) ? String(val) : val.toFixed(1);
+      tickLabel = signed && val > 0 ? `+${formatted}` : formatted;
+    }
+
+    ticks.push({
+      val,
+      pos,
+      tier: isMajor ? "major" : isMid ? "mid" : "minor",
+      label: tickLabel,
+    });
+  }
+
+  return { scaleMin, scaleMax, pxPerUnit, normalizedPercent, ticks };
+}
+
+function measureAnchor(el: HTMLElement): VernierAnchor {
+  const rect = el.getBoundingClientRect();
+  const fitsRight = rect.right + VERNIER_GAP + VERNIER_WIDTH + 8 <= window.innerWidth;
+  return {
+    top: rect.top + rect.height / 2,
+    left: fitsRight ? rect.right + VERNIER_GAP : rect.left - VERNIER_GAP,
+    side: fitsRight ? "right" : "left",
+  };
+}
 
 export const Knob: React.FC<KnobProps> = ({
   label,
@@ -43,18 +141,62 @@ export const Knob: React.FC<KnobProps> = ({
   tutorialArrow = false,
 }) => {
   const dragRef = useRef<{ y: number; startVal: number } | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+  const unmountTimerRef = useRef<number | null>(null);
+
+  const [vernierMounted, setVernierMounted] = useState(false);
+  const [vernierVisible, setVernierVisible] = useState(false);
+  const [anchor, setAnchor] = useState<VernierAnchor | null>(null);
+
   const clamped = Math.max(min, Math.min(max, value));
   const norm = max === min ? 0 : (clamped - min) / (max - min);
   const angle = -135 + norm * 270;
 
+  const scale = useMemo(() => computeVernierScale(min, max), [min, max]);
+  const displayValue = scale.normalizedPercent ? norm * 100 : clamped;
+  const stripOffsetY = (displayValue - scale.scaleMin) * scale.pxPerUnit;
+
   const fmt = (v: number) =>
     formatValue ? formatValue(v) : `${Math.round(((v - min) / (max - min || 1)) * 100)}`;
+
+  const clearTimers = () => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+      hideTimerRef.current = null;
+    }
+    if (unmountTimerRef.current !== null) {
+      window.clearTimeout(unmountTimerRef.current);
+      unmountTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => clearTimers, []);
+
+  const showVernier = (el: HTMLElement) => {
+    clearTimers();
+    setAnchor(measureAnchor(el));
+    setVernierMounted(true);
+    window.requestAnimationFrame(() => {
+      setVernierVisible(true);
+    });
+  };
+
+  const scheduleHideVernier = (delayMs: number) => {
+    clearTimers();
+    hideTimerRef.current = window.setTimeout(() => {
+      setVernierVisible(false);
+      unmountTimerRef.current = window.setTimeout(() => {
+        setVernierMounted(false);
+      }, 190);
+    }, delayMs);
+  };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     dragRef.current = { y: e.clientY, startVal: clamped };
+    showVernier(e.currentTarget);
     onPreview?.(fmt(clamped));
   };
 
@@ -68,23 +210,29 @@ export const Knob: React.FC<KnobProps> = ({
   };
 
   const onPointerUp = () => {
+    if (!dragRef.current) return;
     dragRef.current = null;
     onPreview?.(null);
+    scheduleHideVernier(240);
   };
 
   const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
     const step = (max - min) * (e.shiftKey ? 0.01 : 0.035);
     const next = Math.max(min, Math.min(max, clamped + (e.deltaY < 0 ? step : -step)));
+    showVernier(e.currentTarget);
     onChange(next);
     onPreview?.(fmt(next));
+    scheduleHideVernier(460);
   };
 
-  const onDoubleClick = (e: React.MouseEvent) => {
+  const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     e.stopPropagation();
     if (defaultValue !== undefined) {
+      showVernier(e.currentTarget);
       onChange(defaultValue);
       onPreview?.(fmt(defaultValue));
+      scheduleHideVernier(480);
     }
   };
 
@@ -103,6 +251,42 @@ export const Knob: React.FC<KnobProps> = ({
     onWheel,
     onDoubleClick,
   };
+
+  const vernierPortal =
+    vernierMounted && anchor && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            className={`t8k-vernier ${anchor.side === "left" ? "is-left" : "is-right"} ${
+              vernierVisible ? "is-show" : ""
+            }`}
+            style={{ top: anchor.top, left: anchor.left }}
+            aria-hidden="true"
+          >
+            <div className="t8k-vernier-track">
+              <div
+                className="t8k-vernier-strip"
+                style={{ transform: `translate3d(0, ${stripOffsetY}px, 0)` }}
+              >
+                {scale.ticks.map((tick) => (
+                  <React.Fragment key={tick.val}>
+                    <span
+                      className={`t8k-vernier-tick is-${tick.tier}`}
+                      style={{ top: tick.pos }}
+                    />
+                    {tick.label !== undefined && (
+                      <span className="t8k-vernier-num" style={{ top: tick.pos }}>
+                        {tick.label}
+                      </span>
+                    )}
+                  </React.Fragment>
+                ))}
+              </div>
+              <span className="t8k-vernier-needle" />
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
 
   if (variant === "decay-dial") {
     return (
@@ -124,6 +308,7 @@ export const Knob: React.FC<KnobProps> = ({
             <span className="t8k-decay-text">{label ?? "DECAY"}</span>
           </div>
         </div>
+        {vernierPortal}
       </div>
     );
   }
@@ -146,6 +331,7 @@ export const Knob: React.FC<KnobProps> = ({
           </div>
         </div>
         {label && <span className="t8k-label t8k-label--wide">{label}</span>}
+        {vernierPortal}
       </div>
     );
   }
@@ -185,6 +371,7 @@ export const Knob: React.FC<KnobProps> = ({
         <span />
       </div>
       {label && <span className="t8k-label">{label}</span>}
+      {vernierPortal}
     </div>
   );
 };
