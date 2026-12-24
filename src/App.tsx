@@ -1,29 +1,59 @@
-import { useEffect, useState } from "react";
-import { Download, RotateCcw, Save, SlidersHorizontal } from "lucide-react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
+import { Download, HelpCircle, RotateCcw, Save, SlidersHorizontal } from "lucide-react";
 import { Display7Seg } from "./components/Display7Seg";
 import { Knob } from "./components/Knob";
 import { DrawerTab, StudioMenuDrawer } from "./components/StudioMenuDrawer";
 import { useT8Engine } from "./hooks/useT8Engine";
 import { useViewportLayout } from "./hooks/useViewportLayout";
+import { HowItWorksId, isHowItWorksId } from "./howItWorks/catalog";
+import { HowItWorksHud, HowItWorksPanel } from "./howItWorks/HowItWorksUI";
+import { useHowItWorks } from "./howItWorks/useHowItWorks";
+import {
+  bassStepNoteToEncoder,
+  cycleBassStepField,
+  cycleSubStep,
+  delayDivisionToSteps,
+  encoderToBassStep,
+  formatAccentAmount,
+  formatBassStepEdit,
+  formatBassStepNoteEncoder,
+  formatDelayDivisionDisplay,
+  formatProbability,
+  formatSend127,
+  formatShuffle,
+  formatSidechain,
+  formatSubStep,
+  formatTranspose,
+  formatVelocity,
+  HeldStepBassField,
+  HeldStepRhythmField,
+  PanelEditMode,
+  SubStepEditState,
+} from "./panel/t8PanelCombos";
 import { TutorialArrow, TutorialExitDialog, TutorialHud, TutorialSelector } from "./tutorial/TutorialUI";
 import { useTutorial } from "./tutorial/useTutorial";
 import { TutorialKnobId } from "./tutorial/lessons";
 import { clonePresetPattern, T8Preset } from "./presets/t8Presets";
 import {
   BassParams,
+  clonePatternScope,
   createEmptyPattern,
   DrumTrack,
   DrumVoiceParams,
   FxParams,
+  maybeAutocopySecondPage,
   midiToNoteName,
   MotionParam,
+  PatternBank,
   patternCode,
+  PatternScope,
   quantizeBpm,
   SelectedTrack,
   trackIndex,
 } from "./types/t8";
 
 type DeckMode = "STEP" | "KYBD" | "PATTERN" | "STEPLOOP";
+type AccentPaintMode = "off" | "rhythm_accent" | "bass_accent" | "bass_slide";
 
 const KEY_DEFS: {
   face: string;
@@ -82,8 +112,12 @@ export default function App() {
   const [page, setPage] = useState<0 | 1>(0);
   const [selectedStep, setSelectedStep] = useState<number>(0);
   const [shiftHeld, setShiftHeld] = useState<boolean>(false);
-  const [accentMode, setAccentMode] = useState<boolean>(false);
+  const [accentPaintMode, setAccentPaintMode] = useState<AccentPaintMode>("off");
+  const accentMode = accentPaintMode !== "off";
   const [recMode, setRecMode] = useState<boolean>(false);
+  const [kybdEditStep, setKybdEditStep] = useState<number>(0);
+  const [loopRange, setLoopRange] = useState<{ start: number; len: number } | null>(null);
+  const loopAnchorRef = useRef<number | null>(null);
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
   const [view3D, setView3D] = useState<boolean>(true);
@@ -105,7 +139,7 @@ export default function App() {
       setPage(0);
       setSelectedStep(0);
       setShiftHeld(false);
-      setAccentMode(false);
+      setAccentPaintMode("off");
       setMenuOpen(false);
     },
     onOpenDrawerTab: (tab) => {
@@ -128,11 +162,206 @@ export default function App() {
     ...(on ? ({ "data-tutorial-active": "true" } as const) : {}),
     ...(arrow ? ({ "data-tutorial-arrow": "true" } as const) : {}),
   });
+  const howItWorks = useHowItWorks({
+    pattern: activePattern,
+    patternIndex: bank.active_pattern,
+    bpm: activePattern.bpm,
+    playing: telemetry.playing,
+    selectedTrack,
+    col4Track,
+    col5Track,
+    page,
+    deckMode,
+    accentMode,
+    shiftHeld,
+    recMode,
+    sendCommand,
+    replacePattern,
+    onApplyDeck: (deck) => {
+      if (deck.selectedTrack !== undefined) setSelectedTrack(deck.selectedTrack);
+      if (deck.col4Track !== undefined) setCol4Track(deck.col4Track);
+      if (deck.col5Track !== undefined) setCol5Track(deck.col5Track);
+      if (deck.page !== undefined) setPage(deck.page);
+      if (deck.deckMode !== undefined) setDeckMode(deck.deckMode);
+      if (deck.accentMode !== undefined) {
+        const nextTrack = deck.selectedTrack ?? selectedTrack;
+        setAccentPaintMode(
+          deck.accentMode ? (nextTrack === "BASS" ? "bass_accent" : "rhythm_accent") : "off"
+        );
+      }
+      if (deck.shiftHeld !== undefined) setShiftHeld(deck.shiftHeld);
+      if (deck.recMode !== undefined) setRecMode(deck.recMode);
+    },
+    onBeforeEnter: () => {
+      if (tutorial.phase !== "idle") {
+        tutorial.dismissQuietly();
+      }
+      setMenuOpen(false);
+    },
+  });
+  const hwAttr = (id: HowItWorksId) => ({
+    "data-howitworks": id,
+    ...(howItWorks.active && howItWorks.selectedId === id
+      ? ({ "data-howitworks-selected": "true" } as const)
+      : {}),
+  });
+  const handleHowItWorksInspectCapture = (e: SyntheticEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    const match = target?.closest<HTMLElement>("[data-howitworks]");
+    e.preventDefault();
+    e.stopPropagation();
+    if (!match) return;
+    const id = match.getAttribute("data-howitworks");
+    if (id && isHowItWorksId(id)) {
+      howItWorks.inspect(id);
+    }
+  };
+  const handleHowItWorksBlockCapture = (e: SyntheticEvent<HTMLElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
   const [patternBankIdx, setPatternBankIdx] = useState<number>(0);
   const [flashingTrack, setFlashingTrack] = useState<SelectedTrack | null>(null);
   const [heldLoopStep, setHeldLoopStep] = useState<number | null>(null);
   const [displayOverride, setDisplayOverride] = useState<string | null>(null);
   const [exportBars, setExportBars] = useState<number>(4);
+
+  // Roland T-8 v1.02 modal edit modes & hold-to-edit state (S3-S5)
+  const [panelEditMode, setPanelEditMode] = useState<PanelEditMode | null>(null);
+  const [mixInSend, setMixInSend] = useState<{ delay: number; reverb: number }>({
+    delay: 0,
+    reverb: 0,
+  });
+
+  const savedBankRef = useRef<PatternBank>(structuredClone(bank));
+  const userMutatedRef = useRef<boolean>(false);
+
+  const patternHeldRef = useRef<boolean>(false);
+  const patternPointerIdRef = useRef<number | null>(null);
+  const patternComboUsedRef = useRef<boolean>(false);
+  const [patternHeld, setPatternHeld] = useState<boolean>(false);
+
+  const heldInstRef = useRef<SelectedTrack | null>(null);
+  const heldInstPointerIdRef = useRef<number | null>(null);
+  const heldInstComboUsedRef = useRef<boolean>(false);
+  const [heldInst, setHeldInst] = useState<SelectedTrack | null>(null);
+
+  const heldStepRef = useRef<number | null>(null);
+  const heldStepPointerIdRef = useRef<number | null>(null);
+  const heldStepComboUsedRef = useRef<boolean>(false);
+  const [heldStep, setHeldStep] = useState<number | null>(null);
+  const [heldStepRhythmField, setHeldStepRhythmField] = useState<HeldStepRhythmField>("prob");
+  const [heldStepBassField, setHeldStepBassField] = useState<HeldStepBassField>("note");
+
+  const accentHeldRef = useRef<boolean>(false);
+  const accentPointerIdRef = useRef<number | null>(null);
+  const accentComboUsedRef = useRef<boolean>(false);
+  const [accentHeld, setAccentHeld] = useState<boolean>(false);
+
+  const kybdHeldRef = useRef<boolean>(false);
+  const kybdPointerIdRef = useRef<number | null>(null);
+  const kybdComboUsedRef = useRef<boolean>(false);
+  const [kybdHeld, setKybdHeld] = useState<boolean>(false);
+
+  const subStepEditRef = useRef<SubStepEditState | null>(null);
+  const [subStepEdit, setSubStepEdit] = useState<SubStepEditState | null>(null);
+
+  const shiftDetentRef = useRef<number>(0);
+  const shiftLastLabelRef = useRef<string>("SH.+1");
+  const [shiftDetent, setShiftDetent] = useState<number>(0);
+
+  // Adapt/reset accent paint mode when switching between drum tracks and BASS
+  useEffect(() => {
+    if (selectedTrack === "BASS" && accentPaintMode === "rhythm_accent") {
+      setAccentPaintMode("off");
+    } else if (
+      selectedTrack !== "BASS" &&
+      (accentPaintMode === "bass_accent" || accentPaintMode === "bass_slide")
+    ) {
+      setAccentPaintMode("off");
+    }
+  }, [selectedTrack, accentPaintMode]);
+
+  // Keep kybdEditStep within active bass_last_step bounds
+  useEffect(() => {
+    if (kybdEditStep >= activePattern.bass_last_step) {
+      setKybdEditStep(0);
+    }
+  }, [activePattern.bass_last_step, kybdEditStep]);
+
+  // Keep savedBankRef synced to initial async bank hydration until first user mutation
+  useEffect(() => {
+    if (!userMutatedRef.current) {
+      savedBankRef.current = structuredClone(bank);
+    }
+  }, [bank]);
+
+  // Global pointer release / window blur cleanup for hold-to-edit gestures
+  useEffect(() => {
+    const releaseByPointer = (pointerId: number) => {
+      if (patternPointerIdRef.current === pointerId) {
+        patternPointerIdRef.current = null;
+        patternHeldRef.current = false;
+        setPatternHeld(false);
+      }
+      if (heldInstPointerIdRef.current === pointerId) {
+        heldInstPointerIdRef.current = null;
+        heldInstRef.current = null;
+        setHeldInst(null);
+        subStepEditRef.current = null;
+        setSubStepEdit(null);
+      }
+      if (heldStepPointerIdRef.current === pointerId) {
+        heldStepPointerIdRef.current = null;
+        heldStepRef.current = null;
+        setHeldStep(null);
+      }
+      if (accentPointerIdRef.current === pointerId) {
+        accentPointerIdRef.current = null;
+        accentHeldRef.current = false;
+        setAccentHeld(false);
+      }
+      if (kybdPointerIdRef.current === pointerId) {
+        kybdPointerIdRef.current = null;
+        kybdHeldRef.current = false;
+        setKybdHeld(false);
+      }
+      if (loopAnchorRef.current !== null) {
+        loopAnchorRef.current = null;
+        setHeldLoopStep(null);
+      }
+    };
+    const onPointerUp = (e: PointerEvent) => releaseByPointer(e.pointerId);
+    const onBlur = () => {
+      patternPointerIdRef.current = null;
+      patternHeldRef.current = false;
+      setPatternHeld(false);
+      heldInstPointerIdRef.current = null;
+      heldInstRef.current = null;
+      setHeldInst(null);
+      subStepEditRef.current = null;
+      setSubStepEdit(null);
+      heldStepPointerIdRef.current = null;
+      heldStepRef.current = null;
+      setHeldStep(null);
+      accentPointerIdRef.current = null;
+      accentHeldRef.current = false;
+      setAccentHeld(false);
+      kybdPointerIdRef.current = null;
+      kybdHeldRef.current = false;
+      setKybdHeld(false);
+      loopAnchorRef.current = null;
+      setHeldLoopStep(null);
+    };
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
 
   // KYBD live play state
   const [kybdOctave, setKybdOctave] = useState<number>(2);
@@ -158,6 +387,7 @@ export default function App() {
   };
 
   const updateDrumVoice = (track: DrumTrack, patch: Partial<DrumVoiceParams>) => {
+    userMutatedRef.current = true;
     const current = activePattern.kit.voices[trackIndex(track)];
     sendCommand({ type: "set_drum_voice", track, params: { ...current, ...patch } });
     if (track === "BD" && patch.tune !== undefined) maybeRecordMotion("bd_tune", patch.tune);
@@ -167,6 +397,7 @@ export default function App() {
   };
 
   const updateBass = (patch: Partial<BassParams>) => {
+    userMutatedRef.current = true;
     sendCommand({ type: "set_bass_params", params: { ...activePattern.bass, ...patch } });
     if (patch.cutoff !== undefined) maybeRecordMotion("cutoff", patch.cutoff);
     if (patch.resonance !== undefined) maybeRecordMotion("resonance", patch.resonance);
@@ -175,9 +406,112 @@ export default function App() {
   };
 
   const updateFx = (patch: Partial<FxParams>) => {
+    userMutatedRef.current = true;
     sendCommand({ type: "set_fx_params", params: { ...activePattern.fx, ...patch } });
     if (patch.delay_level !== undefined) maybeRecordMotion("delay_level", patch.delay_level);
     if (patch.reverb_level !== undefined) maybeRecordMotion("reverb_level", patch.reverb_level);
+  };
+
+  const getSendValue = (kind: "delay_send" | "reverb_send", target: SelectedTrack | "MIX_IN"): number => {
+    if (target === "MIX_IN") {
+      return kind === "delay_send" ? mixInSend.delay : mixInSend.reverb;
+    }
+    if (target === "BASS") {
+      return kind === "delay_send" ? activePattern.bass.delay_send : activePattern.bass.reverb_send;
+    }
+    const voice = activePattern.kit.voices[trackIndex(target)];
+    return kind === "delay_send" ? voice.delay_send : voice.reverb_send;
+  };
+
+  const setSendValue = (
+    kind: "delay_send" | "reverb_send",
+    target: SelectedTrack | "MIX_IN",
+    value: number
+  ) => {
+    const clamped = Math.max(0, Math.min(1, value));
+    if (target === "MIX_IN") {
+      setMixInSend((prev) =>
+        kind === "delay_send" ? { ...prev, delay: clamped } : { ...prev, reverb: clamped }
+      );
+      return;
+    }
+    if (target === "BASS") {
+      updateBass(kind === "delay_send" ? { delay_send: clamped } : { reverb_send: clamped });
+      return;
+    }
+    updateDrumVoice(target, kind === "delay_send" ? { delay_send: clamped } : { reverb_send: clamped });
+  };
+
+  const handleSaveBank = () => {
+    savedBankRef.current = structuredClone(bank);
+    void saveBankToDisk();
+  };
+
+  const handleConfirmWrite = (scope: "Ptn" | "ALL") => {
+    if (scope === "Ptn") {
+      const nextSaved = structuredClone(savedBankRef.current);
+      nextSaved.patterns[bank.active_pattern] = structuredClone(activePattern);
+      savedBankRef.current = nextSaved;
+    } else {
+      savedBankRef.current = structuredClone(bank);
+    }
+    void saveBankToDisk();
+    setPanelEditMode(null);
+    flashDisplay("SAVE");
+    setStatusMessage(
+      scope === "Ptn"
+        ? `Saved pattern ${patternCode(bank.active_pattern)}`
+        : "Saved all 64 patterns in bank"
+    );
+  };
+
+  const handleReloadScope = (scope: PatternScope) => {
+    const saved = savedBankRef.current.patterns[bank.active_pattern];
+    if (!saved) return;
+    userMutatedRef.current = true;
+    const reloaded = clonePatternScope(saved, activePattern, scope);
+    sendCommand({ type: "load_pattern", index: bank.active_pattern, pattern: reloaded });
+    const label = scope === "rhythm" ? "rLdr" : scope === "bass" ? "rLdb" : "rLod";
+    flashDisplay(label);
+    setStatusMessage(`Reloaded ${scope} for ${patternCode(bank.active_pattern)}`);
+  };
+
+  const handleExtendSecondPage = () => {
+    userMutatedRef.current = true;
+    if (isBass) {
+      if (activePattern.bass_last_step <= 16) {
+        const extended = maybeAutocopySecondPage(
+          { ...activePattern, bass_last_step: 32 },
+          activePattern.bass_last_step,
+          32,
+          true
+        );
+        sendCommand({ type: "load_pattern", index: bank.active_pattern, pattern: extended });
+      }
+    } else if (activePattern.last_step <= 16) {
+      const extended = maybeAutocopySecondPage(
+        { ...activePattern, last_step: 32 },
+        activePattern.last_step,
+        32,
+        false
+      );
+      sendCommand({ type: "load_pattern", index: bank.active_pattern, pattern: extended });
+    }
+    setPage(1);
+    setSelectedStep(16 + (selectedStep % 16));
+    flashDisplay("17-32");
+  };
+
+  const beginInstHold = (track: SelectedTrack, e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    heldInstRef.current = track;
+    heldInstPointerIdRef.current = e.pointerId;
+    heldInstComboUsedRef.current = false;
+    setHeldInst(track);
+    subStepEditRef.current = null;
+    setSubStepEdit(null);
+    shiftDetentRef.current = 0;
+    setShiftDetent(0);
   };
 
   const flashDisplay = (text: string, ms = 900) => {
@@ -241,11 +575,14 @@ export default function App() {
 
   const triggerKybdNote = (semitone: number) => {
     const midi = Math.max(12, Math.min(96, baseMidi + semitone));
+    const kybdAccent = accentPaintMode === "bass_accent";
     setPressedMidi(midi);
     setDisplayOverride(midiToNoteName(midi));
-    sendCommand({ type: "trigger_bass_note", note: midi, accent: accentMode, slide: kybdSlide });
+    sendCommand({ type: "trigger_bass_note", note: midi, accent: kybdAccent, slide: kybdSlide });
     if (recMode) {
-      const targetStep = telemetry.playing ? telemetry.bass_step : selectedStep;
+      userMutatedRef.current = true;
+      const bassLen = Math.max(1, activePattern.bass_last_step);
+      const targetStep = telemetry.playing ? telemetry.bass_step : kybdEditStep % bassLen;
       const cur = activePattern.bass_steps[targetStep];
       sendCommand({
         type: "set_bass_step",
@@ -253,14 +590,17 @@ export default function App() {
         value: {
           ...cur,
           active: true,
+          tie: false,
           note: midi,
-          accent: accentMode,
+          accent: kybdAccent,
           slide: kybdSlide,
           gate: kybdSlide ? 0.95 : 0.55,
         },
       });
       if (!telemetry.playing) {
-        setSelectedStep((s) => (s + 1) % activePattern.bass_last_step);
+        const nextStep = (targetStep + 1) % bassLen;
+        setKybdEditStep(nextStep);
+        setSelectedStep(nextStep);
       }
     }
   };
@@ -310,6 +650,18 @@ export default function App() {
   });
 
   const handleSelectDrum = (track: DrumTrack) => {
+    if (heldInstComboUsedRef.current) {
+      heldInstComboUsedRef.current = false;
+      return;
+    }
+    if (panelEditMode && (panelEditMode.kind === "delay_send" || panelEditMode.kind === "reverb_send")) {
+      setPanelEditMode({ kind: panelEditMode.kind, target: track });
+      flashDisplay(formatSend127(getSendValue(panelEditMode.kind, track)));
+      setStatusMessage(
+        `${panelEditMode.kind === "delay_send" ? "Delay" : "Reverb"} send target: ${track}`
+      );
+      return;
+    }
     if (shiftHeld) {
       const cur = activePattern.kit.voices[trackIndex(track)];
       updateDrumVoice(track, { muted: !cur.muted });
@@ -322,16 +674,27 @@ export default function App() {
     if (track === "CH" || track === "OH") setCol5Track(track);
     if (deckMode === "KYBD") setDeckMode("STEP");
     triggerTrackFlash(track);
-    sendCommand({ type: "trigger_drum", track, velocity: 0.94, accent: accentMode });
+    sendCommand({
+      type: "trigger_drum",
+      track,
+      velocity: 0.94,
+      accent: accentPaintMode === "rhythm_accent",
+    });
 
     if (recMode && telemetry.playing) {
+      userMutatedRef.current = true;
       const s = telemetry.current_step;
       const prev = activePattern.drum_steps[trackIndex(track)][s];
       sendCommand({
         type: "set_drum_step",
         track,
         step: s,
-        value: { ...prev, active: true, accent: accentMode },
+        value: {
+          ...prev,
+          active: true,
+          velocity: 0.9,
+          accent: accentPaintMode === "rhythm_accent" ? true : prev.accent,
+        },
       });
     }
   };
@@ -404,13 +767,18 @@ export default function App() {
     if (tutorial.phase !== "idle") {
       tutorial.dismissQuietly();
     }
+    if (howItWorks.active) {
+      howItWorks.dismissQuietly();
+    }
   };
 
   const handleRestoreBank = (nextBank: typeof bank) => {
+    savedBankRef.current = structuredClone(nextBank);
     applyBank(nextBank, "Backup importado y sincronizado con el motor");
   };
 
   const handleFactoryResetFromDrawer = () => {
+    userMutatedRef.current = false;
     void resetFactory();
   };
 
@@ -427,26 +795,134 @@ export default function App() {
     );
   };
 
-  const handleStepKeyDown = (localIdx: number) => {
+  const handleStepKeyDown = (localIdx: number, pointerId?: number, shiftKey = false) => {
+    // S3: PATTERN held + STEP combinations
+    if (patternHeldRef.current) {
+      patternComboUsedRef.current = true;
+      if (localIdx >= 0 && localIdx <= 3) {
+        const slot = bank.active_pattern % 16;
+        const nextIdx = localIdx * 16 + slot;
+        setPatternBankIdx(localIdx);
+        sendCommand({ type: "select_pattern", index: nextIdx });
+        flashDisplay(`bAn.${localIdx + 1}`);
+        setStatusMessage(`Bank ${["A", "B", "C", "D"][localIdx]} · ${patternCode(nextIdx)}`);
+        return;
+      }
+      if (localIdx === 9) {
+        // STEP 10: Overdrive toggle for selected track or bass
+        if (isBass) {
+          const nextOn = !activePattern.bass.overdrive_on;
+          updateBass({ overdrive_on: nextOn });
+          flashDisplay(nextOn ? "Od.On" : "Od.OF");
+          setStatusMessage(`BASS Overdrive ${nextOn ? "ON" : "OFF"}`);
+        } else {
+          const cur = activePattern.kit.voices[trackIndex(selectedTrack)];
+          const nextOn = !cur.overdrive_on;
+          updateDrumVoice(selectedTrack, { overdrive_on: nextOn });
+          flashDisplay(nextOn ? "Od.On" : "Od.OF");
+          setStatusMessage(`${selectedTrack} Overdrive ${nextOn ? "ON" : "OFF"}`);
+        }
+        return;
+      }
+      if (localIdx === 10) {
+        // STEP 11: Bass waveform SAW <-> SQR
+        const nextWave = activePattern.bass.waveform === "saw" ? "square" : "saw";
+        updateBass({ waveform: nextWave });
+        flashDisplay(nextWave === "saw" ? "SAw" : "Sqr");
+        setStatusMessage(`Bass waveform: ${nextWave.toUpperCase()}`);
+        return;
+      }
+      if (localIdx === 11) {
+        // STEP 12: Direct Sidechain edit
+        setPanelEditMode({ kind: "sidechain" });
+        flashDisplay("SC");
+        setStatusMessage("Sidechain edit: turn TEMPO/VALUE (0=OFF..100), STEP 1 to exit");
+        return;
+      }
+      if (localIdx === 13) {
+        // STEP 14: Reload rhythm
+        handleReloadScope("rhythm");
+        return;
+      }
+      if (localIdx === 14) {
+        // STEP 15: Reload bass
+        handleReloadScope("bass");
+        return;
+      }
+      if (localIdx === 15) {
+        // STEP 16: Reload full pattern
+        handleReloadScope("all");
+        return;
+      }
+      return;
+    }
+
+    // S5: Hold Drum Instrument (BD..OH) + STEP 1-16 cycles sub_step
+    if (heldInstRef.current !== null && heldInstRef.current !== "BASS") {
+      heldInstComboUsedRef.current = true;
+      userMutatedRef.current = true;
+      const track = heldInstRef.current;
+      const stepIdx = page * 16 + localIdx;
+      const prev = activePattern.drum_steps[trackIndex(track)][stepIdx];
+      const nextSub = cycleSubStep(prev.sub_step);
+      sendCommand({
+        type: "set_drum_step",
+        track,
+        step: stepIdx,
+        value: { ...prev, sub_step: nextSub },
+      });
+      const nextSubState: SubStepEditState = { track, step: stepIdx, probMode: false };
+      subStepEditRef.current = nextSubState;
+      setSubStepEdit(nextSubState);
+      flashDisplay(formatSubStep(nextSub));
+      setStatusMessage(`${track} step ${stepIdx + 1} sub-step: ${formatSubStep(nextSub)}`);
+      return;
+    }
+
+    // Modal PanelEditMode EXIT (STEP 1) / ENTER (STEP 2) handling
+    if (panelEditMode !== null) {
+      if (localIdx === 0) {
+        setPanelEditMode(null);
+        setShiftHeld(false);
+        flashDisplay("STEP");
+        setStatusMessage("Exited edit mode");
+        return;
+      }
+      if (localIdx === 1 && panelEditMode.kind === "write") {
+        handleConfirmWrite(panelEditMode.scope);
+        setShiftHeld(false);
+        return;
+      }
+      if (!shiftHeld) {
+        return;
+      }
+    }
+
     // Authentic T-8 SHIFT + bottom silkscreen functions
     if (shiftHeld) {
       switch (localIdx) {
         case 0: // EXIT
+          setPanelEditMode(null);
           setDeckMode("STEP");
           setStepLoop(0);
+          setLoopRange(null);
+          setHeldLoopStep(null);
+          loopAnchorRef.current = null;
           setShiftHeld(false);
           setMenuOpen(false);
           return;
         case 1: // ENTER
           setShiftHeld(false);
           return;
-        case 2: { // SHUFFLE
-          const nextShuf = activePattern.shuffle >= 0.24 ? 0 : activePattern.shuffle + 0.08;
-          sendCommand({ type: "set_shuffle", shuffle: nextShuf });
-          flashDisplay(`SH.${Math.round(nextShuf * 100)}`);
+        case 2: { // SHUFFLE modal edit
+          setPanelEditMode({ kind: "shuffle" });
+          setShiftHeld(false);
+          flashDisplay(formatShuffle(activePattern.shuffle));
+          setStatusMessage("Shuffle edit: turn TEMPO/VALUE (-50..50), STEP 1 to exit");
           return;
         }
         case 3: { // LAST STEP (independent for Bass when Bass selected!)
+          userMutatedRef.current = true;
           const curLen = isBass ? activePattern.bass_last_step : activePattern.last_step;
           const nextLen = curLen === 16 ? 32 : curLen === 32 ? 12 : curLen === 12 ? 8 : 16;
           sendCommand(
@@ -462,17 +938,8 @@ export default function App() {
           setSelectedStep(selectedStep % 16);
           flashDisplay("1-16");
           return;
-        case 5: // STEP 17-32
-          setPage(1);
-          setSelectedStep(16 + (selectedStep % 16));
-          if (isBass) {
-            if (activePattern.bass_last_step <= 16) {
-              sendCommand({ type: "set_bass_last_step", last_step: 32 });
-            }
-          } else if (activePattern.last_step <= 16) {
-            sendCommand({ type: "set_last_step", last_step: 32 });
-          }
-          flashDisplay("17-32");
+        case 5: // STEP 17-32 (auto-extend & copy 1-16 -> 17-32 when page 2 empty)
+          handleExtendSecondPage();
           return;
         case 6: // FILL TRG (fires real Fill-In pattern until end of bar!)
           sendCommand({ type: "trigger_fill" });
@@ -486,43 +953,77 @@ export default function App() {
           flashDisplay("F.PTN");
           return;
         case 8: // RANDOM RHYTHM
+          userMutatedRef.current = true;
           handleRandomRhythm();
           return;
         case 9: // RANDOM BASS
+          userMutatedRef.current = true;
           handleRandomBass();
           return;
         case 10: // PTN CLEAR ALL
+          userMutatedRef.current = true;
           handleClearAll();
           return;
         case 11: // PTN CLEAR INST
+          userMutatedRef.current = true;
           handleClearInst();
           return;
-        case 12: // DELAY toggle
-          updateFx({ delay_level: activePattern.fx.delay_level > 0.05 ? 0 : 0.34 });
-          flashDisplay(activePattern.fx.delay_level > 0.05 ? "D.OF" : "D.ON");
+        case 12: // DELAY SEND modal edit
+          setPanelEditMode({ kind: "delay_send", target: selectedTrack });
+          setShiftHeld(false);
+          flashDisplay("d.Snd");
+          setStatusMessage(`Delay Send (${selectedTrack}): turn TEMPO/VALUE, press track/ACCENT for target, STEP 1 to exit`);
           return;
-        case 13: // REVERB toggle
-          updateFx({ reverb_level: activePattern.fx.reverb_level > 0.05 ? 0 : 0.3 });
-          flashDisplay(activePattern.fx.reverb_level > 0.05 ? "R.OF" : "R.ON");
+        case 13: // REVERB SEND modal edit
+          setPanelEditMode({ kind: "reverb_send", target: selectedTrack });
+          setShiftHeld(false);
+          flashDisplay("r.Snd");
+          setStatusMessage(`Reverb Send (${selectedTrack}): turn TEMPO/VALUE, press track/ACCENT for target, STEP 1 to exit`);
           return;
         case 14: // MENU toggle
           setMenuOpen((o) => !o);
           setShiftHeld(false);
           return;
-        case 15: // WRITE (Save Bank)
-          saveBankToDisk();
-          flashDisplay("WRIT");
+        case 15: // WRITE modal (Ptn / ALL)
+          setPanelEditMode({ kind: "write", scope: "Ptn" });
           setShiftHeld(false);
+          flashDisplay("Ptn");
+          setStatusMessage("WRITE: turn TEMPO/VALUE (Ptn/ALL), STEP 2 (ENTER) to save, STEP 1 (EXIT) to cancel");
           return;
       }
     }
 
-    // STEP LOOP mode: press & hold ANY step key to stutter-loop drums on that step while Bass continues!
+    // STEP LOOP mode: single press = 1-step loop; hold 1st + press 2nd (or Shift+click) = multi-step range
     if (deckMode === "STEPLOOP") {
       const stepIdx = page * 16 + localIdx;
+      const anchor =
+        loopAnchorRef.current !== null && loopAnchorRef.current !== stepIdx
+          ? loopAnchorRef.current
+          : shiftKey && loopRange !== null
+          ? loopRange.start
+          : null;
+      if (anchor !== null) {
+        const start = Math.min(anchor, stepIdx);
+        const end = Math.max(anchor, stepIdx);
+        const len = end - start + 1;
+        setLoopRange({ start, len });
+        setStepLoop(len, start);
+        flashDisplay(len === 1 ? `LP.${start + 1}` : `LP.${start + 1}-${end + 1}`);
+        setStatusMessage(
+          len === 1
+            ? `Step Loop: paso ${start + 1}`
+            : `Step Loop: pasos ${start + 1}–${end + 1} (${len} pasos)`
+        );
+        return;
+      }
+      loopAnchorRef.current = stepIdx;
       setHeldLoopStep(stepIdx);
-      setStepLoop(2, stepIdx);
+      setLoopRange({ start: stepIdx, len: 1 });
+      setStepLoop(1, stepIdx);
       flashDisplay(`LP.${stepIdx + 1}`);
+      setStatusMessage(
+        `Step Loop: paso ${stepIdx + 1} (mantén + otro paso o Shift+clic para rango · PATTERN sale)`
+      );
       return;
     }
 
@@ -535,7 +1036,7 @@ export default function App() {
       return;
     }
 
-    // KYBD mode: exact T-8 chromatic acid keys + OCT- / OCT+ / SLIDE
+    // KYBD mode: exact T-8 chromatic acid keys + OCT- / OCT+ / SLIDE (KYBD+SLIDE = Tie)
     if (deckMode === "KYBD") {
       const def = KEY_DEFS[localIdx];
       if (def.semitone !== null) {
@@ -553,6 +1054,36 @@ export default function App() {
           return n;
         });
       } else if (localIdx === 15) {
+        if (kybdHeldRef.current) {
+          kybdComboUsedRef.current = true;
+          userMutatedRef.current = true;
+          const bassLen = Math.max(1, activePattern.bass_last_step);
+          const targetStep =
+            telemetry.playing && recMode ? telemetry.bass_step : kybdEditStep % bassLen;
+          const cur = activePattern.bass_steps[targetStep];
+          const nextTie = !cur.tie;
+          sendCommand({
+            type: "set_bass_step",
+            step: targetStep,
+            value: {
+              ...cur,
+              active: true,
+              tie: nextTie,
+              slide: false,
+              gate: nextTie ? 0.98 : 0.55,
+            },
+          });
+          flashDisplay(nextTie ? "n.tIE" : "n.oFF");
+          setStatusMessage(
+            `BASS paso ${targetStep + 1}: ${nextTie ? "TIE activado" : "TIE desactivado"}`
+          );
+          if (!telemetry.playing && recMode && nextTie) {
+            const nextStep = (targetStep + 1) % bassLen;
+            setKybdEditStep(nextStep);
+            setSelectedStep(nextStep);
+          }
+          return;
+        }
         setKybdSlide((s) => {
           flashDisplay(!s ? "SL.ON" : "SL.OF");
           return !s;
@@ -561,56 +1092,455 @@ export default function App() {
       return;
     }
 
-    // STEP mode: TR-REC step programming
+    // STEP mode: begin hold-to-edit (normal toggle fires on release if no combo used)
     const stepIdx = page * 16 + localIdx;
     setSelectedStep(stepIdx);
+    heldStepRef.current = stepIdx;
+    heldStepPointerIdRef.current = pointerId ?? null;
+    heldStepComboUsedRef.current = false;
+    setHeldStep(stepIdx);
+    setHeldStepRhythmField("prob");
+    setHeldStepBassField("note");
+  };
 
-    if (accentMode) {
-      if (isBass) {
+  const handleStepKeyRelease = (localIdx: number) => {
+    if (deckMode === "KYBD" && KEY_DEFS[localIdx].semitone !== null) {
+      releaseKybdNote();
+      return;
+    }
+    if (deckMode === "STEPLOOP") {
+      const stepIdx = page * 16 + localIdx;
+      if (loopAnchorRef.current === stepIdx) {
+        loopAnchorRef.current = null;
+        setHeldLoopStep(null);
+      }
+      return;
+    }
+    if (deckMode === "STEP") {
+      const stepIdx = page * 16 + localIdx;
+      const wasHeld = heldStepRef.current === stepIdx;
+      const comboUsed = heldStepComboUsedRef.current;
+      if (wasHeld) {
+        heldStepRef.current = null;
+        heldStepPointerIdRef.current = null;
+        heldStepComboUsedRef.current = false;
+        setHeldStep(null);
+      }
+      if (!wasHeld || comboUsed) return;
+
+      userMutatedRef.current = true;
+      if (accentPaintMode === "rhythm_accent" && !isBass) {
+        const prev = Boolean(activePattern.rhythm_accent_steps?.[stepIdx]);
+        sendCommand({ type: "set_rhythm_accent_step", step: stepIdx, accent: !prev });
+        flashDisplay("r.ACC");
+        return;
+      }
+      if (accentPaintMode === "bass_accent" && isBass) {
         const prev = activePattern.bass_steps[stepIdx];
         sendCommand({ type: "set_bass_step", step: stepIdx, value: { ...prev, accent: !prev.accent } });
+        flashDisplay("b.ACC");
+        return;
+      }
+      if (accentPaintMode === "bass_slide" && isBass) {
+        const prev = activePattern.bass_steps[stepIdx];
+        const nextSlide = !prev.slide;
+        sendCommand({
+          type: "set_bass_step",
+          step: stepIdx,
+          value: { ...prev, slide: nextSlide, gate: nextSlide ? 0.95 : 0.55 },
+        });
+        flashDisplay("b.SLd");
+        return;
+      }
+
+      if (isBass) {
+        const prev = activePattern.bass_steps[stepIdx];
+        sendCommand({
+          type: "set_bass_step",
+          step: stepIdx,
+          value: { ...prev, active: !prev.active, tie: false },
+        });
       } else {
         const prev = activePattern.drum_steps[trackIndex(selectedTrack)][stepIdx];
         sendCommand({
           type: "set_drum_step",
           track: selectedTrack,
           step: stepIdx,
-          value: { ...prev, accent: !prev.accent },
+          value: { ...prev, active: !prev.active },
         });
       }
-      return;
-    }
-
-    if (isBass) {
-      const prev = activePattern.bass_steps[stepIdx];
-      sendCommand({ type: "set_bass_step", step: stepIdx, value: { ...prev, active: !prev.active } });
-    } else {
-      const prev = activePattern.drum_steps[trackIndex(selectedTrack)][stepIdx];
-      sendCommand({
-        type: "set_drum_step",
-        track: selectedTrack,
-        step: stepIdx,
-        value: { ...prev, active: !prev.active },
-      });
     }
   };
 
-  const handleStepKeyRelease = (localIdx: number) => {
-    if (deckMode === "KYBD" && KEY_DEFS[localIdx].semitone !== null) {
-      releaseKybdNote();
+  const bassTransposeHeld = (kybdHeld && isBass) || (kybdHeld && heldInst === "BASS");
+  const isKybdStepEdit = !telemetry.playing && deckMode === "KYBD" && recMode;
+
+  // Compute live TEMPO/VALUE knob routing (hold combos -> panelEditMode -> SHIFT -> PATTERN -> BPM)
+  const tempoKnobConfig = (() => {
+    if (patternHeld) {
+      return {
+        min: 0,
+        max: 100,
+        defaultValue: 100,
+        value: activePattern.fx.master_probability,
+        formatValue: formatProbability,
+        onChange: (v: number) => {
+          patternComboUsedRef.current = true;
+          userMutatedRef.current = true;
+          sendCommand({ type: "set_master_probability", probability: Math.round(v) });
+        },
+      };
     }
-    if (deckMode === "STEPLOOP" && heldLoopStep !== null) {
-      setHeldLoopStep(null);
-      setStepLoop(0);
+
+    if (heldStep !== null) {
+      if (isBass) {
+        const step = activePattern.bass_steps[heldStep];
+        if (heldStepBassField === "note") {
+          return {
+            min: 0,
+            max: 86,
+            defaultValue: 25,
+            value: bassStepNoteToEncoder(step),
+            formatValue: formatBassStepNoteEncoder,
+            onChange: (v: number) => {
+              heldStepComboUsedRef.current = true;
+              userMutatedRef.current = true;
+              sendCommand({
+                type: "set_bass_step",
+                step: heldStep,
+                value: encoderToBassStep(step, v),
+              });
+            },
+          };
+        }
+        if (heldStepBassField === "accent") {
+          return {
+            min: 0,
+            max: 1,
+            defaultValue: 0,
+            value: step.accent ? 1 : 0,
+            formatValue: (v: number) => (v >= 0.5 ? "A.On" : "A.OF"),
+            onChange: (v: number) => {
+              heldStepComboUsedRef.current = true;
+              userMutatedRef.current = true;
+              sendCommand({
+                type: "set_bass_step",
+                step: heldStep,
+                value: { ...step, accent: v >= 0.5 },
+              });
+            },
+          };
+        }
+        return {
+          min: 0,
+          max: 1,
+          defaultValue: 0,
+          value: step.slide ? 1 : 0,
+          formatValue: (v: number) => (v >= 0.5 ? "S.On" : "S.OF"),
+          onChange: (v: number) => {
+            heldStepComboUsedRef.current = true;
+            userMutatedRef.current = true;
+            sendCommand({
+              type: "set_bass_step",
+              step: heldStep,
+              value: { ...step, slide: v >= 0.5, gate: v >= 0.5 ? 0.95 : 0.55 },
+            });
+          },
+        };
+      }
+
+      const step = activePattern.drum_steps[trackIndex(selectedTrack)][heldStep];
+      if (heldStepRhythmField === "prob") {
+        return {
+          min: 0,
+          max: 100,
+          defaultValue: 100,
+          value: step.probability,
+          formatValue: formatProbability,
+          onChange: (v: number) => {
+            heldStepComboUsedRef.current = true;
+            userMutatedRef.current = true;
+            sendCommand({
+              type: "set_drum_step",
+              track: selectedTrack,
+              step: heldStep,
+              value: { ...step, probability: Math.round(v) },
+            });
+          },
+        };
+      }
+      return {
+        min: 0,
+        max: 10,
+        defaultValue: 8,
+        value: Math.round(step.velocity * 10),
+        formatValue: formatVelocity,
+        onChange: (v: number) => {
+          heldStepComboUsedRef.current = true;
+          userMutatedRef.current = true;
+          sendCommand({
+            type: "set_drum_step",
+            track: selectedTrack,
+            step: heldStep,
+            value: { ...step, velocity: Math.round(Math.max(0, Math.min(10, v))) / 10 },
+          });
+        },
+      };
     }
-  };
+
+    if (bassTransposeHeld) {
+      return {
+        min: -12,
+        max: 12,
+        defaultValue: 0,
+        value: activePattern.bass_transpose,
+        formatValue: formatTranspose,
+        onChange: (v: number) => {
+          kybdComboUsedRef.current = true;
+          if (heldInstRef.current === "BASS") heldInstComboUsedRef.current = true;
+          userMutatedRef.current = true;
+          const semi = Math.round(Math.max(-12, Math.min(12, v)));
+          sendCommand({ type: "set_bass_transpose", semitones: semi });
+        },
+      };
+    }
+
+    if (heldInst !== null && subStepEdit?.probMode) {
+      const step = activePattern.drum_steps[trackIndex(subStepEdit.track)][subStepEdit.step];
+      return {
+        min: 0,
+        max: 100,
+        defaultValue: 100,
+        value: step.sub_step_probability,
+        formatValue: formatProbability,
+        onChange: (v: number) => {
+          heldInstComboUsedRef.current = true;
+          userMutatedRef.current = true;
+          sendCommand({
+            type: "set_drum_step",
+            track: subStepEdit.track,
+            step: subStepEdit.step,
+            value: { ...step, sub_step_probability: Math.round(v) },
+          });
+        },
+      };
+    }
+
+    if (heldInst !== null) {
+      return {
+        min: -16,
+        max: 16,
+        defaultValue: 0,
+        value: shiftDetent,
+        formatValue: (v: number) => {
+          const delta = Math.round(v) - shiftDetentRef.current;
+          if (delta > 0) return "SH.+1";
+          if (delta < 0) return "SH.-1";
+          return shiftLastLabelRef.current;
+        },
+        onChange: (v: number) => {
+          const rounded = Math.round(v);
+          const delta = rounded - shiftDetentRef.current;
+          if (delta === 0) return;
+          heldInstComboUsedRef.current = true;
+          userMutatedRef.current = true;
+          shiftDetentRef.current = rounded;
+          setShiftDetent(rounded);
+          const label = delta > 0 ? "SH.+1" : "SH.-1";
+          shiftLastLabelRef.current = label;
+          sendCommand({
+            type: "shift_track_steps",
+            track: heldInst === "BASS" ? null : heldInst,
+            steps: delta,
+          });
+          flashDisplay(label);
+        },
+      };
+    }
+
+    if (accentHeld) {
+      if (isBass) {
+        return {
+          min: 0,
+          max: 255,
+          defaultValue: Math.round(0.65 * 255),
+          value: Math.round(activePattern.bass.accent_amount * 255),
+          formatValue: formatAccentAmount,
+          onChange: (v: number) => {
+            accentComboUsedRef.current = true;
+            updateBass({ accent_amount: Math.max(0, Math.min(255, Math.round(v))) / 255 });
+          },
+        };
+      }
+      return {
+        min: 0,
+        max: 255,
+        defaultValue: 180,
+        value: activePattern.kit.rhythm_accent,
+        formatValue: formatAccentAmount,
+        onChange: (v: number) => {
+          accentComboUsedRef.current = true;
+          userMutatedRef.current = true;
+          sendCommand({
+            type: "set_kit_params",
+            params: { ...activePattern.kit, rhythm_accent: Math.max(0, Math.min(255, Math.round(v))) },
+          });
+        },
+      };
+    }
+
+    if (panelEditMode !== null) {
+      if (panelEditMode.kind === "shuffle") {
+        return {
+          min: -0.5,
+          max: 0.5,
+          defaultValue: 0,
+          value: activePattern.shuffle,
+          formatValue: formatShuffle,
+          onChange: (v: number) => {
+            userMutatedRef.current = true;
+            sendCommand({ type: "set_shuffle", shuffle: Math.round(v * 100) / 100 });
+          },
+        };
+      }
+      if (panelEditMode.kind === "sidechain") {
+        return {
+          min: 0,
+          max: 1,
+          defaultValue: 0.42,
+          value: activePattern.fx.sidechain_depth,
+          formatValue: formatSidechain,
+          onChange: (v: number) => {
+            updateFx({ sidechain_depth: Math.round(v * 100) / 100 });
+          },
+        };
+      }
+      if (panelEditMode.kind === "delay_send" || panelEditMode.kind === "reverb_send") {
+        return {
+          min: 0,
+          max: 1,
+          defaultValue: 0.2,
+          value: getSendValue(panelEditMode.kind, panelEditMode.target),
+          formatValue: formatSend127,
+          onChange: (v: number) => setSendValue(panelEditMode.kind, panelEditMode.target, v),
+        };
+      }
+      return {
+        min: 0,
+        max: 1,
+        defaultValue: 0,
+        value: panelEditMode.scope === "ALL" ? 1 : 0,
+        formatValue: (v: number) => (v >= 0.5 ? "ALL" : "Ptn"),
+        onChange: (v: number) => {
+          setPanelEditMode({ kind: "write", scope: v >= 0.5 ? "ALL" : "Ptn" });
+        },
+      };
+    }
+
+    if (shiftHeld) {
+      return {
+        min: 40,
+        max: 300,
+        defaultValue: 124,
+        value: activePattern.bpm,
+        formatValue: (v: number) => quantizeBpm(v).toFixed(1),
+        onChange: (v: number) => {
+          userMutatedRef.current = true;
+          sendCommand({ type: "set_bpm", bpm: quantizeBpm(v) });
+        },
+      };
+    }
+
+    if (isKybdStepEdit) {
+      const maxStep = Math.max(1, activePattern.bass_last_step);
+      return {
+        min: 1,
+        max: maxStep,
+        defaultValue: 1,
+        value: Math.min(maxStep, kybdEditStep + 1),
+        formatValue: (v: number) => {
+          const s = Math.round(Math.max(1, Math.min(maxStep, v)));
+          return `St.${s < 10 ? " " : ""}${s}`;
+        },
+        onChange: (v: number) => {
+          const s = Math.round(Math.max(1, Math.min(maxStep, v))) - 1;
+          setKybdEditStep(s);
+          setSelectedStep(s);
+        },
+      };
+    }
+
+    if (deckMode === "PATTERN") {
+      return {
+        min: 0,
+        max: 100,
+        defaultValue: 100,
+        value: activePattern.fx.master_probability,
+        formatValue: formatProbability,
+        onChange: (v: number) => {
+          userMutatedRef.current = true;
+          sendCommand({ type: "set_master_probability", probability: Math.round(v) });
+        },
+      };
+    }
+
+    return {
+      min: 40,
+      max: 300,
+      defaultValue: 124,
+      value: activePattern.bpm,
+      formatValue: (v: number) => Math.round(Math.max(40, Math.min(300, v))).toFixed(1),
+      onChange: (v: number) => {
+        userMutatedRef.current = true;
+        sendCommand({ type: "set_bpm", bpm: Math.round(Math.max(40, Math.min(300, v))) });
+      },
+    };
+  })();
+
+  const liveHoldOrEditDisplay = (() => {
+    if (heldStep !== null) {
+      if (isBass) {
+        return formatBassStepEdit(activePattern.bass_steps[heldStep], heldStepBassField);
+      }
+      const st = activePattern.drum_steps[trackIndex(selectedTrack)][heldStep];
+      return heldStepRhythmField === "prob"
+        ? formatProbability(st.probability)
+        : formatVelocity(Math.round(st.velocity * 10));
+    }
+    if (bassTransposeHeld) {
+      return formatTranspose(activePattern.bass_transpose);
+    }
+    if (heldInst !== null && subStepEdit?.probMode) {
+      const st = activePattern.drum_steps[trackIndex(subStepEdit.track)][subStepEdit.step];
+      return formatProbability(st.sub_step_probability);
+    }
+    if (accentHeld) {
+      return isBass ? "b.ACC" : "r.ACC";
+    }
+    if (panelEditMode !== null) {
+      if (panelEditMode.kind === "shuffle") return formatShuffle(activePattern.shuffle);
+      if (panelEditMode.kind === "sidechain") return formatSidechain(activePattern.fx.sidechain_depth);
+      if (panelEditMode.kind === "delay_send" || panelEditMode.kind === "reverb_send") {
+        return formatSend127(getSendValue(panelEditMode.kind, panelEditMode.target));
+      }
+      return panelEditMode.scope;
+    }
+    return null;
+  })();
 
   const displayText =
     displayOverride ??
+    liveHoldOrEditDisplay ??
     (telemetry.fill_active
       ? "FILL"
+      : isKybdStepEdit
+      ? `St.${kybdEditStep + 1 < 10 ? " " : ""}${kybdEditStep + 1}`
       : deckMode === "STEPLOOP"
-      ? "LOOP"
+      ? loopRange
+        ? loopRange.len === 1
+          ? `LP.${loopRange.start + 1}`
+          : `LP.${loopRange.start + 1}-${loopRange.start + loopRange.len}`
+        : "LOOP"
       : deckMode === "PATTERN"
       ? patternCode(bank.active_pattern)
       : activePattern.bpm.toFixed(1));
@@ -639,7 +1569,9 @@ export default function App() {
         </div>
       )}
       {/* SUBTLE DESK UTILITY BAR */}
-      <div className={`t8-top-status ${tutorial.hudVisible || tutorial.phase === "exit" ? "is-tutorial-hud" : ""}`}>
+      <div
+        className={`t8-top-status ${tutorial.hudVisible || tutorial.phase === "exit" ? "is-tutorial-hud" : ""} ${howItWorks.active ? "is-howitworks-hud" : ""}`}
+      >
         <div className="t8-top-status-left">
           {tutorial.hudVisible ? (
             <TutorialHud
@@ -652,6 +1584,8 @@ export default function App() {
               }}
               onUpgradeDifficulty={tutorial.upgradeDifficulty}
             />
+          ) : howItWorks.active ? (
+            <HowItWorksHud controller={howItWorks} compact={compactLandscape} />
           ) : (
             <>
               <span>{statusMessage}</span>
@@ -665,8 +1599,19 @@ export default function App() {
         </div>
         <div className="t8-top-status-right">
           <button
+            className={`t8-desk-pill t8-hiw-entry ${howItWorks.active ? "is-active" : ""}`}
+            data-howitworks-toggle="true"
+            onClick={howItWorks.toggle}
+            title="Haz clic en cualquier botón o perilla para ver qué hace con un ejemplo Antes / Después"
+          >
+            <HelpCircle size={11} /> ¿CÓMO FUNCIONA?
+          </button>
+          <button
             className={`t8-desk-pill t8-tutorial-entry ${tutorial.phase !== "idle" ? "is-active" : ""}`}
             onClick={() => {
+              if (howItWorks.active) {
+                howItWorks.exit();
+              }
               if (tutorial.phase === "running" || tutorial.phase === "confirm" || tutorial.phase === "complete") {
                 tutorial.requestExit();
                 return;
@@ -706,10 +1651,18 @@ export default function App() {
             <button className="t8-desk-pill" onClick={() => exportWav(exportBars)}>
               <Download size={11} /> WAV
             </button>
-            <button className="t8-desk-pill" onClick={saveBankToDisk} title="Guardar banco de 64 patrones">
+            <button className="t8-desk-pill" onClick={handleSaveBank} title="Guardar banco de 64 patrones">
               <Save size={11} /> WRITE
             </button>
-            <button className="t8-desk-pill" onClick={resetFactory} title="Restaurar presets de fábrica">
+            <button
+              className="t8-desk-pill"
+              onClick={() => {
+                if (howItWorks.active) howItWorks.dismissQuietly();
+                userMutatedRef.current = false;
+                void resetFactory();
+              }}
+              title="Restaurar presets de fábrica"
+            >
               <RotateCcw size={11} />
             </button>
           </span>
@@ -723,7 +1676,15 @@ export default function App() {
       <div className={`t8-stage ${view3D ? "is-3d" : "is-flat"}`}>
         <div className="t8-rig">
           <div className="t8-desk-shadow" aria-hidden="true" />
-          <main className="t8-hardware" {...(tutorial.active ? { "data-tutorial-focus": "true" } : {})}>
+          <main
+            className="t8-hardware"
+            {...(tutorial.active ? { "data-tutorial-focus": "true" } : {})}
+            {...(howItWorks.active ? { "data-howitworks-active": "true" } : {})}
+            onPointerDownCapture={howItWorks.active ? handleHowItWorksInspectCapture : undefined}
+            onClickCapture={howItWorks.active ? handleHowItWorksInspectCapture : undefined}
+            onContextMenuCapture={howItWorks.active ? handleHowItWorksBlockCapture : undefined}
+            onWheelCapture={howItWorks.active ? handleHowItWorksBlockCapture : undefined}
+          >
             <span className="t8-chassis-grain" aria-hidden="true" />
             {/* TOP HEADER BEZEL */}
             <header className="t8-bezel-header">
@@ -770,7 +1731,7 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="t8-volume-slot">
+              <div className="t8-volume-slot" {...hwAttr("volume")}>
                 <Knob
                   label="VOLUME"
                   variant="mini"
@@ -790,35 +1751,19 @@ export default function App() {
                 <div className="t8-col t8-col-transport">
                   <Display7Seg value={displayText} />
 
-                  <Knob
-                    label="TEMPO / VALUE"
-                    variant="encoder"
-                    min={shiftHeld ? -0.5 : deckMode === "PATTERN" ? 0 : 40}
-                    max={shiftHeld ? 0.5 : deckMode === "PATTERN" ? 100 : 300}
-                    defaultValue={shiftHeld ? 0 : deckMode === "PATTERN" ? 100 : 124}
-                    value={
-                      shiftHeld
-                        ? activePattern.shuffle
-                        : deckMode === "PATTERN"
-                        ? activePattern.fx.master_probability
-                        : activePattern.bpm
-                    }
-                    formatValue={(v) =>
-                      shiftHeld
-                        ? `S.${Math.round(v * 100)}`
-                        : deckMode === "PATTERN"
-                        ? `P.${Math.round(v)}`
-                        : v.toFixed(1)
-                    }
-                    onChange={(v) =>
-                      shiftHeld
-                        ? sendCommand({ type: "set_shuffle", shuffle: v })
-                        : deckMode === "PATTERN"
-                        ? sendCommand({ type: "set_master_probability", probability: Math.round(v) })
-                        : sendCommand({ type: "set_bpm", bpm: quantizeBpm(v) })
-                    }
-                    onPreview={setDisplayOverride}
-                  />
+                  <div className="t8-hw-slot" {...hwAttr("tempo")}>
+                    <Knob
+                      label="TEMPO / VALUE"
+                      variant="encoder"
+                      min={tempoKnobConfig.min}
+                      max={tempoKnobConfig.max}
+                      defaultValue={tempoKnobConfig.defaultValue}
+                      value={tempoKnobConfig.value}
+                      formatValue={tempoKnobConfig.formatValue}
+                      onChange={tempoKnobConfig.onChange}
+                      onPreview={setDisplayOverride}
+                    />
+                  </div>
 
                   <div className="t8-transport-2x2">
                     <div className="t8-btn-cell">
@@ -826,36 +1771,59 @@ export default function App() {
                         className={`t8-rubber-btn ${shiftHeld ? "is-lit-orange" : ""}`}
                         onClick={() => setShiftHeld((s) => !s)}
                         title="SHIFT: funciones secundarias, FILL, RANDOM, CLEAR, MUTE"
+                        {...hwAttr("shift")}
                       >
                         <span className="t8-btn-led" />
                         SHIFT
                       </button>
                     </div>
 
-                    <div className="t8-btn-cell">
+                    <div className="t8-btn-cell" {...hwAttr("pattern")}>
                       <button
                         className={`t8-rubber-btn ${
                           deckMode === "PATTERN" || deckMode === "STEPLOOP" || stepLoopLen > 0
                             ? "is-lit-orange"
                             : ""
                         }`}
+                        onPointerDown={(e) => {
+                          if (e.button !== 0) return;
+                          patternHeldRef.current = true;
+                          patternPointerIdRef.current = e.pointerId;
+                          patternComboUsedRef.current = false;
+                          setPatternHeld(true);
+                        }}
                         onClick={() => {
-                          if (shiftHeld) {
-                            const entering = deckMode !== "STEPLOOP";
-                            setDeckMode(entering ? "STEPLOOP" : "STEP");
+                          if (patternComboUsedRef.current) {
+                            patternComboUsedRef.current = false;
+                            return;
+                          }
+                          if (deckMode === "STEPLOOP") {
+                            setDeckMode("STEP");
                             setStepLoop(0);
+                            setLoopRange(null);
+                            setHeldLoopStep(null);
+                            loopAnchorRef.current = null;
                             setShiftHeld(false);
-                            flashDisplay(entering ? "LOOP" : "STEP");
+                            flashDisplay("STEP");
+                            setStatusMessage("Step Loop desactivado · Modo TR-REC");
+                            return;
+                          }
+                          if (shiftHeld) {
+                            setDeckMode("STEPLOOP");
+                            setStepLoop(0);
+                            setLoopRange(null);
+                            setHeldLoopStep(null);
+                            loopAnchorRef.current = null;
+                            setShiftHeld(false);
+                            flashDisplay("LOOP");
                             setStatusMessage(
-                              entering
-                                ? "STEP LOOP activo: mantén cualquier tecla 1–16 para loopear batería (el bajo sigue)"
-                                : "Modo TR-REC"
+                              "STEP LOOP activo: pulsa un paso (1 paso) o mantén + 2º paso / Shift+clic para rango · PATTERN sale"
                             );
                           } else {
                             setDeckMode((m) => (m === "PATTERN" ? "STEP" : "PATTERN"));
                           }
                         }}
-                        title="PATTERN (con SHIFT activa STEP LOOP táctil)"
+                        title="PATTERN (mantén + STEP 1-4/10/11/12/14-16 o TEMPO/VALUE; con SHIFT activa STEP LOOP)"
                       >
                         <span className="t8-btn-led" />
                         PATTERN
@@ -869,6 +1837,7 @@ export default function App() {
                         onClick={togglePlay}
                         title="Play / Stop (Espacio)"
                         {...tutAttr(tutPlay, tutorial.isArrowTarget({ play: true }))}
+                        {...hwAttr("play")}
                       >
                         <span className="t8-btn-led" />
                         <span className={`t8-play-tri ${telemetry.playing ? "is-playing" : ""}`} />
@@ -888,6 +1857,7 @@ export default function App() {
                           );
                         }}
                         title="Grabación en vivo de golpes, notas 303 y Motion de perillas"
+                        {...hwAttr("rec")}
                       >
                         <span className="t8-btn-led" />
                         <span className={`t8-rec-dot ${recMode ? "is-rec" : ""}`} />
@@ -898,36 +1868,48 @@ export default function App() {
 
                 {/* COL 2: BASS DRUM (RED HALO) */}
                 <div className="t8-col">
-                  <Knob
-                    label="LEVEL"
-                    variant="halo"
-                    collar="red"
-                    value={bdParams.level}
-                    defaultValue={0.9}
-                    onChange={(v) => updateDrumVoice("BD", { level: v })}
-                    onPreview={setDisplayOverride}
-                  />
-                  <Knob
-                    label="TUNE"
-                    variant="mini"
-                    value={bdParams.tune}
-                    defaultValue={0.42}
-                    onChange={(v) => updateDrumVoice("BD", { tune: v })}
-                    onPreview={setDisplayOverride}
-                    tutorialActive={tutKnob("bd_tune")}
-                    tutorialArrow={tutorial.isArrowTarget({ knob: "bd_tune" })}
-                  />
-                  <Knob
-                    label="DECAY"
-                    variant="decay-dial"
-                    value={bdParams.decay}
-                    defaultValue={0.55}
-                    onChange={(v) => updateDrumVoice("BD", { decay: v })}
-                    onPreview={setDisplayOverride}
-                    tutorialActive={tutKnob("bd_decay")}
-                    tutorialArrow={tutorial.isArrowTarget({ knob: "bd_decay" })}
-                  />
-                  <button className={drumButtonClass("BD")} onClick={() => handleSelectDrum("BD")} {...tutAttr(tutTrack("BD"), tutorial.isArrowTarget({ track: "BD" }))}>
+                  <div className="t8-hw-slot" {...hwAttr("bd_level")}>
+                    <Knob
+                      label="LEVEL"
+                      variant="halo"
+                      collar="red"
+                      value={bdParams.level}
+                      defaultValue={0.9}
+                      onChange={(v) => updateDrumVoice("BD", { level: v })}
+                      onPreview={setDisplayOverride}
+                    />
+                  </div>
+                  <div className="t8-hw-slot" {...hwAttr("bd_tune")}>
+                    <Knob
+                      label="TUNE"
+                      variant="mini"
+                      value={bdParams.tune}
+                      defaultValue={0.42}
+                      onChange={(v) => updateDrumVoice("BD", { tune: v })}
+                      onPreview={setDisplayOverride}
+                      tutorialActive={tutKnob("bd_tune")}
+                      tutorialArrow={tutorial.isArrowTarget({ knob: "bd_tune" })}
+                    />
+                  </div>
+                  <div className="t8-hw-slot" {...hwAttr("bd_decay")}>
+                    <Knob
+                      label="DECAY"
+                      variant="decay-dial"
+                      value={bdParams.decay}
+                      defaultValue={0.55}
+                      onChange={(v) => updateDrumVoice("BD", { decay: v })}
+                      onPreview={setDisplayOverride}
+                      tutorialActive={tutKnob("bd_decay")}
+                      tutorialArrow={tutorial.isArrowTarget({ knob: "bd_decay" })}
+                    />
+                  </div>
+                  <button
+                    className={drumButtonClass("BD")}
+                    onPointerDown={(e) => beginInstHold("BD", e)}
+                    onClick={() => handleSelectDrum("BD")}
+                    {...tutAttr(tutTrack("BD"), tutorial.isArrowTarget({ track: "BD" }))}
+                    {...hwAttr("bd_track")}
+                  >
                     <span className="t8-btn-led" />
                     BASS<br />DRUM
                   </button>
@@ -935,36 +1917,48 @@ export default function App() {
 
                 {/* COL 3: SNARE DRUM (ORANGE HALO) */}
                 <div className="t8-col">
-                  <Knob
-                    label="LEVEL"
-                    variant="halo"
-                    collar="orange"
-                    value={sdParams.level}
-                    defaultValue={0.8}
-                    onChange={(v) => updateDrumVoice("SD", { level: v })}
-                    onPreview={setDisplayOverride}
-                  />
-                  <Knob
-                    label="TUNE"
-                    variant="mini"
-                    value={sdParams.tune}
-                    defaultValue={0.5}
-                    onChange={(v) => updateDrumVoice("SD", { tune: v })}
-                    onPreview={setDisplayOverride}
-                    tutorialActive={tutKnob("sd_tune")}
-                    tutorialArrow={tutorial.isArrowTarget({ knob: "sd_tune" })}
-                  />
-                  <Knob
-                    label="DECAY"
-                    variant="decay-dial"
-                    value={sdParams.decay}
-                    defaultValue={0.45}
-                    onChange={(v) => updateDrumVoice("SD", { decay: v })}
-                    onPreview={setDisplayOverride}
-                    tutorialActive={tutKnob("sd_decay")}
-                    tutorialArrow={tutorial.isArrowTarget({ knob: "sd_decay" })}
-                  />
-                  <button className={drumButtonClass("SD")} onClick={() => handleSelectDrum("SD")} {...tutAttr(tutTrack("SD"), tutorial.isArrowTarget({ track: "SD" }))}>
+                  <div className="t8-hw-slot" {...hwAttr("sd_level")}>
+                    <Knob
+                      label="LEVEL"
+                      variant="halo"
+                      collar="orange"
+                      value={sdParams.level}
+                      defaultValue={0.8}
+                      onChange={(v) => updateDrumVoice("SD", { level: v })}
+                      onPreview={setDisplayOverride}
+                    />
+                  </div>
+                  <div className="t8-hw-slot" {...hwAttr("sd_tune")}>
+                    <Knob
+                      label="TUNE"
+                      variant="mini"
+                      value={sdParams.tune}
+                      defaultValue={0.5}
+                      onChange={(v) => updateDrumVoice("SD", { tune: v })}
+                      onPreview={setDisplayOverride}
+                      tutorialActive={tutKnob("sd_tune")}
+                      tutorialArrow={tutorial.isArrowTarget({ knob: "sd_tune" })}
+                    />
+                  </div>
+                  <div className="t8-hw-slot" {...hwAttr("sd_decay")}>
+                    <Knob
+                      label="DECAY"
+                      variant="decay-dial"
+                      value={sdParams.decay}
+                      defaultValue={0.45}
+                      onChange={(v) => updateDrumVoice("SD", { decay: v })}
+                      onPreview={setDisplayOverride}
+                      tutorialActive={tutKnob("sd_decay")}
+                      tutorialArrow={tutorial.isArrowTarget({ knob: "sd_decay" })}
+                    />
+                  </div>
+                  <button
+                    className={drumButtonClass("SD")}
+                    onPointerDown={(e) => beginInstHold("SD", e)}
+                    onClick={() => handleSelectDrum("SD")}
+                    {...tutAttr(tutTrack("SD"), tutorial.isArrowTarget({ track: "SD" }))}
+                    {...hwAttr("sd_track")}
+                  >
                     <span className="t8-btn-led" />
                     SNARE<br />DRUM
                   </button>
@@ -972,42 +1966,58 @@ export default function App() {
 
                 {/* COL 4: HAND CLAP / TOM (YELLOW HALO) */}
                 <div className="t8-col">
-                  <Knob
-                    label="LEVEL"
-                    variant="halo"
-                    collar="yellow"
-                    value={col4Params.level}
-                    defaultValue={0.74}
-                    onChange={(v) => {
-                      if (shiftHeld) {
-                        updateDrumVoice("HC", { level: v });
-                        updateDrumVoice("TOM", { level: v });
-                      } else {
-                        updateDrumVoice(col4Track, { level: v });
+                  <div className="t8-hw-slot" {...hwAttr("hctom_level")}>
+                    <Knob
+                      label="LEVEL"
+                      variant="halo"
+                      collar="yellow"
+                      value={col4Params.level}
+                      defaultValue={0.74}
+                      onChange={(v) => {
+                        if (shiftHeld) {
+                          updateDrumVoice("HC", { level: v });
+                          updateDrumVoice("TOM", { level: v });
+                        } else {
+                          updateDrumVoice(col4Track, { level: v });
+                        }
+                      }}
+                      onPreview={setDisplayOverride}
+                      title={`LEVEL (${shiftHeld ? "HC + TOM" : col4Track})`}
+                    />
+                  </div>
+                  <div className="t8-hw-slot" {...hwAttr("hctom_tune")}>
+                    <Knob
+                      label="TUNE"
+                      variant="mini"
+                      value={col4Params.tune}
+                      defaultValue={0.48}
+                      onChange={(v) => updateDrumVoice(col4Track, { tune: v })}
+                      onPreview={setDisplayOverride}
+                      title={`TUNE (${col4Track})`}
+                      tutorialActive={tutKnob("tom_tune") || tutKnob("hc_tune")}
+                      tutorialArrow={
+                        tutorial.isArrowTarget({ knob: "tom_tune" }) ||
+                        tutorial.isArrowTarget({ knob: "hc_tune" })
                       }
-                    }}
-                    onPreview={setDisplayOverride}
-                    title={`LEVEL (${shiftHeld ? "HC + TOM" : col4Track})`}
-                  />
-                  <Knob
-                    label="TUNE"
-                    variant="mini"
-                    value={col4Params.tune}
-                    defaultValue={0.48}
-                    onChange={(v) => updateDrumVoice(col4Track, { tune: v })}
-                    onPreview={setDisplayOverride}
-                    title={`TUNE (${col4Track})`}
-                    tutorialActive={tutKnob("tom_tune") || tutKnob("hc_tune")}
-                    tutorialArrow={
-                      tutorial.isArrowTarget({ knob: "tom_tune" }) ||
-                      tutorial.isArrowTarget({ knob: "hc_tune" })
-                    }
-                  />
-                  <button className={drumButtonClass("HC")} onClick={() => handleSelectDrum("HC")} {...tutAttr(tutTrack("HC"), tutorial.isArrowTarget({ track: "HC" }))}>
+                    />
+                  </div>
+                  <button
+                    className={drumButtonClass("HC")}
+                    onPointerDown={(e) => beginInstHold("HC", e)}
+                    onClick={() => handleSelectDrum("HC")}
+                    {...tutAttr(tutTrack("HC"), tutorial.isArrowTarget({ track: "HC" }))}
+                    {...hwAttr("hc_track")}
+                  >
                     <span className="t8-btn-led" />
                     HAND<br />CLAP
                   </button>
-                  <button className={drumButtonClass("TOM")} onClick={() => handleSelectDrum("TOM")} {...tutAttr(tutTrack("TOM"), tutorial.isArrowTarget({ track: "TOM" }))}>
+                  <button
+                    className={drumButtonClass("TOM")}
+                    onPointerDown={(e) => beginInstHold("TOM", e)}
+                    onClick={() => handleSelectDrum("TOM")}
+                    {...tutAttr(tutTrack("TOM"), tutorial.isArrowTarget({ track: "TOM" }))}
+                    {...hwAttr("tom_track")}
+                  >
                     <span className="t8-btn-led" />
                     TOM
                   </button>
@@ -1015,42 +2025,58 @@ export default function App() {
 
                 {/* COL 5: CLOSED HIHAT / OPEN HIHAT (WHITE HALO) */}
                 <div className="t8-col">
-                  <Knob
-                    label="LEVEL"
-                    variant="halo"
-                    collar="white"
-                    value={col5Params.level}
-                    defaultValue={0.64}
-                    onChange={(v) => {
-                      if (shiftHeld) {
-                        updateDrumVoice("CH", { level: v });
-                        updateDrumVoice("OH", { level: v });
-                      } else {
-                        updateDrumVoice(col5Track, { level: v });
+                  <div className="t8-hw-slot" {...hwAttr("hat_level")}>
+                    <Knob
+                      label="LEVEL"
+                      variant="halo"
+                      collar="white"
+                      value={col5Params.level}
+                      defaultValue={0.64}
+                      onChange={(v) => {
+                        if (shiftHeld) {
+                          updateDrumVoice("CH", { level: v });
+                          updateDrumVoice("OH", { level: v });
+                        } else {
+                          updateDrumVoice(col5Track, { level: v });
+                        }
+                      }}
+                      onPreview={setDisplayOverride}
+                      title={`LEVEL (${shiftHeld ? "CH + OH" : col5Track})`}
+                    />
+                  </div>
+                  <div className="t8-hw-slot" {...hwAttr("hat_decay")}>
+                    <Knob
+                      label="DECAY"
+                      variant="mini"
+                      value={col5Params.decay}
+                      defaultValue={col5Track === "CH" ? 0.22 : 0.6}
+                      onChange={(v) => updateDrumVoice(col5Track, { decay: v })}
+                      onPreview={setDisplayOverride}
+                      title={`DECAY (${col5Track})`}
+                      tutorialActive={tutKnob("ch_decay") || tutKnob("oh_decay")}
+                      tutorialArrow={
+                        tutorial.isArrowTarget({ knob: "ch_decay" }) ||
+                        tutorial.isArrowTarget({ knob: "oh_decay" })
                       }
-                    }}
-                    onPreview={setDisplayOverride}
-                    title={`LEVEL (${shiftHeld ? "CH + OH" : col5Track})`}
-                  />
-                  <Knob
-                    label="DECAY"
-                    variant="mini"
-                    value={col5Params.decay}
-                    defaultValue={col5Track === "CH" ? 0.22 : 0.6}
-                    onChange={(v) => updateDrumVoice(col5Track, { decay: v })}
-                    onPreview={setDisplayOverride}
-                    title={`DECAY (${col5Track})`}
-                    tutorialActive={tutKnob("ch_decay") || tutKnob("oh_decay")}
-                    tutorialArrow={
-                      tutorial.isArrowTarget({ knob: "ch_decay" }) ||
-                      tutorial.isArrowTarget({ knob: "oh_decay" })
-                    }
-                  />
-                  <button className={drumButtonClass("CH")} onClick={() => handleSelectDrum("CH")} {...tutAttr(tutTrack("CH"), tutorial.isArrowTarget({ track: "CH" }))}>
+                    />
+                  </div>
+                  <button
+                    className={drumButtonClass("CH")}
+                    onPointerDown={(e) => beginInstHold("CH", e)}
+                    onClick={() => handleSelectDrum("CH")}
+                    {...tutAttr(tutTrack("CH"), tutorial.isArrowTarget({ track: "CH" }))}
+                    {...hwAttr("ch_track")}
+                  >
                     <span className="t8-btn-led" />
                     CLOSED<br />HIHAT
                   </button>
-                  <button className={drumButtonClass("OH")} onClick={() => handleSelectDrum("OH")} {...tutAttr(tutTrack("OH"), tutorial.isArrowTarget({ track: "OH" }))}>
+                  <button
+                    className={drumButtonClass("OH")}
+                    onPointerDown={(e) => beginInstHold("OH", e)}
+                    onClick={() => handleSelectDrum("OH")}
+                    {...tutAttr(tutTrack("OH"), tutorial.isArrowTarget({ track: "OH" }))}
+                    {...hwAttr("oh_track")}
+                  >
                     <span className="t8-btn-led" />
                     OPEN<br />HIHAT
                   </button>
@@ -1059,76 +2085,105 @@ export default function App() {
                 {/* COL 6-7: BASS TB-303 */}
                 <div className="t8-col t8-col-bass">
                   <div className="t8-bass-inner-grid">
-                    <Knob
-                      label="LEVEL"
-                      variant="halo"
-                      collar="white"
-                      value={activePattern.bass.level}
-                      defaultValue={0.78}
-                      onChange={(v) => updateBass({ level: v })}
-                      onPreview={setDisplayOverride}
-                    />
-                    <Knob
-                      label="CUTOFF"
-                      variant="mini"
-                      value={activePattern.bass.cutoff}
-                      defaultValue={0.36}
-                      onChange={(v) => updateBass({ cutoff: v })}
-                      onPreview={setDisplayOverride}
-                      tutorialActive={tutKnob("cutoff")}
-                      tutorialArrow={tutorial.isArrowTarget({ knob: "cutoff" })}
-                    />
+                    <div className="t8-hw-slot" {...hwAttr("bass_level")}>
+                      <Knob
+                        label="LEVEL"
+                        variant="halo"
+                        collar="white"
+                        value={activePattern.bass.level}
+                        defaultValue={0.78}
+                        onChange={(v) => updateBass({ level: v })}
+                        onPreview={setDisplayOverride}
+                      />
+                    </div>
+                    <div className="t8-hw-slot" {...hwAttr("bass_cutoff")}>
+                      <Knob
+                        label="CUTOFF"
+                        variant="mini"
+                        value={activePattern.bass.cutoff}
+                        defaultValue={0.36}
+                        onChange={(v) => updateBass({ cutoff: v })}
+                        onPreview={setDisplayOverride}
+                        tutorialActive={tutKnob("cutoff")}
+                        tutorialArrow={tutorial.isArrowTarget({ knob: "cutoff" })}
+                      />
+                    </div>
 
-                    <Knob
-                      label="PITCH"
-                      variant="mini"
-                      min={-12}
-                      max={12}
-                      defaultValue={0}
-                      value={activePattern.bass.pitch_offset}
-                      formatValue={(v) => `${v >= 0 ? "+" : ""}${v.toFixed(0)}`}
-                      onChange={(v) => updateBass({ pitch_offset: v })}
-                      onPreview={setDisplayOverride}
-                      tutorialActive={tutKnob("bass_pitch")}
-                      tutorialArrow={tutorial.isArrowTarget({ knob: "bass_pitch" })}
-                    />
-                    <Knob
-                      label="RESO"
-                      variant="mini"
-                      value={activePattern.bass.resonance}
-                      defaultValue={0.62}
-                      onChange={(v) => updateBass({ resonance: v })}
-                      onPreview={setDisplayOverride}
-                      tutorialActive={tutKnob("resonance")}
-                      tutorialArrow={tutorial.isArrowTarget({ knob: "resonance" })}
-                    />
+                    <div className="t8-hw-slot" {...hwAttr("bass_pitch")}>
+                      <Knob
+                        label="PITCH"
+                        variant="mini"
+                        min={-12}
+                        max={12}
+                        defaultValue={0}
+                        value={activePattern.bass.pitch_offset}
+                        formatValue={(v) => `${v >= 0 ? "+" : ""}${v.toFixed(0)}`}
+                        onChange={(v) => updateBass({ pitch_offset: v })}
+                        onPreview={setDisplayOverride}
+                        tutorialActive={tutKnob("bass_pitch")}
+                        tutorialArrow={tutorial.isArrowTarget({ knob: "bass_pitch" })}
+                      />
+                    </div>
+                    <div className="t8-hw-slot" {...hwAttr("bass_reso")}>
+                      <Knob
+                        label="RESO"
+                        variant="mini"
+                        value={activePattern.bass.resonance}
+                        defaultValue={0.62}
+                        onChange={(v) => updateBass({ resonance: v })}
+                        onPreview={setDisplayOverride}
+                        tutorialActive={tutKnob("resonance")}
+                        tutorialArrow={tutorial.isArrowTarget({ knob: "resonance" })}
+                      />
+                    </div>
 
-                    <Knob
-                      label="DECAY"
-                      variant="mini"
-                      value={activePattern.bass.decay}
-                      defaultValue={0.45}
-                      onChange={(v) => updateBass({ decay: v })}
-                      onPreview={setDisplayOverride}
-                      tutorialActive={tutKnob("decay")}
-                      tutorialArrow={tutorial.isArrowTarget({ knob: "decay" })}
-                    />
-                    <Knob
-                      label="ENV MOD"
-                      variant="mini"
-                      value={activePattern.bass.env_mod}
-                      defaultValue={0.68}
-                      onChange={(v) => updateBass({ env_mod: v })}
-                      onPreview={setDisplayOverride}
-                      tutorialActive={tutKnob("env_mod")}
-                      tutorialArrow={tutorial.isArrowTarget({ knob: "env_mod" })}
-                    />
+                    <div className="t8-hw-slot" {...hwAttr("bass_decay")}>
+                      <Knob
+                        label="DECAY"
+                        variant="mini"
+                        value={activePattern.bass.decay}
+                        defaultValue={0.45}
+                        onChange={(v) => updateBass({ decay: v })}
+                        onPreview={setDisplayOverride}
+                        tutorialActive={tutKnob("decay")}
+                        tutorialArrow={tutorial.isArrowTarget({ knob: "decay" })}
+                      />
+                    </div>
+                    <div className="t8-hw-slot" {...hwAttr("bass_env_mod")}>
+                      <Knob
+                        label="ENV MOD"
+                        variant="mini"
+                        value={activePattern.bass.env_mod}
+                        defaultValue={0.68}
+                        onChange={(v) => updateBass({ env_mod: v })}
+                        onPreview={setDisplayOverride}
+                        tutorialActive={tutKnob("env_mod")}
+                        tutorialArrow={tutorial.isArrowTarget({ knob: "env_mod" })}
+                      />
+                    </div>
 
                     <div className="t8-bass-bottom-pair">
                       <button
                         className={bassButtonClass()}
                         {...tutAttr(tutTrack("BASS"), tutorial.isArrowTarget({ track: "BASS" }))}
+                        {...hwAttr("bass_track")}
+                        onPointerDown={(e) => beginInstHold("BASS", e)}
                         onClick={() => {
+                          if (heldInstComboUsedRef.current) {
+                            heldInstComboUsedRef.current = false;
+                            return;
+                          }
+                          if (
+                            panelEditMode &&
+                            (panelEditMode.kind === "delay_send" || panelEditMode.kind === "reverb_send")
+                          ) {
+                            setPanelEditMode({ kind: panelEditMode.kind, target: "BASS" });
+                            flashDisplay(formatSend127(getSendValue(panelEditMode.kind, "BASS")));
+                            setStatusMessage(
+                              `${panelEditMode.kind === "delay_send" ? "Delay" : "Reverb"} send target: BASS`
+                            );
+                            return;
+                          }
                           if (shiftHeld) {
                             updateBass({ muted: !activePattern.bass.muted });
                             flashDisplay(!activePattern.bass.muted ? "MUTE" : "BASS");
@@ -1136,6 +2191,35 @@ export default function App() {
                             setSelectedTrack("BASS");
                             triggerTrackFlash("BASS");
                             if (deckMode === "PATTERN") setDeckMode("STEP");
+                            if (recMode && telemetry.playing && deckMode !== "KYBD") {
+                              userMutatedRef.current = true;
+                              const s = telemetry.bass_step;
+                              const prev = activePattern.bass_steps[s];
+                              const isAcc = accentPaintMode === "bass_accent";
+                              const isSld = accentPaintMode === "bass_slide";
+                              sendCommand({
+                                type: "set_bass_step",
+                                step: s,
+                                value: {
+                                  ...prev,
+                                  active: true,
+                                  tie: false,
+                                  note: 36,
+                                  accent: isAcc ? true : prev.accent,
+                                  slide: isSld ? true : prev.slide,
+                                  gate: isSld ? 0.95 : prev.gate || 0.55,
+                                },
+                              });
+                              sendCommand({
+                                type: "trigger_bass_note",
+                                note: 36,
+                                accent: isAcc,
+                                slide: isSld,
+                              });
+                              window.setTimeout(() => {
+                                sendCommand({ type: "release_bass_note" });
+                              }, 120);
+                            }
                           }
                         }}
                       >
@@ -1144,7 +2228,19 @@ export default function App() {
                       </button>
                       <button
                         className={`t8-rubber-btn is-outlined ${deckMode === "KYBD" ? "is-lit-orange" : ""}`}
+                        {...hwAttr("kybd")}
+                        onPointerDown={(e) => {
+                          if (e.button !== 0) return;
+                          kybdHeldRef.current = true;
+                          kybdPointerIdRef.current = e.pointerId;
+                          kybdComboUsedRef.current = false;
+                          setKybdHeld(true);
+                        }}
                         onClick={() => {
+                          if (kybdComboUsedRef.current) {
+                            kybdComboUsedRef.current = false;
+                            return;
+                          }
                           setSelectedTrack("BASS");
                           setDeckMode((m) => (m === "KYBD" ? "STEP" : "KYBD"));
                         }}
@@ -1158,45 +2254,166 @@ export default function App() {
 
                 {/* COL 8: DELAY + REVERB + ACCENT */}
                 <div className="t8-col">
-                  <Knob
-                    label={shiftHeld ? "DLY TM" : "DELAY"}
-                    variant="mini"
-                    min={shiftHeld ? 1 : 0}
-                    max={shiftHeld ? 8 : 1}
-                    defaultValue={shiftHeld ? 3 : 0.3}
-                    value={shiftHeld ? activePattern.fx.delay_time_steps : activePattern.fx.delay_level}
-                    formatValue={(v) =>
-                      shiftHeld ? `${(Math.round(v * 2) / 2).toFixed(1)}` : `${Math.round(v * 100)}`
-                    }
-                    onChange={(v) =>
-                      shiftHeld
-                        ? updateFx({ delay_time_steps: Math.round(v * 2) / 2 })
-                        : updateFx({ delay_level: v })
-                    }
-                    onPreview={setDisplayOverride}
-                    tutorialActive={!shiftHeld && tutKnob("delay")}
-                    tutorialArrow={!shiftHeld && tutorial.isArrowTarget({ knob: "delay" })}
-                  />
-                  <Knob
-                    label={shiftHeld ? "REV DC" : "REVERB"}
-                    variant="mini"
-                    defaultValue={shiftHeld ? 0.52 : 0.26}
-                    value={shiftHeld ? activePattern.fx.reverb_decay : activePattern.fx.reverb_level}
-                    onChange={(v) =>
-                      shiftHeld ? updateFx({ reverb_decay: v }) : updateFx({ reverb_level: v })
-                    }
-                    onPreview={setDisplayOverride}
-                    tutorialActive={!shiftHeld && tutKnob("reverb")}
-                    tutorialArrow={!shiftHeld && tutorial.isArrowTarget({ knob: "reverb" })}
-                  />
+                  <div className="t8-hw-slot" {...hwAttr("delay")}>
+                    <Knob
+                      label={shiftHeld ? "DLY TM" : "DELAY"}
+                      variant="mini"
+                      min={shiftHeld ? (activePattern.fx.delay_sync ? 0 : 20) : 0}
+                      max={shiftHeld ? (activePattern.fx.delay_sync ? 15 : 1800) : 1}
+                      defaultValue={shiftHeld ? (activePattern.fx.delay_sync ? 8 : 250) : 0.3}
+                      value={
+                        shiftHeld
+                          ? activePattern.fx.delay_sync
+                            ? activePattern.fx.delay_division
+                            : activePattern.fx.delay_time_ms
+                          : activePattern.fx.delay_level
+                      }
+                      formatValue={(v) =>
+                        shiftHeld
+                          ? activePattern.fx.delay_sync
+                            ? formatDelayDivisionDisplay(Math.round(v))
+                            : `${Math.round(v)}`
+                          : `${Math.round(v * 100)}`
+                      }
+                      onChange={(v) => {
+                        if (!shiftHeld) {
+                          updateFx({ delay_level: v });
+                        } else if (activePattern.fx.delay_sync) {
+                          const idx = Math.max(0, Math.min(15, Math.round(v)));
+                          updateFx({
+                            delay_division: idx,
+                            delay_time_steps: delayDivisionToSteps(idx),
+                          });
+                        } else {
+                          updateFx({ delay_time_ms: Math.round(Math.max(20, Math.min(1800, v))) });
+                        }
+                      }}
+                      onPreview={setDisplayOverride}
+                      tutorialActive={!shiftHeld && tutKnob("delay")}
+                      tutorialArrow={!shiftHeld && tutorial.isArrowTarget({ knob: "delay" })}
+                    />
+                  </div>
+                  <div className="t8-hw-slot" {...hwAttr("reverb")}>
+                    <Knob
+                      label={shiftHeld ? "REV DC" : "REVERB"}
+                      variant="mini"
+                      defaultValue={shiftHeld ? 0.52 : 0.26}
+                      value={shiftHeld ? activePattern.fx.reverb_decay : activePattern.fx.reverb_level}
+                      onChange={(v) =>
+                        shiftHeld ? updateFx({ reverb_decay: v }) : updateFx({ reverb_level: v })
+                      }
+                      onPreview={setDisplayOverride}
+                      tutorialActive={!shiftHeld && tutKnob("reverb")}
+                      tutorialArrow={!shiftHeld && tutorial.isArrowTarget({ knob: "reverb" })}
+                    />
+                  </div>
                   <div style={{ flex: 1 }} />
                   <button
-                    className={`t8-rubber-btn ${accentMode ? "is-lit-orange" : ""}`}
-                    onClick={() => {
-                      setAccentMode((a) => !a);
-                      flashDisplay(!accentMode ? "ACC" : "STEP");
+                    className={`t8-rubber-btn ${
+                      accentPaintMode === "bass_slide"
+                        ? "is-lit-slide"
+                        : accentMode
+                        ? "is-lit-orange"
+                        : ""
+                    }`}
+                    {...hwAttr("accent")}
+                    onPointerDown={(e) => {
+                      if (e.button !== 0) return;
+                      // S5: STEP held + ACCENT toggles prob/vel (rhythm) or cycles note/accent/slide (bass)
+                      if (heldStepRef.current !== null) {
+                        heldStepComboUsedRef.current = true;
+                        accentComboUsedRef.current = true;
+                        const sIdx = heldStepRef.current;
+                        if (isBass) {
+                          const nextField = cycleBassStepField(heldStepBassField);
+                          setHeldStepBassField(nextField);
+                          flashDisplay(formatBassStepEdit(activePattern.bass_steps[sIdx], nextField));
+                        } else {
+                          const nextField: HeldStepRhythmField =
+                            heldStepRhythmField === "prob" ? "vel" : "prob";
+                          setHeldStepRhythmField(nextField);
+                          const st = activePattern.drum_steps[trackIndex(selectedTrack)][sIdx];
+                          flashDisplay(
+                            nextField === "prob"
+                              ? formatProbability(st.probability)
+                              : formatVelocity(Math.round(st.velocity * 10))
+                          );
+                        }
+                        return;
+                      }
+                      // S5: Instrument held after sub-step edit + ACCENT switches to sub-step probability
+                      if (heldInstRef.current !== null && subStepEditRef.current !== null) {
+                        heldInstComboUsedRef.current = true;
+                        accentComboUsedRef.current = true;
+                        const cur = subStepEditRef.current;
+                        const nextState: SubStepEditState = { ...cur, probMode: !cur.probMode };
+                        subStepEditRef.current = nextState;
+                        setSubStepEdit(nextState);
+                        const st = activePattern.drum_steps[trackIndex(cur.track)][cur.step];
+                        flashDisplay(
+                          nextState.probMode
+                            ? formatProbability(st.sub_step_probability)
+                            : formatSubStep(st.sub_step)
+                        );
+                        return;
+                      }
+                      // S4: Delay/Reverb Send mode + ACCENT selects MIX_IN target
+                      if (
+                        panelEditMode &&
+                        (panelEditMode.kind === "delay_send" || panelEditMode.kind === "reverb_send")
+                      ) {
+                        accentComboUsedRef.current = true;
+                        setPanelEditMode({ kind: panelEditMode.kind, target: "MIX_IN" });
+                        flashDisplay("M.In");
+                        setStatusMessage(
+                          `${panelEditMode.kind === "delay_send" ? "Delay" : "Reverb"} send target: MIX IN`
+                        );
+                        return;
+                      }
+                      accentHeldRef.current = true;
+                      accentPointerIdRef.current = e.pointerId;
+                      accentComboUsedRef.current = false;
+                      setAccentHeld(true);
                     }}
-                    title="ACCENT: al estar activo, pulsar pasos alterna acentos"
+                    onClick={() => {
+                      if (accentComboUsedRef.current) {
+                        accentComboUsedRef.current = false;
+                        return;
+                      }
+                      if (isBass) {
+                        if (deckMode === "KYBD") {
+                          const next: AccentPaintMode =
+                            accentPaintMode === "bass_accent" ? "off" : "bass_accent";
+                          setAccentPaintMode(next);
+                          flashDisplay(next === "bass_accent" ? "b.ACC" : "A.OF");
+                          return;
+                        }
+                        if (accentPaintMode === "off") {
+                          setAccentPaintMode("bass_accent");
+                          flashDisplay("b.ACC");
+                          setStatusMessage("Bass ACCENT: activa/desactiva acentos en pasos 1–16");
+                        } else if (accentPaintMode === "bass_accent") {
+                          setAccentPaintMode("bass_slide");
+                          flashDisplay("b.SLd");
+                          setStatusMessage("Bass SLIDE: activa/desactiva slide en pasos 1–16");
+                        } else {
+                          setAccentPaintMode("off");
+                          flashDisplay("STEP");
+                          setStatusMessage("Modo TR-REC");
+                        }
+                      } else {
+                        const next: AccentPaintMode =
+                          accentPaintMode === "rhythm_accent" ? "off" : "rhythm_accent";
+                        setAccentPaintMode(next);
+                        flashDisplay(next === "rhythm_accent" ? "r.ACC" : "STEP");
+                        setStatusMessage(
+                          next === "rhythm_accent"
+                            ? "Rhythm ACCENT global (r.ACC): pasos 1–16 acentúan toda la batería"
+                            : "Modo TR-REC"
+                        );
+                      }
+                    }}
+                    title="ACCENT: en batería alterna r.ACC global · en BASS cicla b.ACC → b.SLd → STEP · mantener + TEMPO/VALUE edita nivel"
                   >
                     <span className="t8-btn-led" />
                     ACCENT
@@ -1242,7 +2459,11 @@ export default function App() {
                     }
                   } else if (deckMode === "STEPLOOP") {
                     isPlayhead = telemetry.playing && telemetry.current_step === stepIdx;
-                    if (heldLoopStep === stepIdx || heldLoopStep === stepIdx - 1) {
+                    const inLoop =
+                      loopRange !== null &&
+                      stepIdx >= loopRange.start &&
+                      stepIdx < loopRange.start + loopRange.len;
+                    if (inLoop || heldLoopStep === stepIdx) {
                       litClass = "is-accent is-pressed";
                     }
                   } else {
@@ -1254,14 +2475,38 @@ export default function App() {
 
                     if (isBass) {
                       const st = activePattern.bass_steps[stepIdx];
-                      if (st.active) litClass = st.accent ? "is-accent" : "is-orange";
-                      if (st.slide) badge = "S";
-                      else if (st.accent) badge = "A";
+                      if (accentPaintMode === "bass_accent") {
+                        if (st.accent) {
+                          litClass = "is-accent";
+                          badge = "A";
+                        }
+                      } else if (accentPaintMode === "bass_slide") {
+                        if (st.slide) {
+                          litClass = "is-lit-slide";
+                          badge = "S";
+                        }
+                      } else {
+                        if (st.tie) {
+                          litClass = "is-tie-dim";
+                          badge = "T";
+                        } else if (st.active) {
+                          litClass = st.accent ? "is-accent" : "is-orange";
+                        }
+                        if (st.slide) badge = "S";
+                        else if (st.accent && !st.tie) badge = "A";
+                      }
+                    } else if (accentPaintMode === "rhythm_accent") {
+                      const rAcc = Boolean(activePattern.rhythm_accent_steps?.[stepIdx]);
+                      if (rAcc) {
+                        litClass = "is-accent";
+                        badge = "A";
+                      }
                     } else {
                       const st = activePattern.drum_steps[trackIndex(selectedTrack)][stepIdx];
-                      if (st.active) litClass = st.accent ? "is-accent" : "is-orange";
+                      const rAcc = Boolean(activePattern.rhythm_accent_steps?.[stepIdx]);
+                      if (st.active) litClass = st.accent || rAcc ? "is-accent" : "is-orange";
                       if (st.sub_step !== "off") badge = st.sub_step.slice(0, 1).toUpperCase();
-                      else if (st.accent) badge = "A";
+                      else if (st.accent || rAcc) badge = "A";
                     }
                   }
 
@@ -1279,9 +2524,10 @@ export default function App() {
                           page === 0 && tutStep(stepIdx),
                           page === 0 && tutorial.isArrowTarget({ step: stepIdx })
                         )}
+                        {...hwAttr("step_keys")}
                         onPointerDown={(e) => {
                           if (e.button !== 0) return;
-                          handleStepKeyDown(localIdx);
+                          handleStepKeyDown(localIdx, e.pointerId, e.shiftKey);
                         }}
                         onPointerUp={(e) => {
                           if (e.button !== 0) return;
@@ -1321,18 +2567,18 @@ export default function App() {
 
               {/* EXACT SILKSCREEN LABELS & BRACKETS UNDER THE 16 KEYS */}
               <div className="t8-bracket-row">
-                <span className="t8-bracket-single">EXIT</span>
-                <span className="t8-bracket-single">ENTER</span>
-                <span className="t8-bracket-single">SHUFFLE</span>
-                <span className="t8-bracket-single">LAST</span>
-                <div className="t8-bracket-span">STEP</div>
-                <div className="t8-bracket-span">FILL</div>
-                <div className="t8-bracket-span">RANDOM</div>
-                <div className="t8-bracket-span">PTN CLEAR</div>
-                <span className="t8-bracket-single">DELAY</span>
-                <span className="t8-bracket-single">REVERB</span>
-                <span className="t8-bracket-single">MENU</span>
-                <span className="t8-bracket-single">WRITE</span>
+                <span className="t8-bracket-single" {...hwAttr("shift_exit_enter")}>EXIT</span>
+                <span className="t8-bracket-single" {...hwAttr("shift_exit_enter")}>ENTER</span>
+                <span className="t8-bracket-single" {...hwAttr("shift_shuffle")}>SHUFFLE</span>
+                <span className="t8-bracket-single" {...hwAttr("shift_last")}>LAST</span>
+                <div className="t8-bracket-span" {...hwAttr("shift_step_pages")}>STEP</div>
+                <div className="t8-bracket-span" {...hwAttr("shift_fill")}>FILL</div>
+                <div className="t8-bracket-span" {...hwAttr("shift_random")}>RANDOM</div>
+                <div className="t8-bracket-span" {...hwAttr("shift_clear")}>PTN CLEAR</div>
+                <span className="t8-bracket-single" {...hwAttr("shift_fx_toggle")}>DELAY</span>
+                <span className="t8-bracket-single" {...hwAttr("shift_fx_toggle")}>REVERB</span>
+                <span className="t8-bracket-single" {...hwAttr("shift_menu")}>MENU</span>
+                <span className="t8-bracket-single" {...hwAttr("shift_write")}>WRITE</span>
               </div>
 
               <div className="t8-bracket-row" style={{ marginTop: -6 }}>
@@ -1342,6 +2588,7 @@ export default function App() {
                 <span className="t8-key-sublabel" />
                 <span
                   className="t8-key-sublabel"
+                  {...hwAttr("shift_step_pages")}
                   style={{ color: page === 0 ? "#ff7b1c" : undefined, cursor: "pointer" }}
                   onClick={() => {
                     setPage(0);
@@ -1352,23 +2599,15 @@ export default function App() {
                 </span>
                 <span
                   className="t8-key-sublabel"
+                  {...hwAttr("shift_step_pages")}
                   style={{ color: page === 1 ? "#ff7b1c" : undefined, cursor: "pointer" }}
-                  onClick={() => {
-                    setPage(1);
-                    setSelectedStep(16 + (selectedStep % 16));
-                    if (isBass) {
-                      if (activePattern.bass_last_step <= 16) {
-                        sendCommand({ type: "set_bass_last_step", last_step: 32 });
-                      }
-                    } else if (activePattern.last_step <= 16) {
-                      sendCommand({ type: "set_last_step", last_step: 32 });
-                    }
-                  }}
+                  onClick={handleExtendSecondPage}
                 >
                   17-32
                 </span>
                 <span
                   className="t8-key-sublabel"
+                  {...hwAttr("shift_fill")}
                   style={{ color: telemetry.fill_active ? "#ff7b1c" : undefined, cursor: "pointer" }}
                   onClick={() => {
                     sendCommand({ type: "trigger_fill" });
@@ -1379,6 +2618,7 @@ export default function App() {
                 </span>
                 <span
                   className="t8-key-sublabel"
+                  {...hwAttr("shift_fill")}
                   style={{ cursor: "pointer" }}
                   onClick={() => {
                     setDrawerTab("SONG");
@@ -1387,16 +2627,16 @@ export default function App() {
                 >
                   PTN
                 </span>
-                <span className="t8-key-sublabel" style={{ cursor: "pointer" }} onClick={handleRandomRhythm}>
+                <span className="t8-key-sublabel" {...hwAttr("shift_random")} style={{ cursor: "pointer" }} onClick={handleRandomRhythm}>
                   RHYTHM
                 </span>
-                <span className="t8-key-sublabel" style={{ cursor: "pointer" }} onClick={handleRandomBass}>
+                <span className="t8-key-sublabel" {...hwAttr("shift_random")} style={{ cursor: "pointer" }} onClick={handleRandomBass}>
                   BASS
                 </span>
-                <span className="t8-key-sublabel" style={{ cursor: "pointer" }} onClick={handleClearAll}>
+                <span className="t8-key-sublabel" {...hwAttr("shift_clear")} style={{ cursor: "pointer" }} onClick={handleClearAll}>
                   ALL
                 </span>
-                <span className="t8-key-sublabel" style={{ cursor: "pointer" }} onClick={handleClearInst}>
+                <span className="t8-key-sublabel" {...hwAttr("shift_clear")} style={{ cursor: "pointer" }} onClick={handleClearInst}>
                   INST
                 </span>
                 <span className="t8-key-sublabel" />
@@ -1436,6 +2676,7 @@ export default function App() {
           onLoadMixIn={loadMixInFile}
           onLoadPreset={handleLoadPreset}
           onOpenTutorial={() => {
+            if (howItWorks.active) howItWorks.exit();
             setMenuOpen(false);
             tutorial.openSelector();
           }}
@@ -1452,6 +2693,8 @@ export default function App() {
         enabled={tutorial.active}
         token={`${tutorial.stepIndex}-${tutorial.focus?.instruction ?? ""}-${selectedTrack}-${telemetry.playing}-${view3D}-${menuOpen}-${drawerTab}`}
       />
+
+      <HowItWorksPanel controller={howItWorks} />
 
       <TutorialSelector
         open={tutorial.phase === "select"}
