@@ -1,5 +1,16 @@
-import React from "react";
-import { TUTORIAL_LESSONS, TutorialStyleId } from "./lessons";
+import React, { useMemo, useState } from "react";
+import {
+  getDifficultyMeta,
+  getSongsForStyle,
+  NEXT_DIFFICULTY,
+  TUTORIAL_CLASSIC_SONG_RECIPES,
+  TUTORIAL_DIFFICULTIES,
+  TUTORIAL_MODERN_SONG_RECIPES,
+  TUTORIAL_STYLE_RECIPES,
+  TutorialDifficulty,
+  TutorialLessonId,
+  TutorialStyleId,
+} from "./lessons";
 import { TutorialArrow } from "./TutorialArrow";
 import { TutorialController } from "./useTutorial";
 
@@ -7,18 +18,40 @@ interface TutorialHudProps {
   tutorial: TutorialController;
   compact: boolean;
   onExplorePresets: () => void;
+  onUpgradeDifficulty?: () => void;
 }
 
-export const TutorialHud: React.FC<TutorialHudProps> = ({ tutorial, compact, onExplorePresets }) => {
+export const TutorialHud: React.FC<TutorialHudProps> = ({
+  tutorial,
+  compact,
+  onExplorePresets,
+  onUpgradeDifficulty,
+}) => {
   if (tutorial.phase === "complete") {
+    const activeDifficulty = tutorial.lesson?.difficulty ?? tutorial.difficulty;
+    const nextDiff = NEXT_DIFFICULTY[activeDifficulty];
+    const nextMeta = nextDiff ? getDifficultyMeta(nextDiff) : null;
+
     return (
       <div className="t8-tutorial-hud is-complete" role="status">
         <strong>¡Tu track está sonando!</strong>
+        {nextMeta && onUpgradeDifficulty && (
+          <button
+            type="button"
+            className={`t8-tutorial-hud-btn is-upgrade is-diff-${nextMeta.id}`}
+            data-tutorial-upgrade-difficulty={nextMeta.id}
+            onClick={onUpgradeDifficulty}
+          >
+            {compact
+              ? `Subir a ${nextMeta.label}`
+              : `Subir a ${nextMeta.label} (${nextMeta.stepCount} pasos)`}
+          </button>
+        )}
         <button type="button" className="t8-tutorial-hud-btn" onClick={tutorial.continuePlaying}>
           Seguir tocando lo que armé
         </button>
         <button type="button" className="t8-tutorial-hud-btn" onClick={tutorial.tryAnotherStyle}>
-          Probar otro estilo
+          Probar otro estilo / canción
         </button>
         <button
           type="button"
@@ -26,7 +59,7 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({ tutorial, compact, onE
           data-tutorial-explore-presets="true"
           onClick={onExplorePresets}
         >
-          Explorar los 8 presets
+          Explorar los presets
         </button>
       </div>
     );
@@ -34,8 +67,16 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({ tutorial, compact, onE
 
   if (!tutorial.step || !tutorial.lesson) return null;
 
+  const diffMeta = getDifficultyMeta(tutorial.lesson.difficulty);
+
   return (
     <div className={`t8-tutorial-hud ${tutorial.confirming ? "is-confirm" : ""}`} role="status">
+      <span
+        className={`t8-tutorial-diff-pill is-diff-${diffMeta.id}`}
+        data-tutorial-hud-difficulty={diffMeta.id}
+      >
+        {diffMeta.shortLabel}
+      </span>
       <span className="t8-tutorial-hud-step">
         {compact ? tutorial.step.title : `${tutorial.lesson.name} · ${tutorial.step.title}`}
       </span>
@@ -62,40 +103,174 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({ tutorial, compact, onE
 export { TutorialArrow };
 
 interface TutorialSelectorProps {
-  onPick: (id: TutorialStyleId) => void;
+  open: boolean;
+  difficulty: TutorialDifficulty;
+  onSelectDifficulty: (d: TutorialDifficulty) => void;
+  onSelect: (id: TutorialLessonId, difficulty: TutorialDifficulty) => void;
   onClose: () => void;
 }
 
-export const TutorialSelector: React.FC<TutorialSelectorProps> = ({ onPick, onClose }) => {
+export const TutorialSelector: React.FC<TutorialSelectorProps> = ({
+  open,
+  difficulty,
+  onSelectDifficulty,
+  onSelect,
+  onClose,
+}) => {
+  const [category, setCategory] = useState<"styles" | "modern" | "classic">("styles");
+
+  const styleNameById = useMemo(
+    () =>
+      new Map<TutorialStyleId, string>(
+        TUTORIAL_STYLE_RECIPES.map((recipe) => [recipe.id as TutorialStyleId, recipe.name])
+      ),
+    []
+  );
+
+  if (!open) return null;
+
+  const selectedDiffMeta = getDifficultyMeta(difficulty);
+  const activeSongs =
+    category === "modern" ? TUTORIAL_MODERN_SONG_RECIPES : TUTORIAL_CLASSIC_SONG_RECIPES;
+
   return (
     <div className="t8-tutorial-modal-root" role="dialog" aria-modal="true" aria-labelledby="t8-tutorial-style-title">
       <div className="t8-tutorial-modal t8-tutorial-selector">
         <div className="t8-tutorial-modal-head">
           <div className="t8-tutorial-modal-titles">
             <span className="t8-tutorial-modal-kicker">TUTORIAL · SYNTHESIS LAB</span>
-            <h2 id="t8-tutorial-style-title">¿Qué estilo quieres crear?</h2>
+            <h2 id="t8-tutorial-style-title">¿Qué estilo o canción quieres crear?</h2>
           </div>
           <button type="button" className="t8-desk-pill t8-tutorial-modal-close" onClick={onClose}>
             CLOSE
           </button>
         </div>
-        <div className="t8-tutorial-style-grid">
-          {TUTORIAL_LESSONS.map((lesson) => (
-            <button
-              key={lesson.id}
-              type="button"
-              className="t8-tutorial-style-card"
-              data-tutorial-style={lesson.id}
-              onClick={() => onPick(lesson.id)}
-            >
-              <span className="t8-tutorial-style-top">
-                <span className="t8-tutorial-style-name">{lesson.name}</span>
-                <span className="t8-tutorial-style-bpm">{lesson.bpm} BPM</span>
-              </span>
-              <span className="t8-tutorial-style-blurb">{lesson.blurb}</span>
-            </button>
-          ))}
+
+        <div className="t8-tutorial-diff-section">
+          <div className="t8-tutorial-diff-bar" role="group" aria-label="Nivel de dificultad">
+            {TUTORIAL_DIFFICULTIES.map((meta) => {
+              const selected = meta.id === difficulty;
+              return (
+                <button
+                  key={meta.id}
+                  type="button"
+                  className={`t8-tutorial-diff-btn is-diff-${meta.id} ${selected ? "is-selected" : ""}`}
+                  data-tutorial-difficulty={meta.id}
+                  aria-pressed={selected}
+                  onClick={() => onSelectDifficulty(meta.id)}
+                >
+                  <span className="t8-tutorial-diff-btn-top">
+                    <span className="t8-tutorial-diff-label">{meta.label}</span>
+                    <span className="t8-tutorial-diff-steps">{meta.stepCount} pasos</span>
+                  </span>
+                  <span className="t8-tutorial-diff-scope">{meta.scopeBadge}</span>
+                </button>
+              );
+            })}
+          </div>
+          <p className={`t8-tutorial-diff-summary is-diff-${selectedDiffMeta.id}`}>
+            {selectedDiffMeta.summary}
+          </p>
         </div>
+
+        <div className="t8-tutorial-tabs" role="tablist" aria-label="Categoría de tutorial">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={category === "styles"}
+            className={`t8-tutorial-tab is-styles ${category === "styles" ? "is-active" : ""}`}
+            data-tutorial-tab="styles"
+            onClick={() => setCategory("styles")}
+          >
+            Estilos ({TUTORIAL_STYLE_RECIPES.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={category === "modern"}
+            className={`t8-tutorial-tab is-modern ${category === "modern" ? "is-active" : ""}`}
+            data-tutorial-tab="modern"
+            onClick={() => setCategory("modern")}
+          >
+            DJs Actuales ({TUTORIAL_MODERN_SONG_RECIPES.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={category === "classic"}
+            className={`t8-tutorial-tab is-classic ${category === "classic" ? "is-active" : ""}`}
+            data-tutorial-tab="classic"
+            onClick={() => setCategory("classic")}
+          >
+            Clásicos ({TUTORIAL_CLASSIC_SONG_RECIPES.length})
+          </button>
+        </div>
+
+        {category === "styles" ? (
+          <div className="t8-tutorial-style-grid" role="tabpanel">
+            {TUTORIAL_STYLE_RECIPES.map((recipe) => {
+              const { modern, classic } = getSongsForStyle(recipe.id as TutorialStyleId);
+              const modernArtist = modern?.artist?.split(" (")[0] ?? modern?.name;
+              return (
+                <button
+                  key={recipe.id}
+                  type="button"
+                  className="t8-tutorial-style-card"
+                  data-tutorial-style={recipe.id}
+                  onClick={() => onSelect(recipe.id, difficulty)}
+                >
+                  <span className="t8-tutorial-style-top">
+                    <span className="t8-tutorial-style-name">{recipe.name}</span>
+                    <span className="t8-tutorial-style-bpm">{recipe.bpm} BPM</span>
+                  </span>
+                  <span className="t8-tutorial-style-blurb">{recipe.blurb}</span>
+                  {(modern || classic) && (
+                    <span className="t8-tutorial-style-hints">
+                      {modern && (
+                        <span className="t8-tutorial-style-hint is-modern">
+                          DJ · {modernArtist}
+                        </span>
+                      )}
+                      {classic && (
+                        <span className="t8-tutorial-style-hint is-classic">
+                          ♪ {classic.name}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="t8-tutorial-style-grid" role="tabpanel">
+            {activeSongs.map((recipe) => {
+              const styleName = styleNameById.get(recipe.styleId) ?? recipe.styleId;
+              const eraClass = recipe.era === "modern" ? "is-era-modern" : "is-era-classic";
+              return (
+                <button
+                  key={recipe.id}
+                  type="button"
+                  className={`t8-tutorial-style-card is-song ${eraClass}`}
+                  data-tutorial-song={recipe.id}
+                  onClick={() => onSelect(recipe.id, difficulty)}
+                >
+                  <span className="t8-tutorial-style-top">
+                    <span className="t8-tutorial-style-name">{recipe.name}</span>
+                    <span className="t8-tutorial-style-bpm">{recipe.bpm} BPM</span>
+                  </span>
+                  <span className="t8-tutorial-song-meta">
+                    {recipe.artist && (
+                      <span className="t8-tutorial-song-artist">{recipe.artist}</span>
+                    )}
+                    <span className="t8-tutorial-song-style-badge">{styleName}</span>
+                  </span>
+                  <span className="t8-tutorial-style-blurb">{recipe.blurb}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

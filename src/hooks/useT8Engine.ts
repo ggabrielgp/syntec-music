@@ -11,6 +11,7 @@ import {
   PatternBank,
   quantizeBpm,
   shiftPatternScope,
+  shiftTrackSteps,
   TelemetrySnapshot,
   trackIndex,
 } from "../types/t8";
@@ -94,6 +95,9 @@ function applyOptimistic(bank: PatternBank, cmd: EngineCommand): PatternBank {
     case "shift_pattern":
       nextPatterns[active] = shiftPatternScope(cur, cmd.scope, cmd.steps);
       return { ...bank, patterns: nextPatterns };
+    case "shift_track_steps":
+      nextPatterns[active] = shiftTrackSteps(cur, cmd.track ?? "BASS", cmd.steps);
+      return { ...bank, patterns: nextPatterns };
     case "copy_pattern":
       if (cmd.dest >= 0 && cmd.dest < nextPatterns.length) {
         nextPatterns[cmd.dest] = clonePatternScope(cur, nextPatterns[cmd.dest], cmd.scope);
@@ -132,6 +136,14 @@ function applyOptimistic(bank: PatternBank, cmd: EngineCommand): PatternBank {
         r === idx ? row.map((s, si) => (si === cmd.step ? { ...cmd.value } : s)) : row
       );
       nextPatterns[active] = { ...cur, drum_steps: nextDrumSteps };
+      return { ...bank, patterns: nextPatterns };
+    }
+    case "set_rhythm_accent_step": {
+      if (cmd.step < 0 || cmd.step >= 32) return bank;
+      const nextAccents = Array.from({ length: 32 }, (_, i) =>
+        i === cmd.step ? cmd.accent : Boolean(cur.rhythm_accent_steps?.[i])
+      );
+      nextPatterns[active] = { ...cur, rhythm_accent_steps: nextAccents };
       return { ...bank, patterns: nextPatterns };
     }
     case "set_bass_step": {

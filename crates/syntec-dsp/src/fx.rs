@@ -18,6 +18,19 @@ pub struct FxInput {
     pub drum_r: [f32; 6],
 }
 
+/// Official Roland T-8 two-phase `SC` (1–100, normalized `0.0..=1.0`) curve:
+/// - Phase 1 (`0.0..=0.5`, SC 1–50): ramps effective duck/gate depth `0.0..=1.0`, sustain = `0.0`.
+/// - Phase 2 (`0.5..=1.0`, SC 51–100): holds effective depth at `1.0`, ramps sustain/hold `0.0..=1.0`.
+#[inline]
+pub fn sidechain_curve(raw_depth: f32) -> (f32, f32) {
+    let d = raw_depth.clamp(0.0, 1.0);
+    if d <= 0.5 {
+        (d * 2.0, 0.0)
+    } else {
+        (1.0, (d - 0.5) * 2.0)
+    }
+}
+
 #[inline]
 fn apply_sdg(sample: f32, env: f32, dg: f32) -> f32 {
     let dg = dg.clamp(-1.0, 1.0);
@@ -118,8 +131,9 @@ impl AllpassFilter {
 /// All buffers are pre-allocated in `new`; `process_frame` performs zero heap allocations.
 pub struct FxBus {
     sample_rate: f32,
-    // Sidechain envelope follower
+    // Sidechain envelope follower + Phase-2 sustain/hold counter
     sc_env: f32,
+    sc_hold_samples: u32,
     // Overdrive one-pole tone filter states
     od_lp_l: f32,
     od_lp_r: f32,
@@ -150,6 +164,7 @@ impl FxBus {
         Self {
             sample_rate: sr,
             sc_env: 0.0,
+            sc_hold_samples: 0,
             od_lp_l: 0.0,
             od_lp_r: 0.0,
             delay_l: vec![0.0; max_delay_samples],
@@ -166,6 +181,7 @@ impl FxBus {
 
     pub fn reset(&mut self) {
         self.sc_env = 0.0;
+        self.sc_hold_samples = 0;
         self.od_lp_l = 0.0;
         self.od_lp_r = 0.0;
         self.delay_l.fill(0.0);
@@ -192,30 +208,37 @@ impl FxBus {
 
     pub fn process_frame(&mut self, input: FxInput, fx: &FxParams, bpm: f32) -> FxOutput {
         // 1. Sidechain envelope follower keyed from selected rhythm source (`SŹSr`)
+        // Two-phase SC 1–100 curve: 0.0..=0.5 ramps depth 0..1; 0.5..=1.0 holds depth=1 & extends sustain/hold.
+        let (sc_eff_depth, sc_sustain) = sidechain_curve(fx.sidechain_depth);
+        let eighth_s = 60.0 / bpm.clamp(40.0, 300.0) / 2.0;
+        let ratio = fx.sidechain_time_ratio.clamp(0.5, 2.0);
         let key = input.sidechain_key.clamp(0.0, 1.0);
         if key > self.sc_env {
             let atk = 1.0 - (-1.0 / (0.002 * self.sample_rate)).exp();
             self.sc_env += (key - self.sc_env) * atk;
+            if sc_sustain > 1e-4 && key > 0.05 {
+                let hold_s = (sc_sustain * eighth_s * ratio * 0.45).clamp(0.0, 0.5);
+                self.sc_hold_samples = (hold_s * self.sample_rate).round() as u32;
+            }
+        } else if self.sc_hold_samples > 0 {
+            self.sc_hold_samples -= 1;
         } else {
             // Official T-8 `S.ti`: 1.0 = eighth-note length at the current tempo.
-            let eighth_s = 60.0 / bpm.clamp(40.0, 300.0) / 2.0;
-            let ratio = fx.sidechain_time_ratio.clamp(0.5, 2.0);
             let rel_s = (eighth_s * ratio * (0.55 + fx.sidechain_release.clamp(0.0, 1.0) * 0.7))
                 .clamp(0.02, 1.4);
             let rel = (-1.0 / (rel_s * self.sample_rate)).exp();
             self.sc_env = key + (self.sc_env - key) * rel;
         }
-        let sc_depth = fx.sidechain_depth.clamp(0.0, 1.0);
-        // Global SC depth scales destination `S.dG`. Destination OFF (0) stays off.
+        // Global SC effective depth scales destination `S.dG`. Destination OFF (0) stays off.
         let bass_dg = if fx.sidechain_dg_bass.abs() > 1e-4 {
-            fx.sidechain_dg_bass.signum() * fx.sidechain_dg_bass.abs().max(sc_depth)
+            fx.sidechain_dg_bass.signum() * sc_eff_depth
         } else {
             0.0
         };
         let mix_dg = if fx.sidechain_dg_mix_in.abs() > 1e-4 {
-            fx.sidechain_dg_mix_in.signum() * fx.sidechain_dg_mix_in.abs().max(sc_depth)
+            fx.sidechain_dg_mix_in.signum() * sc_eff_depth
         } else if fx.mix_in_sidechain {
-            sc_depth
+            sc_eff_depth
         } else {
             0.0
         };
@@ -572,6 +595,61 @@ mod tests {
         assert!(
             e_hi > e_lo * 1.05,
             "d.rSE=127 should feed more delay energy into reverb ({e_hi} vs {e_lo})"
+        );
+    }
+
+    #[test]
+    fn two_phase_sidechain_curve_ramps_depth_then_extends_sustain() {
+        let sr = 48_000.0;
+        let run_sc = |depth: f32| -> (f32, f32) {
+            let mut bus = FxBus::new(sr);
+            let mut fx = FxParams::default();
+            fx.overdrive_drive = 0.0;
+            fx.delay_level = 0.0;
+            fx.reverb_level = 0.0;
+            fx.sidechain_depth = depth;
+            fx.sidechain_release = 0.2;
+            fx.master_volume = 1.0;
+
+            let mut min_gain = 1.0_f32;
+            for _ in 0..400 {
+                let out = bus.process_frame(
+                    FxInput { bass: 0.6, sidechain_key: 1.0, ..Default::default() },
+                    &fx,
+                    120.0,
+                );
+                min_gain = min_gain.min(out.sidechain_gain);
+            }
+            // Measure gain 100ms (4800 samples) after kick key drops
+            let mut gain_at_100ms = 1.0_f32;
+            for _ in 0..4_800 {
+                gain_at_100ms = bus.process_frame(
+                    FxInput { bass: 0.6, sidechain_key: 0.0, ..Default::default() },
+                    &fx,
+                    120.0,
+                ).sidechain_gain;
+            }
+            (min_gain, gain_at_100ms)
+        };
+
+        let (min_0, _) = run_sc(0.0);
+        let (min_25, _) = run_sc(0.25);
+        let (min_50, rel_50) = run_sc(0.5);
+        let (min_100, rel_100) = run_sc(1.0);
+
+        assert!((min_0 - 1.0).abs() < 0.01, "SC=0 should not duck, got {min_0}");
+        assert!(
+            min_25 < min_0 - 0.25 && min_50 < min_25 - 0.25,
+            "Phase 1 (0.0..=0.5) must ramp depth 0..1: min_0={min_0}, min_25={min_25}, min_50={min_50}"
+        );
+        assert!(min_50 < 0.15, "SC=50 (0.5) should reach full duck depth, got {min_50}");
+        assert!(
+            (min_100 - min_50).abs() < 0.02,
+            "Phase 2 (0.5..=1.0) must hold peak depth at 1.0: min_50={min_50}, min_100={min_100}"
+        );
+        assert!(
+            rel_100 < rel_50 - 0.15,
+            "Phase 2 (SC=100) must hold/sustain ducking noticeably longer than SC=50: rel_50={rel_50}, rel_100={rel_100}"
         );
     }
 }

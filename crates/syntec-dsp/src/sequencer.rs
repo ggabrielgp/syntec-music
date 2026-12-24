@@ -276,6 +276,11 @@ impl Sequencer {
         );
 
         let master_prob = pattern.fx.master_probability;
+        let global_accent = pattern
+            .rhythm_accent_steps
+            .get(self.rhythm_step)
+            .copied()
+            .unwrap_or(false);
         for track in DrumTrack::ALL {
             let idx = track.index();
             self.sub_steps[idx].clear();
@@ -283,11 +288,12 @@ impl Sequencer {
             let eff_prob = Self::effective_prob(st.probability, master_prob);
             if st.active && self.rng.passes(eff_prob) {
                 let sub_prob = Self::effective_prob(st.sub_step_probability, master_prob);
+                let effective_accent = st.accent || global_accent;
                 self.sub_steps[idx].schedule(
                     st.sub_step,
                     self.rhythm_step_len,
                     st.velocity,
-                    st.accent,
+                    effective_accent,
                     sub_prob,
                     &mut self.rng,
                 );
@@ -757,5 +763,45 @@ mod tests {
         assert_eq!(transpose_bass_note(96, 0), 96);
         assert_eq!(transpose_bass_note(12, -12), 12);
         assert_eq!(transpose_bass_note(96, 12), 96);
+    }
+
+    #[test]
+    fn global_rhythm_accent_steps_triggers_drum_with_accent_and_preserves_per_track_accent() {
+        let sr = 48_000.0;
+        let mut pat = default_pat();
+        // Step 0: global rhythm accent ON, per-track accent OFF -> accented
+        pat.drum_steps[DrumTrack::Bd.index()][0].active = true;
+        pat.drum_steps[DrumTrack::Bd.index()][0].accent = false;
+        pat.rhythm_accent_steps[0] = true;
+
+        // Step 1: global rhythm accent OFF, per-track accent ON -> accented (backwards compat)
+        pat.drum_steps[DrumTrack::Sd.index()][1].active = true;
+        pat.drum_steps[DrumTrack::Sd.index()][1].accent = true;
+        pat.rhythm_accent_steps[1] = false;
+
+        // Step 2: both OFF -> unaccented
+        pat.drum_steps[DrumTrack::Ch.index()][2].active = true;
+        pat.drum_steps[DrumTrack::Ch.index()][2].accent = false;
+        pat.rhythm_accent_steps[2] = false;
+
+        let mut seq = Sequencer::new();
+        let mut bd_accent = None;
+        let mut sd_accent = None;
+        let mut ch_accent = None;
+        for _ in 0..(3 * 6_000) {
+            let ev = seq.advance_sample(&pat, &pat, sr);
+            if let Some((_, acc)) = ev.drum_triggers[DrumTrack::Bd.index()] {
+                bd_accent = Some(acc);
+            }
+            if let Some((_, acc)) = ev.drum_triggers[DrumTrack::Sd.index()] {
+                sd_accent = Some(acc);
+            }
+            if let Some((_, acc)) = ev.drum_triggers[DrumTrack::Ch.index()] {
+                ch_accent = Some(acc);
+            }
+        }
+        assert_eq!(bd_accent, Some(true), "global rhythm_accent_steps[0] must accent BD");
+        assert_eq!(sd_accent, Some(true), "per-track step.accent must remain backwards-compatible");
+        assert_eq!(ch_accent, Some(false), "unaccented step must trigger without accent");
     }
 }

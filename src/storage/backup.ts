@@ -315,6 +315,14 @@ function parsePattern(value: unknown, path: string): Pattern {
     parseMotionStep(step, `${path}.motion_steps[${s}]`)
   );
 
+  const rhythmAccentSource =
+    value.rhythm_accent_steps ?? Array.from({ length: STEP_COUNT }, () => false);
+  const rhythm_accent_steps = readArray(
+    rhythmAccentSource,
+    `${path}.rhythm_accent_steps`,
+    STEP_COUNT
+  ).map((flag, s) => readBoolean(flag, `${path}.rhythm_accent_steps[${s}]`));
+
   return {
     name: readString(value.name, `${path}.name`),
     bpm: Math.round(readClampedNumber(value.bpm, `${path}.bpm`, 40, 300) * 10) / 10,
@@ -324,6 +332,7 @@ function parsePattern(value: unknown, path: string): Pattern {
     fill_pattern: parseFillPattern(value.fill_pattern, `${path}.fill_pattern`),
     motion_enabled: readBoolean(value.motion_enabled ?? true, `${path}.motion_enabled`),
     motion_steps,
+    rhythm_accent_steps,
     drum_steps,
     bass_steps,
     kit: parseKit(value.kit, `${path}.kit`),

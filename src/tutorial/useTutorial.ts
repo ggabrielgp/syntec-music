@@ -1,22 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BassParams,
+  DrumTrack,
+  DrumVoiceParams,
   EngineCommand,
   FxParams,
   Pattern,
   SelectedTrack,
+  trackIndex,
 } from "../types/t8";
 import {
   bassStepValue,
   createTutorialCanvas,
   drumStepValue,
   getLesson,
+  NEXT_DIFFICULTY,
   readKnobValue,
+  readShaperBaseline,
+  ShaperBaseline,
   targetMatches,
+  TutorialDifficulty,
   TutorialKnobId,
   TutorialLesson,
+  TutorialLessonId,
+  TutorialShaperId,
   TutorialStep,
-  TutorialStyleId,
   TutorialTarget,
 } from "./lessons";
 import { resolveTutorialFocus, sameTarget, TutorialFocus } from "./focus";
@@ -38,9 +46,15 @@ interface UseTutorialArgs {
   replacePattern: (index: number, pattern: Pattern) => void;
   onSelectTrack: (track: SelectedTrack) => void;
   onPrepareDeck: () => void;
+  onOpenDrawerTab?: (tab: "shapers") => void;
 }
 
 const CONFIRM_MS = 520;
+const BD_MODEL_SHAPERS: readonly TutorialShaperId[] = [
+  "bd_model_909",
+  "bd_model_808",
+  "bd_model_606",
+];
 
 function clonePattern(pattern: Pattern): Pattern {
   return structuredClone(pattern);
@@ -55,19 +69,25 @@ export function useTutorial({
   replacePattern,
   onSelectTrack,
   onPrepareDeck,
+  onOpenDrawerTab,
 }: UseTutorialArgs) {
   const [phase, setPhase] = useState<TutorialPhase>("idle");
-  const [styleId, setStyleId] = useState<TutorialStyleId | null>(null);
+  const [lessonId, setLessonId] = useState<TutorialLessonId | null>(null);
+  const [difficulty, setDifficulty] = useState<TutorialDifficulty>("medio");
   const [stepIndex, setStepIndex] = useState(0);
   const snapshotRef = useRef<TutorialSnapshot | null>(null);
   const knobBaselineRef = useRef<Partial<Record<TutorialKnobId, number>>>({});
+  const shaperBaselineRef = useRef<ShaperBaseline | undefined>(undefined);
   const confirmTimerRef = useRef<number | null>(null);
   const advancingRef = useRef(false);
   const resumePhaseRef = useRef<TutorialPhase>("idle");
   const patternRef = useRef(pattern);
   patternRef.current = pattern;
 
-  const lesson: TutorialLesson | null = styleId ? getLesson(styleId) : null;
+  const lesson: TutorialLesson | null = useMemo(
+    () => (lessonId ? getLesson(lessonId, difficulty) : null),
+    [lessonId, difficulty]
+  );
   const step: TutorialStep | null = lesson?.steps[stepIndex] ?? null;
   const active = phase === "running" || phase === "confirm";
 
@@ -78,13 +98,31 @@ export function useTutorial({
     }
   };
 
-  const captureKnobBaseline = useCallback((nextStep: TutorialStep | null, source: Pattern) => {
+  const captureBaselines = useCallback((nextStep: TutorialStep | null, source: Pattern) => {
     const baseline: Partial<Record<TutorialKnobId, number>> = {};
     for (const goal of nextStep?.knobGoals ?? []) {
       baseline[goal.knob] = readKnobValue(source, goal.knob);
     }
     knobBaselineRef.current = baseline;
+    shaperBaselineRef.current = readShaperBaseline(source);
   }, []);
+
+  const enterStepEffects = useCallback(
+    (nextStep: TutorialStep | null) => {
+      if (!nextStep) return;
+      if (nextStep.knobGoals?.length && nextStep.apply.selectTrack) {
+        onSelectTrack(nextStep.apply.selectTrack);
+      } else if (
+        nextStep.shaperTargets?.some((shaper) => BD_MODEL_SHAPERS.includes(shaper))
+      ) {
+        onSelectTrack("BD");
+      }
+      if (nextStep.openDrawerTab) {
+        onOpenDrawerTab?.(nextStep.openDrawerTab);
+      }
+    },
+    [onOpenDrawerTab, onSelectTrack]
+  );
 
   const finishLesson = useCallback(() => {
     clearConfirmTimer();
@@ -100,12 +138,14 @@ export function useTutorial({
         finishLesson();
         return;
       }
+      const nextStep = lesson.steps[nextIndex];
       advancingRef.current = false;
       setStepIndex(nextIndex);
       setPhase("running");
-      captureKnobBaseline(lesson.steps[nextIndex], source);
+      captureBaselines(nextStep, source);
+      enterStepEffects(nextStep);
     },
-    [captureKnobBaseline, finishLesson, lesson]
+    [captureBaselines, enterStepEffects, finishLesson, lesson]
   );
 
   const beginConfirmThenAdvance = useCallback(() => {
@@ -129,8 +169,12 @@ export function useTutorial({
   }, []);
 
   const startLesson = useCallback(
-    (id: TutorialStyleId) => {
-      const nextLesson = getLesson(id);
+    (id: TutorialLessonId, nextDifficulty?: TutorialDifficulty) => {
+      const effectiveDifficulty = nextDifficulty ?? difficulty;
+      if (nextDifficulty !== undefined) {
+        setDifficulty(nextDifficulty);
+      }
+      const nextLesson = getLesson(id, effectiveDifficulty);
       if (!snapshotRef.current) {
         snapshotRef.current = {
           patternIndex,
@@ -143,15 +187,32 @@ export function useTutorial({
       sendCommand({ type: "set_bpm", bpm: nextLesson.bpm });
       onPrepareDeck();
       onSelectTrack("BD");
-      setStyleId(id);
+      setLessonId(id);
       setStepIndex(0);
       resumePhaseRef.current = "running";
       setPhase("running");
       advancingRef.current = false;
-      captureKnobBaseline(nextLesson.steps[0], canvas);
+      captureBaselines(nextLesson.steps[0], canvas);
+      enterStepEffects(nextLesson.steps[0]);
     },
-    [captureKnobBaseline, onPrepareDeck, onSelectTrack, pattern, patternIndex, replacePattern, sendCommand]
+    [
+      captureBaselines,
+      difficulty,
+      enterStepEffects,
+      onPrepareDeck,
+      onSelectTrack,
+      pattern,
+      patternIndex,
+      replacePattern,
+      sendCommand,
+    ]
   );
+
+  const upgradeDifficulty = useCallback(() => {
+    const next = NEXT_DIFFICULTY[difficulty];
+    if (!next || !lessonId) return;
+    startLesson(lessonId, next);
+  }, [difficulty, lessonId, startLesson]);
 
   const applyStepMutations = useCallback(
     (current: TutorialStep) => {
@@ -177,6 +238,20 @@ export function useTutorial({
           value: bassStepValue(hit),
         });
       }
+      if (current.apply.drums) {
+        for (const [track, patch] of Object.entries(current.apply.drums) as [
+          DrumTrack,
+          Partial<DrumVoiceParams> | undefined,
+        ][]) {
+          if (!patch) continue;
+          const currentVoice = live.kit.voices[trackIndex(track)];
+          sendCommand({
+            type: "set_drum_voice",
+            track,
+            params: { ...currentVoice, ...patch },
+          });
+        }
+      }
       if (current.apply.bass) {
         const nextBass: BassParams = { ...live.bass, ...current.apply.bass };
         sendCommand({ type: "set_bass_params", params: nextBass });
@@ -184,6 +259,9 @@ export function useTutorial({
       if (current.apply.fx) {
         const nextFx: FxParams = { ...live.fx, ...current.apply.fx };
         sendCommand({ type: "set_fx_params", params: nextFx });
+      }
+      if (current.apply.shuffle !== undefined) {
+        sendCommand({ type: "set_shuffle", shuffle: current.apply.shuffle });
       }
     },
     [onSelectTrack, playing, sendCommand]
@@ -219,7 +297,8 @@ export function useTutorial({
     }
     snapshotRef.current = null;
     knobBaselineRef.current = {};
-    setStyleId(null);
+    shaperBaselineRef.current = undefined;
+    setLessonId(null);
     setStepIndex(0);
     setPhase("idle");
     advancingRef.current = false;
@@ -228,7 +307,8 @@ export function useTutorial({
   const keepWork = useCallback(() => {
     snapshotRef.current = null;
     knobBaselineRef.current = {};
-    setStyleId(null);
+    shaperBaselineRef.current = undefined;
+    setLessonId(null);
     setStepIndex(0);
     setPhase("idle");
     advancingRef.current = false;
@@ -238,9 +318,10 @@ export function useTutorial({
     clearConfirmTimer();
     snapshotRef.current = null;
     knobBaselineRef.current = {};
+    shaperBaselineRef.current = undefined;
     resumePhaseRef.current = "idle";
     advancingRef.current = false;
-    setStyleId(null);
+    setLessonId(null);
     setStepIndex(0);
     setPhase("idle");
   }, []);
@@ -257,7 +338,7 @@ export function useTutorial({
     };
     resumePhaseRef.current = "complete";
     setPhase("select");
-  }, []);
+  }, [pattern, patternIndex]);
 
   const closeSelector = useCallback(() => {
     const resume = resumePhaseRef.current;
@@ -279,6 +360,7 @@ export function useTutorial({
       playing,
       selectedTrack,
       knobBaseline: knobBaselineRef.current,
+      shaperBaseline: shaperBaselineRef.current,
     });
     if (done) beginConfirmThenAdvance();
   }, [beginConfirmThenAdvance, pattern, phase, playing, selectedTrack, step]);
@@ -291,7 +373,13 @@ export function useTutorial({
       : null;
 
   const isTarget = useCallback(
-    (query: { play?: boolean; track?: SelectedTrack; step?: number; knob?: TutorialKnobId }) => {
+    (query: {
+      play?: boolean;
+      track?: SelectedTrack;
+      step?: number;
+      knob?: TutorialKnobId;
+      shaper?: TutorialShaperId;
+    }) => {
       if (!focus) return false;
       return focus.targets.some((target) => targetMatches(target, query));
     },
@@ -299,7 +387,13 @@ export function useTutorial({
   );
 
   const isArrowTarget = useCallback(
-    (query: { play?: boolean; track?: SelectedTrack; step?: number; knob?: TutorialKnobId }) => {
+    (query: {
+      play?: boolean;
+      track?: SelectedTrack;
+      step?: number;
+      knob?: TutorialKnobId;
+      shaper?: TutorialShaperId;
+    }) => {
       if (!focus?.arrow) return false;
       const probe: TutorialTarget | null = query.play
         ? { kind: "play" }
@@ -309,6 +403,8 @@ export function useTutorial({
         ? { kind: "step", step: query.step }
         : query.knob
         ? { kind: "knob", knob: query.knob }
+        : query.shaper
+        ? { kind: "shaper", shaper: query.shaper }
         : null;
       return sameTarget(focus.arrow, probe);
     },
@@ -321,6 +417,9 @@ export function useTutorial({
     () => ({
       phase,
       lesson,
+      difficulty,
+      setDifficulty,
+      upgradeDifficulty,
       step,
       stepIndex,
       active,
@@ -348,6 +447,7 @@ export function useTutorial({
       applyCurrentStep,
       closeSelector,
       continuePlaying,
+      difficulty,
       hudVisible,
       isArrowTarget,
       isTarget,
@@ -363,6 +463,7 @@ export function useTutorial({
       step,
       stepIndex,
       tryAnotherStyle,
+      upgradeDifficulty,
     ]
   );
 }

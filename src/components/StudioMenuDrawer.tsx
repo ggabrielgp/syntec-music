@@ -24,6 +24,7 @@ import {
   trackIndex,
 } from "../types/t8";
 import { T8_PRESETS, T8Preset } from "../presets/t8Presets";
+import { TutorialShaperId } from "../tutorial/lessons";
 import { BackupResetSection } from "./BackupResetSection";
 
 export type DrawerTab = "MIXER" | "STEP" | "SOUND" | "SONG" | "PRESETS";
@@ -52,6 +53,8 @@ interface StudioMenuDrawerProps {
   onRestoreBank: (bank: PatternBank) => void;
   onFactoryReset: () => void;
   onBeforeBackupMutate: () => void;
+  isShaperTarget?: (id: TutorialShaperId) => boolean;
+  isShaperArrowTarget?: (id: TutorialShaperId) => boolean;
   onClose: () => void;
 }
 
@@ -104,8 +107,17 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
   onRestoreBank,
   onFactoryReset,
   onBeforeBackupMutate,
+  isShaperTarget,
+  isShaperArrowTarget,
   onClose,
 }) => {
+  const [presetFilter, setPresetFilter] = React.useState<
+    "all" | "style" | "classic" | "modern"
+  >("all");
+  const shaperAttr = (id: TutorialShaperId, allowArrow = true) => ({
+    ...(isShaperTarget?.(id) ? ({ "data-tutorial-target": "active" } as const) : {}),
+    ...(allowArrow && isShaperArrowTarget?.(id) ? ({ "data-tutorial-arrow": "true" } as const) : {}),
+  });
   const isBass = selectedTrack === "BASS";
   const activeDrumTrack: DrumTrack = isBass ? "BD" : selectedTrack;
   const activeDrumParams = pattern.kit.voices[trackIndex(activeDrumTrack)];
@@ -172,26 +184,115 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
         onBeforeMutate={onBeforeBackupMutate}
       />
 
-      {tab === "PRESETS" && (
-        <div className="t8-preset-grid">
-          {T8_PRESETS.map((preset) => {
-            const loaded = pattern.name === preset.pattern.name;
-            return (
+      {tab === "PRESETS" && (() => {
+        const stylePresets = T8_PRESETS.filter((preset) => preset.category !== "song");
+        const classicSongPresets = T8_PRESETS.filter(
+          (preset) => preset.category === "song" && preset.era === "classic"
+        );
+        const modernSongPresets = T8_PRESETS.filter(
+          (preset) => preset.category === "song" && preset.era === "modern"
+        );
+        const renderPresetCard = (preset: T8Preset) => {
+          const loaded = pattern.name === preset.pattern.name;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              className={`t8-preset-card ${preset.category === "song" ? "is-song" : ""} ${
+                preset.era ? `is-${preset.era}` : ""
+              } ${loaded ? "is-loaded" : ""}`}
+              onClick={() => onLoadPreset(preset)}
+              title={`Cargar ${preset.name}${
+                preset.artist ? ` — ${preset.artist}` : ""
+              } (${preset.bpm} BPM) en el patrón activo`}
+            >
+              <span className="t8-preset-style">{preset.style}</span>
+              <span className="t8-preset-name">{preset.name}</span>
+              {preset.artist && (
+                <span className="t8-preset-artist" style={{ fontSize: 11, color: "#c2cbd8" }}>
+                  {preset.artist}
+                </span>
+              )}
+              <span className="t8-preset-bpm">{preset.bpm.toFixed(0)} BPM</span>
+              <span className="t8-preset-blurb">{preset.blurb}</span>
+            </button>
+          );
+        };
+
+        return (
+          <div
+            className="t8-presets-groups"
+            style={{ display: "flex", flexDirection: "column", gap: 12 }}
+          >
+            <div className="t8-presets-filter" role="tablist" aria-label="Filtrar presets">
               <button
-                key={preset.id}
-                className={`t8-preset-card ${loaded ? "is-loaded" : ""}`}
-                onClick={() => onLoadPreset(preset)}
-                title={`Cargar ${preset.name} (${preset.bpm} BPM) en el patrón activo`}
+                type="button"
+                className={`t8-presets-filter-btn ${presetFilter === "all" ? "is-on" : ""}`}
+                onClick={() => setPresetFilter("all")}
               >
-                <span className="t8-preset-style">{preset.style}</span>
-                <span className="t8-preset-name">{preset.name}</span>
-                <span className="t8-preset-bpm">{preset.bpm.toFixed(0)} BPM</span>
-                <span className="t8-preset-blurb">{preset.blurb}</span>
+                Todos ({T8_PRESETS.length})
               </button>
-            );
-          })}
-        </div>
-      )}
+              <button
+                type="button"
+                className={`t8-presets-filter-btn ${presetFilter === "style" ? "is-on" : ""}`}
+                onClick={() => setPresetFilter("style")}
+              >
+                Estilos ({stylePresets.length})
+              </button>
+              <button
+                type="button"
+                className={`t8-presets-filter-btn ${presetFilter === "classic" ? "is-on" : ""}`}
+                onClick={() => setPresetFilter("classic")}
+              >
+                Clásicos ({classicSongPresets.length})
+              </button>
+              <button
+                type="button"
+                className={`t8-presets-filter-btn ${presetFilter === "modern" ? "is-on" : ""}`}
+                onClick={() => setPresetFilter("modern")}
+              >
+                DJs Actuales ({modernSongPresets.length})
+              </button>
+            </div>
+
+            {(presetFilter === "all" || presetFilter === "style") && (
+              <div
+                className="t8-presets-group"
+                style={{ display: "flex", flexDirection: "column", gap: 6 }}
+              >
+                <span className="t8-drawer-tag t8-presets-group-title">
+                  Estilos ({stylePresets.length})
+                </span>
+                <div className="t8-preset-grid">{stylePresets.map(renderPresetCard)}</div>
+              </div>
+            )}
+
+            {(presetFilter === "all" || presetFilter === "classic") && (
+              <div
+                className="t8-presets-group"
+                style={{ display: "flex", flexDirection: "column", gap: 6 }}
+              >
+                <span className="t8-drawer-tag t8-presets-group-title">
+                  Canciones · Clásicos ({classicSongPresets.length})
+                </span>
+                <div className="t8-preset-grid">{classicSongPresets.map(renderPresetCard)}</div>
+              </div>
+            )}
+
+            {(presetFilter === "all" || presetFilter === "modern") && (
+              <div
+                className="t8-presets-group"
+                style={{ display: "flex", flexDirection: "column", gap: 6 }}
+              >
+                <span className="t8-drawer-tag t8-presets-group-title">
+                  Canciones · DJs Actuales ({modernSongPresets.length})
+                </span>
+                <div className="t8-preset-grid">{modernSongPresets.map(renderPresetCard)}</div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* ============================================================
           TAB 1: 7-TRACK MULTI-TRACK MATRIX + CHANNEL MIXER CONSOLE
@@ -786,7 +887,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
           <div className="t8-drawer-row">
             <div className="t8-drawer-section">
               <span className="t8-drawer-tag">BD / SD / TOM / HC SHAPERS</span>
-              <label className="t8-mini-slider">
+              <label className="t8-mini-slider" {...shaperAttr("shaper_character", true)}>
                 BD AtK {Math.round(bdParams.attack * 255)}
                 <input
                   type="range"
@@ -796,7 +897,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   onChange={(e) => updateDrumVoice("BD", { attack: Number(e.target.value) / 255 })}
                 />
               </label>
-              <label className="t8-mini-slider">
+              <label className="t8-mini-slider" {...shaperAttr("shaper_character", false)}>
                 SD SnPy {Math.round(sdParams.snappy * 255)}
                 <input
                   type="range"
@@ -806,7 +907,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   onChange={(e) => updateDrumVoice("SD", { snappy: Number(e.target.value) / 255 })}
                 />
               </label>
-              <label className="t8-mini-slider">
+              <label className="t8-mini-slider" {...shaperAttr("shaper_character", false)}>
                 TOM CoLr {Math.round(tomParams.color * 100)}
                 <input
                   type="range"
@@ -816,7 +917,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   onChange={(e) => updateDrumVoice("TOM", { color: Number(e.target.value) / 100 })}
                 />
               </label>
-              <label className="t8-mini-slider">
+              <label className="t8-mini-slider" {...shaperAttr("shaper_character", false)}>
                 HC CoLr {Math.round(hcParams.color * 100)}
                 <input
                   type="range"
@@ -827,7 +928,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                 />
               </label>
               <label className="t8-mini-slider">
-                r.ACC {pattern.kit.rhythm_accent ?? 180}
+                r.ACC {(pattern.kit.rhythm_accent ?? 180) === 0 ? "OFF" : pattern.kit.rhythm_accent ?? 180}
                 <input
                   type="range"
                   min={0}
@@ -839,6 +940,19 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                       params: { ...pattern.kit, rhythm_accent: Number(e.target.value) },
                     })
                   }
+                />
+              </label>
+              <label className="t8-mini-slider">
+                b.ACC{" "}
+                {Math.round(pattern.bass.accent_amount * 255) === 0
+                  ? "OFF"
+                  : Math.round(pattern.bass.accent_amount * 255)}
+                <input
+                  type="range"
+                  min={0}
+                  max={255}
+                  value={Math.round(pattern.bass.accent_amount * 255)}
+                  onChange={(e) => updateBass({ accent_amount: Number(e.target.value) / 255 })}
                 />
               </label>
               <button
@@ -853,26 +967,39 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                 O.tNp {pattern.kit.oh_tempo_sync ? "ON" : "OFF"}
               </button>
               <div className="t8-seg-switch">
-                {TOM_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    className={tomParams.tom_mode === m.id ? "is-on" : ""}
-                    onClick={() => updateDrumVoice("TOM", { tom_mode: m.id })}
-                  >
-                    {m.label}
-                  </button>
-                ))}
+                {TOM_MODES.map((m) => {
+                  const tomShaperId: TutorialShaperId = m.id === "tom1" ? "tom_low" : "tom_mid";
+                  return (
+                    <button
+                      key={m.id}
+                      className={tomParams.tom_mode === m.id ? "is-on" : ""}
+                      onClick={() => updateDrumVoice("TOM", { tom_mode: m.id })}
+                      {...shaperAttr(tomShaperId)}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
               </div>
               <div className="t8-seg-switch">
-                {HC_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    className={hcParams.hc_mode === m.id ? "is-on" : ""}
-                    onClick={() => updateDrumVoice("HC", { hc_mode: m.id })}
-                  >
-                    {m.label}
-                  </button>
-                ))}
+                {HC_MODES.map((m) => {
+                  const hcShaperId: TutorialShaperId =
+                    m.id === "hand_clap"
+                      ? "hc_clap"
+                      : m.id === "noise_tom"
+                      ? "hc_noise_tom"
+                      : "hc_high_tom";
+                  return (
+                    <button
+                      key={m.id}
+                      className={hcParams.hc_mode === m.id ? "is-on" : ""}
+                      onClick={() => updateDrumVoice("HC", { hc_mode: m.id })}
+                      {...shaperAttr(hcShaperId)}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -884,12 +1011,14 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                 <button
                   className={pattern.bass.waveform === "saw" ? "is-on" : ""}
                   onClick={() => updateBass({ waveform: "saw" })}
+                  {...shaperAttr("bass_wave_saw")}
                 >
                   303 SAW
                 </button>
                 <button
                   className={pattern.bass.waveform === "square" ? "is-on" : ""}
                   onClick={() => updateBass({ waveform: "square" })}
+                  {...shaperAttr("bass_wave_square")}
                 >
                   303 SQR
                 </button>
@@ -907,15 +1036,24 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                 />
               </label>
               <div className="t8-seg-switch">
-                {VOICE_MODELS.map((m) => (
-                  <button
-                    key={m.id}
-                    className={activeDrumParams.model === m.id ? "is-on" : ""}
-                    onClick={() => updateDrumVoice(activeDrumTrack, { model: m.id })}
-                  >
-                    {activeDrumTrack}: {m.label}
-                  </button>
-                ))}
+                {VOICE_MODELS.map((m) => {
+                  const modelShaperId: TutorialShaperId =
+                    m.id === "tr909"
+                      ? "bd_model_909"
+                      : m.id === "tr808"
+                      ? "bd_model_808"
+                      : "bd_model_606";
+                  return (
+                    <button
+                      key={m.id}
+                      className={activeDrumParams.model === m.id ? "is-on" : ""}
+                      onClick={() => updateDrumVoice(activeDrumTrack, { model: m.id })}
+                      {...shaperAttr(modelShaperId)}
+                    >
+                      {activeDrumTrack}: {m.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -932,8 +1070,18 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   </button>
                 ))}
               </div>
-              <label className="t8-mini-slider">
-                SC {Math.round(pattern.fx.sidechain_depth * 100)}
+              <label
+                className="t8-mini-slider"
+                title="1–50 depth · 51–100 sustain"
+                {...shaperAttr("sidechain")}
+              >
+                <span>
+                  SC{" "}
+                  {Math.round(pattern.fx.sidechain_depth * 100) === 0
+                    ? "OFF"
+                    : Math.round(pattern.fx.sidechain_depth * 100)}
+                  <small className="t8-param-hint">1–50 depth · 51–100 sustain</small>
+                </span>
                 <input
                   type="range"
                   min={0}
@@ -980,11 +1128,18 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
               </label>
               {DRUM_TRACKS.map((track) => {
                 const v = pattern.kit.voices[trackIndex(track)];
+                const odShaper =
+                  track === "BD"
+                    ? shaperAttr("bd_od")
+                    : track === "SD"
+                    ? shaperAttr("sd_od")
+                    : {};
                 return (
                   <span key={track} className="t8-od-chip">
                     <button
                       className={`t8-desk-pill ${v.overdrive_on ? "is-active" : ""}`}
                       onClick={() => updateDrumVoice(track, { overdrive_on: !v.overdrive_on })}
+                      {...odShaper}
                     >
                       {track} Od.On
                     </button>
@@ -1006,6 +1161,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
               <button
                 className={`t8-desk-pill ${pattern.bass.overdrive_on ? "is-active" : ""}`}
                 onClick={() => updateBass({ overdrive_on: !pattern.bass.overdrive_on })}
+                {...shaperAttr("bass_od")}
               >
                 BASS Od.On
               </button>
@@ -1080,6 +1236,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
               <button
                 className={`t8-desk-pill ${pattern.fx.delay_sync ? "is-active" : ""}`}
                 onClick={() => updateFx({ delay_sync: !pattern.fx.delay_sync })}
+                {...shaperAttr("delay_sync")}
               >
                 d.Syn {pattern.fx.delay_sync ? "ON" : "OFF"}
               </button>
@@ -1118,6 +1275,44 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
               </label>
             </div>
           </div>
+
+          <details className="t8-shortcuts-ref">
+            <summary className="t8-shortcuts-summary">Atajos Roland T-8 (v1.02)</summary>
+            <div className="t8-shortcuts-grid">
+              <div className="t8-shortcut-item">
+                <strong>PATTERN + 1–4 / 10 / 11 / 12</strong>
+                <span>Bancos A–D · Overdrive · Bass SAW/SQR · Sidechain SC</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>PATTERN + 14 / 15 / 16 · TEMPO</strong>
+                <span>Reload Rhythm / Bass / Pattern · Master Probability</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>SHIFT + TEMPO / DELAY / 3</strong>
+                <span>BPM fino 0.1 · División Delay (`1_32..1_1`) · Shuffle</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>SHIFT + 13 / 14 / 16 / 17–32</strong>
+                <span>Delay/Reverb Send (`+ ACCENT` Mix In) · Write (`Ptn`/`ALL`) · Extiende y copia 1–16</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>Mantener STEP / INST / ACCENT</strong>
+                <span>Prob/Vel o Nota/Acc/Sld · Sub-steps y Shift · Nivel `r.ACC`/`b.ACC`</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>BASS + KYBD + TEMPO</strong>
+                <span>Transposición en vivo (-12..+12 st)</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>BASS + ACCENT · KYBD + SLIDE</strong>
+                <span>Cicla `STEP → b.ACC → b.SLd` · Tie (`n.tIE`) · `KYBD + REC` paso a paso (`St. 1–32`)</span>
+              </div>
+              <div className="t8-shortcut-item">
+                <strong>REC + PLAY · SHIFT + PATTERN</strong>
+                <span>Grabación en vivo (pads / BASS C2 / KYBD) · Step Loop multi-paso</span>
+              </div>
+            </div>
+          </details>
         </>
       )}
 

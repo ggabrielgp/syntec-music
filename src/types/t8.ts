@@ -166,6 +166,7 @@ export interface Pattern {
   fill_pattern: number | null;
   motion_enabled: boolean;
   motion_steps: StepMotion[];
+  rhythm_accent_steps?: boolean[];
   drum_steps: DrumStep[][];
   bass_steps: BassStep[];
   kit: KitParams;
@@ -209,6 +210,7 @@ export type EngineCommand =
   | { type: "set_bass_triplet"; enabled: boolean }
   | { type: "set_pattern_sync"; mode: PatternSync }
   | { type: "shift_pattern"; scope: PatternScope; steps: number }
+  | { type: "shift_track_steps"; track: DrumTrack | null; steps: number }
   | { type: "copy_pattern"; dest: number; scope: PatternScope }
   | { type: "reload_pattern"; scope: PatternScope }
   | { type: "commit_bank" }
@@ -223,6 +225,7 @@ export type EngineCommand =
   | { type: "set_motion_step"; step: number; param: MotionParam; value: number | null }
   | { type: "clear_motion" }
   | { type: "set_drum_step"; track: DrumTrack; step: number; value: DrumStep }
+  | { type: "set_rhythm_accent_step"; step: number; accent: boolean }
   | { type: "set_bass_step"; step: number; value: BassStep }
   | { type: "set_drum_voice"; track: DrumTrack; params: DrumVoiceParams }
   | { type: "set_kit_params"; params: KitParams }
@@ -274,6 +277,7 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
     fill_pattern: 2,
     motion_enabled: true,
     motion_steps: Array.from({ length: 32 }, () => ({})),
+    rhythm_accent_steps: Array.from({ length: 32 }, () => false),
     drum_steps: Array.from({ length: 6 }, makeDrumSteps),
     bass_steps: Array.from({ length: 32 }, () => ({
       active: false,
@@ -369,6 +373,7 @@ export function normalizePattern(pattern: Pattern): Pattern {
     fill_pattern: pattern.fill_pattern ?? empty.fill_pattern,
     motion_enabled: pattern.motion_enabled ?? true,
     motion_steps: pattern.motion_steps?.length ? pattern.motion_steps : empty.motion_steps,
+    rhythm_accent_steps: Array.from({ length: 32 }, (_, i) => Boolean(pattern.rhythm_accent_steps?.[i])),
     drum_steps:
       pattern.drum_steps?.length === 6
         ? pattern.drum_steps.map((row) =>
@@ -431,6 +436,7 @@ export function clonePatternScope(src: Pattern, dest: Pattern, scope: PatternSco
     return {
       ...dest,
       drum_steps: structuredClone(src.drum_steps),
+      rhythm_accent_steps: Array.from({ length: 32 }, (_, i) => Boolean(src.rhythm_accent_steps?.[i])),
       last_step: src.last_step,
       motion_steps: structuredClone(src.motion_steps),
       motion_enabled: src.motion_enabled,
@@ -455,10 +461,36 @@ export function shiftPatternScope(pattern: Pattern, scope: PatternScope, steps: 
   if (shift === 0) return next;
   if (scope === "all" || scope === "rhythm") {
     next.drum_steps = next.drum_steps.map((row) => row.map((_, i) => row[(i - shift + n) % n]));
+    const srcAccent = Array.from({ length: n }, (_, i) => Boolean(pattern.rhythm_accent_steps?.[i]));
+    next.rhythm_accent_steps = srcAccent.map((_, i) => srcAccent[(i - shift + n) % n]);
     next.motion_steps = next.motion_steps.map((_, i) => pattern.motion_steps[(i - shift + n) % n]);
   }
   if (scope === "all" || scope === "bass") {
     next.bass_steps = next.bass_steps.map((_, i) => pattern.bass_steps[(i - shift + n) % n]);
+  }
+  return next;
+}
+
+export function shiftTrackSteps(pattern: Pattern, track: SelectedTrack, steps: number): Pattern {
+  const next = structuredClone(pattern);
+  if (track === "BASS") {
+    const len = Math.max(1, Math.min(32, Math.round(next.bass_last_step)));
+    const shift = ((steps % len) + len) % len;
+    if (shift === 0) return next;
+    const slice = pattern.bass_steps.slice(0, len);
+    for (let i = 0; i < len; i++) {
+      next.bass_steps[i] = structuredClone(slice[(i - shift + len) % len]);
+    }
+    return next;
+  }
+  const idx = trackIndex(track);
+  if (idx < 0) return next;
+  const len = Math.max(1, Math.min(32, Math.round(next.last_step)));
+  const shift = ((steps % len) + len) % len;
+  if (shift === 0) return next;
+  const slice = pattern.drum_steps[idx].slice(0, len);
+  for (let i = 0; i < len; i++) {
+    next.drum_steps[idx][i] = structuredClone(slice[(i - shift + len) % len]);
   }
   return next;
 }
@@ -472,9 +504,13 @@ export function maybeAutocopySecondPage(pattern: Pattern, prevLast: number, next
       for (let s = 0; s < 16; s++) next.bass_steps[s + 16] = { ...next.bass_steps[s] };
     }
   } else {
-    const empty = next.drum_steps.every((row) => row.slice(16).every((s) => !s.active));
+    const accent = Array.from({ length: 32 }, (_, i) => Boolean(next.rhythm_accent_steps?.[i]));
+    const empty =
+      next.drum_steps.every((row) => row.slice(16).every((s) => !s.active)) &&
+      accent.slice(16).every((a) => !a);
     if (empty) {
       next.drum_steps = next.drum_steps.map((row) => row.map((st, i) => (i >= 16 ? { ...row[i - 16] } : st)));
+      next.rhythm_accent_steps = accent.map((a, i) => (i >= 16 ? accent[i - 16] : a));
       next.motion_steps = next.motion_steps.map((m, i) => (i >= 16 ? { ...next.motion_steps[i - 16] } : m));
     }
   }

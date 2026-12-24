@@ -329,6 +329,9 @@ impl SynthEngine {
             EngineCommand::ShiftPattern { scope, steps } => {
                 self.active_pattern_mut().shift_scope(scope, steps as i32);
             }
+            EngineCommand::ShiftTrackSteps { track, steps } => {
+                self.active_pattern_mut().shift_track_steps(track, steps);
+            }
             EngineCommand::CopyPattern { dest, scope } => {
                 if dest < self.bank.patterns.len() {
                     let src = self.active_pattern().clone();
@@ -422,6 +425,15 @@ impl SynthEngine {
             EngineCommand::SetDrumStep { track, step, value } => {
                 if step < MAX_STEPS {
                     self.active_pattern_mut().drum_steps[track.index()][step] = value;
+                }
+            }
+            EngineCommand::SetRhythmAccentStep { step, accent } => {
+                if step < MAX_STEPS {
+                    let pat = self.active_pattern_mut();
+                    if pat.rhythm_accent_steps.len() < MAX_STEPS {
+                        pat.rhythm_accent_steps.resize(MAX_STEPS, false);
+                    }
+                    pat.rhythm_accent_steps[step] = accent;
                 }
             }
             EngineCommand::SetBassStep { step, value } => {
@@ -1260,5 +1272,143 @@ mod tests {
             assert_eq!(preset.rhythm_scale, RhythmScale::Sixteen);
             assert!(!preset.bass_triplet);
         }
+    }
+
+    #[test]
+    fn hybrid_factory_kit_defaults_and_rhythm_accent_steps_serde_compat() {
+        let kit = KitParams::default();
+        assert_eq!(kit.voices[DrumTrack::Bd.index()].model, DrumVoiceModel::Tr909);
+        assert_eq!(kit.voices[DrumTrack::Sd.index()].model, DrumVoiceModel::Tr606);
+        assert_eq!(kit.voices[DrumTrack::Tom.index()].model, DrumVoiceModel::Tr808);
+        assert_eq!(kit.voices[DrumTrack::Hc.index()].model, DrumVoiceModel::Tr808);
+        assert_eq!(kit.voices[DrumTrack::Ch.index()].model, DrumVoiceModel::Tr606);
+        assert_eq!(kit.voices[DrumTrack::Oh.index()].model, DrumVoiceModel::Tr606);
+
+        let pat = Pattern::default();
+        assert_eq!(pat.rhythm_accent_steps.len(), MAX_STEPS);
+        assert!(pat.rhythm_accent_steps.iter().all(|&a| !a));
+
+        // Legacy Pattern JSON without `rhythm_accent_steps` must deserialize cleanly.
+        let mut val = serde_json::to_value(&pat).expect("serialize pattern");
+        val.as_object_mut().unwrap().remove("rhythm_accent_steps");
+        let parsed: Pattern = serde_json::from_value(val).expect("legacy pattern without rhythm_accent_steps");
+        assert_eq!(parsed.rhythm_accent_steps.len(), MAX_STEPS);
+        assert!(parsed.rhythm_accent_steps.iter().all(|&a| !a));
+    }
+
+    #[test]
+    fn shift_track_steps_rotates_single_track_and_bass_within_last_step() {
+        let mut pat = Pattern::default();
+        pat.last_step = 8;
+        pat.bass_last_step = 6;
+
+        pat.drum_steps[DrumTrack::Bd.index()][0].active = true;
+        pat.drum_steps[DrumTrack::Bd.index()][7].active = true;
+        pat.drum_steps[DrumTrack::Bd.index()][10].active = true; // outside last_step
+        pat.drum_steps[DrumTrack::Sd.index()][0].active = true;
+
+        pat.shift_track_steps(Some(DrumTrack::Bd), 1);
+        assert!(pat.drum_steps[DrumTrack::Bd.index()][0].active, "step 7 wraps to 0");
+        assert!(pat.drum_steps[DrumTrack::Bd.index()][1].active, "step 0 moves to 1");
+        assert!(!pat.drum_steps[DrumTrack::Bd.index()][7].active);
+        assert!(pat.drum_steps[DrumTrack::Bd.index()][10].active, "step outside last_step untouched");
+        assert!(pat.drum_steps[DrumTrack::Sd.index()][0].active, "other drum track untouched");
+
+        pat.shift_track_steps(Some(DrumTrack::Bd), -1);
+        assert!(pat.drum_steps[DrumTrack::Bd.index()][0].active);
+        assert!(pat.drum_steps[DrumTrack::Bd.index()][7].active);
+        assert!(!pat.drum_steps[DrumTrack::Bd.index()][1].active);
+
+        pat.bass_steps[0] = BassStep { active: true, note: 36, ..BassStep::default() };
+        pat.bass_steps[5] = BassStep { active: true, note: 48, ..BassStep::default() };
+        pat.bass_steps[8] = BassStep { active: true, note: 60, ..BassStep::default() };
+
+        pat.shift_track_steps(None, 1);
+        assert_eq!(pat.bass_steps[0].note, 48);
+        assert!(pat.bass_steps[0].active);
+        assert_eq!(pat.bass_steps[1].note, 36);
+        assert!(pat.bass_steps[1].active);
+        assert!(!pat.bass_steps[5].active);
+        assert_eq!(pat.bass_steps[8].note, 60);
+
+        pat.shift_track_steps(None, -1);
+        assert_eq!(pat.bass_steps[0].note, 36);
+        assert_eq!(pat.bass_steps[5].note, 48);
+
+        // Edge lengths must never panic
+        for edge in [0, 1, 99] {
+            pat.last_step = edge;
+            pat.bass_last_step = edge;
+            pat.shift_track_steps(Some(DrumTrack::Bd), 1);
+            pat.shift_track_steps(Some(DrumTrack::Bd), -1);
+            pat.shift_track_steps(None, 1);
+            pat.shift_track_steps(None, -1);
+        }
+    }
+
+    #[test]
+    fn engine_commands_set_rhythm_accent_step_and_shift_track_steps() {
+        let mut engine = SynthEngine::new(48_000.0);
+        // Simulate a pattern with a short/empty rhythm_accent_steps vec
+        engine.active_pattern_mut().rhythm_accent_steps.clear();
+        engine.apply_command(EngineCommand::SetRhythmAccentStep {
+            step: 4,
+            accent: true,
+        });
+        assert_eq!(engine.active_pattern().rhythm_accent_steps.len(), MAX_STEPS);
+        assert!(engine.active_pattern().rhythm_accent_steps[4]);
+        assert!(!engine.active_pattern().rhythm_accent_steps[0]);
+
+        // Out-of-bounds step must be ignored safely
+        engine.apply_command(EngineCommand::SetRhythmAccentStep {
+            step: MAX_STEPS + 5,
+            accent: true,
+        });
+        assert_eq!(engine.active_pattern().rhythm_accent_steps.len(), MAX_STEPS);
+
+        // Toggle back to false
+        engine.apply_command(EngineCommand::SetRhythmAccentStep {
+            step: 4,
+            accent: false,
+        });
+        assert!(!engine.active_pattern().rhythm_accent_steps[4]);
+
+        // Test ShiftTrackSteps via JSON round-trip for both drum track and Bass (None)
+        let mut pat = Pattern::default();
+        pat.last_step = 8;
+        pat.bass_last_step = 4;
+        pat.drum_steps[DrumTrack::Bd.index()][0].active = true;
+        pat.drum_steps[DrumTrack::Sd.index()][0].active = true;
+        pat.bass_steps[0] = BassStep {
+            active: true,
+            note: 36,
+            ..BassStep::default()
+        };
+        engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(pat),
+        });
+
+        let shift_bd: EngineCommand =
+            serde_json::from_str(r#"{"type":"shift_track_steps","track":"BD","steps":1}"#)
+                .expect("deserialize shift_track_steps drum");
+        engine.apply_command(shift_bd);
+        assert!(!engine.active_pattern().drum_steps[DrumTrack::Bd.index()][0].active);
+        assert!(engine.active_pattern().drum_steps[DrumTrack::Bd.index()][1].active);
+        assert!(engine.active_pattern().drum_steps[DrumTrack::Sd.index()][0].active);
+
+        let shift_bass: EngineCommand =
+            serde_json::from_str(r#"{"type":"shift_track_steps","track":null,"steps":-1}"#)
+                .expect("deserialize shift_track_steps bass");
+        engine.apply_command(shift_bass);
+        assert!(!engine.active_pattern().bass_steps[0].active);
+        assert!(engine.active_pattern().bass_steps[3].active);
+        assert_eq!(engine.active_pattern().bass_steps[3].note, 36);
+
+        let set_acc: EngineCommand =
+            serde_json::from_str(r#"{"type":"set_rhythm_accent_step","step":12,"accent":true}"#)
+                .expect("deserialize set_rhythm_accent_step");
+        engine.apply_command(set_acc);
+        assert!(engine.active_pattern().rhythm_accent_steps[12]);
     }
 }
