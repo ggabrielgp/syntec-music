@@ -24,6 +24,7 @@ import {
   trackIndex,
 } from "../types/t8";
 import { T8_PRESETS, T8Preset } from "../presets/t8Presets";
+import { BackupResetSection } from "./BackupResetSection";
 
 export type DrawerTab = "MIXER" | "STEP" | "SOUND" | "SONG" | "PRESETS";
 
@@ -48,6 +49,9 @@ interface StudioMenuDrawerProps {
   onLoadMixIn: () => void;
   onLoadPreset: (preset: T8Preset) => void;
   onOpenTutorial: () => void;
+  onRestoreBank: (bank: PatternBank) => void;
+  onFactoryReset: () => void;
+  onBeforeBackupMutate: () => void;
   onClose: () => void;
 }
 
@@ -97,6 +101,9 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
   onLoadMixIn,
   onLoadPreset,
   onOpenTutorial,
+  onRestoreBank,
+  onFactoryReset,
+  onBeforeBackupMutate,
   onClose,
 }) => {
   const isBass = selectedTrack === "BASS";
@@ -157,6 +164,13 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
       >
         TUTORIAL INTERACTIVO
       </button>
+
+      <BackupResetSection
+        bank={bank}
+        onRestoreBank={onRestoreBank}
+        onFactoryReset={onFactoryReset}
+        onBeforeMutate={onBeforeBackupMutate}
+      />
 
       {tab === "PRESETS" && (
         <div className="t8-preset-grid">
