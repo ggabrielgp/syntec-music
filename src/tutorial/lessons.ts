@@ -11,6 +11,7 @@ import {
   SubStepMode,
   trackIndex,
 } from "../types/t8";
+import { MODERN_SONG_RECIPES } from "./modernSongs";
 import { SONG_RECIPES, STYLE_RECIPES } from "./recipes";
 
 export type TutorialDifficulty = "facil" | "medio" | "alto" | "experto";
@@ -80,7 +81,10 @@ export type TutorialStyleId =
   | "dub-techno"
   | "detroit-techno"
   | "minimal-techno"
-  | "synthwave-italo";
+  | "synthwave-italo"
+  | "hard-techno";
+
+export type TutorialSongEra = "classic" | "modern";
 
 export type TutorialSongId =
   | "song-higher-state"
@@ -90,7 +94,17 @@ export type TutorialSongId =
   | "song-phylyps-trak"
   | "song-the-bells"
   | "song-spastik"
-  | "song-i-feel-love";
+  | "song-i-feel-love"
+  | "song-born-slippy"
+  | "song-kiki-5mins"
+  | "song-fisher-losing-it"
+  | "song-gesaffelstein-pursuit"
+  | "song-chase-baddadan"
+  | "song-bodzin-singularity"
+  | "song-charlotte-doppler"
+  | "song-brejcha-purple-noise"
+  | "song-rufus-innerbloom"
+  | "song-sara-legacy";
 
 export type TutorialLessonId = TutorialStyleId | TutorialSongId;
 
@@ -214,6 +228,7 @@ export interface TutorialStep {
 export interface TutorialLesson<TId extends TutorialLessonId = TutorialLessonId> {
   id: TId;
   kind: TutorialLessonKind;
+  era?: TutorialSongEra;
   styleId: TutorialStyleId;
   difficulty: TutorialDifficulty;
   name: string;
@@ -226,6 +241,7 @@ export interface TutorialLesson<TId extends TutorialLessonId = TutorialLessonId>
 export interface LessonRecipe {
   id: TutorialLessonId;
   kind: TutorialLessonKind;
+  era?: TutorialSongEra;
   styleId: TutorialStyleId;
   name: string;
   artist?: string;
@@ -702,6 +718,7 @@ export function buildLesson(
   return {
     id: recipe.id,
     kind: recipe.kind,
+    era: recipe.era,
     styleId: recipe.styleId,
     difficulty,
     name: recipe.name,
@@ -767,10 +784,15 @@ export function buildPatternFromRecipe(recipe: LessonRecipe, nameOverride?: stri
 }
 
 export const TUTORIAL_STYLE_RECIPES: readonly LessonRecipe[] = STYLE_RECIPES;
-export const TUTORIAL_SONG_RECIPES: readonly LessonRecipe[] = SONG_RECIPES;
+export const TUTORIAL_CLASSIC_SONG_RECIPES: readonly LessonRecipe[] = SONG_RECIPES;
+export const TUTORIAL_MODERN_SONG_RECIPES: readonly LessonRecipe[] = MODERN_SONG_RECIPES;
+export const TUTORIAL_SONG_RECIPES: readonly LessonRecipe[] = [
+  ...TUTORIAL_CLASSIC_SONG_RECIPES,
+  ...TUTORIAL_MODERN_SONG_RECIPES,
+];
 export const ALL_TUTORIAL_RECIPES: readonly LessonRecipe[] = [
   ...STYLE_RECIPES,
-  ...SONG_RECIPES,
+  ...TUTORIAL_SONG_RECIPES,
 ];
 
 export const TUTORIAL_LESSONS: TutorialLesson<TutorialStyleId>[] = STYLE_RECIPES.map(
@@ -791,7 +813,17 @@ export function getLesson(
 }
 
 export function getSongForStyle(styleId: TutorialStyleId): LessonRecipe | undefined {
-  return SONG_RECIPES.find((song) => song.styleId === styleId);
+  return TUTORIAL_CLASSIC_SONG_RECIPES.find((song) => song.styleId === styleId);
+}
+
+export function getSongsForStyle(styleId: TutorialStyleId): {
+  classic?: LessonRecipe;
+  modern?: LessonRecipe;
+} {
+  return {
+    classic: TUTORIAL_CLASSIC_SONG_RECIPES.find((song) => song.styleId === styleId),
+    modern: TUTORIAL_MODERN_SONG_RECIPES.find((song) => song.styleId === styleId),
+  };
 }
 
 export function targetMatches(

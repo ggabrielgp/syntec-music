@@ -13,7 +13,7 @@ function shaperDelta(
 }
 
 // ============================================================================
-// 8 ESTILOS PRINCIPALES (Fácil · Medio · Alto · Experto)
+// 9 ESTILOS PRINCIPALES (Fácil · Medio · Alto · Experto)
 // ============================================================================
 
 export const STYLE_RECIPES: readonly LessonRecipe[] = [
@@ -1164,10 +1164,167 @@ export const STYLE_RECIPES: readonly LessonRecipe[] = [
         p.fx.delay_sync !== base?.delaySync,
     },
   },
+
+  // 9. HARD TECHNO
+  {
+    id: "hard-techno",
+    kind: "style",
+    styleId: "hard-techno",
+    name: "Hard Techno",
+    bpm: 150,
+    blurb: "909 saturado, rumble oscuro y tensión industrial",
+    bd: {
+      hits: [
+        { track: "BD", step: 0, accent: true, velocity: 1.0 },
+        { track: "BD", step: 4, accent: true, velocity: 0.96 },
+        { track: "BD", step: 8, accent: true, velocity: 1.0 },
+        { track: "BD", step: 12, accent: true, velocity: 0.96 },
+      ],
+      instruction: "Pulsa PLAY (▶), elige BASS DRUM y clava un 4/4 demoledor a 150 BPM en 1, 5, 9 y 13.",
+      compactInstruction: "▶ PLAY + BD industrial en 1, 5, 9 y 13",
+      confirmLabel: "✓ Bombo Hard Techno en marcha",
+    },
+    backbeat: {
+      tracks: ["HC", "SD"],
+      hits: [
+        { track: "HC", step: 4, accent: true, velocity: 0.9 },
+        { track: "HC", step: 12, accent: true, velocity: 0.92 },
+        { track: "SD", step: 4, velocity: 0.78 },
+        { track: "SD", step: 12, accent: true, velocity: 0.84 },
+      ],
+      instruction: "Selecciona HAND CLAP y SNARE DRUM y golpea fuerte en los pasos 5 y 13.",
+      compactInstruction: "HC + SD duros en 5 y 13",
+      confirmLabel: "✓ Backbeat industrial activo",
+    },
+    hats: {
+      tracks: ["OH", "CH"],
+      hits: [
+        { track: "OH", step: 2, accent: true, velocity: 0.86 },
+        { track: "OH", step: 6, velocity: 0.82 },
+        { track: "OH", step: 10, accent: true, velocity: 0.86 },
+        { track: "OH", step: 14, accent: true, velocity: 0.9 },
+        { track: "CH", step: 0, velocity: 0.64 },
+        { track: "CH", step: 4, velocity: 0.64 },
+        { track: "CH", step: 8, velocity: 0.64 },
+        { track: "CH", step: 12, velocity: 0.64 },
+      ],
+      instruction: "Activa OPEN HIHAT afilados en contratiempos (3, 7, 11, 15) y CLOSED HIHAT en 1, 5, 9 y 13.",
+      compactInstruction: "OH en 3/7/11/15 + CH en 1/5/9/13",
+      confirmLabel: "✓ Hats rave a 150 BPM",
+    },
+    bass: {
+      hits: [
+        { step: 1, note: 28, accent: true },
+        { step: 2, note: 28, slide: true },
+        { step: 3, note: 29 },
+        { step: 5, note: 28, accent: true },
+        { step: 6, note: 28, slide: true },
+        { step: 7, note: 31 },
+        { step: 9, note: 28, accent: true },
+        { step: 10, note: 28, slide: true },
+        { step: 11, note: 29 },
+        { step: 13, note: 28, accent: true },
+        { step: 14, note: 31, slide: true },
+        { step: 15, note: 28 },
+      ],
+      instruction: "Elige BASS y programa el rumble oscuro entre bombos (2-4, 6-8, 10-12, 14-16).",
+      compactInstruction: "BASS: rumble continuo entre bombos",
+      confirmLabel: "✓ Rumble Hard Techno activo",
+    },
+    medioSynth: {
+      knobGoals: [
+        { knob: "cutoff", applyValue: 0.34, rangeMin: 0.2, rangeMax: 0.54 },
+        { knob: "resonance", applyValue: 0.72, rangeMin: 0.55, rangeMax: 0.92 },
+        { knob: "env_mod", applyValue: 0.78, rangeMin: 0.58, rangeMax: 0.94 },
+      ],
+      bass: { cutoff: 0.34, resonance: 0.72, env_mod: 0.78, decay: 0.62, accent_amount: 0.9 },
+      instruction: "Baja CUTOFF para el peso sub-grave y sube RESO y ENV MOD para gruñido industrial.",
+      compactInstruction: "CUTOFF oscuro + RESO y ENV MOD",
+      knobHint: {
+        instruction: "Gira CUTOFF o RESO del 303 para moldear el rumble oscuro.",
+        compactInstruction: "Gira CUTOFF o RESO (303)",
+      },
+      confirmLabel: "✓ Rumble 303 esculpido",
+    },
+    medioFx: {
+      knobGoals: [
+        { knob: "reverb", applyValue: 0.44, rangeMin: 0.26, rangeMax: 0.72 },
+        { knob: "delay", applyValue: 0.32, rangeMin: 0.16, rangeMax: 0.58 },
+      ],
+      fx: { reverb_level: 0.44, reverb_decay: 0.76, delay_level: 0.32, delay_feedback: 0.48 },
+      instruction: "Sube REVERB (nave industrial) y DELAY para engordar la cola del rumble.",
+      compactInstruction: "Sube REVERB industrial y DELAY",
+      knobHint: {
+        instruction: "Gira REVERB o DELAY para crear la atmósfera de warehouse.",
+        compactInstruction: "Gira REVERB o DELAY",
+      },
+      confirmLabel: "✓ Atmósfera industrial lista",
+    },
+    altoKit: {
+      selectTrack: "BD",
+      knobGoals: [
+        { knob: "bd_tune", applyValue: 0.32, rangeMin: 0.18, rangeMax: 0.4 },
+        { knob: "bd_decay", applyValue: 0.76, rangeMin: 0.62, rangeMax: 0.92 },
+      ],
+      drums: { BD: { tune: 0.32, decay: 0.76 }, OH: { decay: 0.44 } },
+      instruction: "Baja BD TUNE y alarga BD DECAY en el panel para un bombo masivo de warehouse.",
+      compactInstruction: "Baja BD TUNE + sube BD DECAY",
+      knobHint: {
+        instruction: "Gira TUNE o DECAY de BASS DRUM hacia un golpe masivo.",
+        compactInstruction: "Gira BD TUNE o BD DECAY",
+      },
+      confirmLabel: "✓ Bombo masivo calibrado",
+    },
+    altoVariants: {
+      tracks: ["TOM", "BD"],
+      drumHits: [
+        { track: "TOM", step: 3, velocity: 0.76 },
+        { track: "TOM", step: 11, accent: true, velocity: 0.84 },
+        { track: "BD", step: 14, velocity: 0.72 },
+        { track: "BD", step: 15, accent: true, velocity: 0.86 },
+      ],
+      instruction: "Agrega tensión industrial: TOM en 4 y 12 más un doble remate de BASS DRUM en 15 y 16.",
+      compactInstruction: "Variante: TOM 4/12 + BD 15/16",
+      confirmLabel: "✓ Remate industrial activo",
+    },
+    expertoVoices: {
+      shaperTargets: ["bd_model_909", "bd_od", "bass_od"],
+      drums: {
+        BD: { model: "tr909", overdrive_on: true, overdrive_send: 0.76 },
+        HC: { hc_mode: "noise_tom" },
+      },
+      bass: { waveform: "saw", overdrive_on: true, overdrive_send: 0.78 },
+      instruction: "En SOUND SHAPERS confirma BD: TR-909 y activa BD Od.On + BASS Od.On para saturación brutal.",
+      compactInstruction: "Shapers: TR-909 + BD Od.On + BASS Od.On",
+      confirmLabel: "✓ 909 + Rumble saturados",
+      check: (p) =>
+        p.kit.voices[trackIndex("BD")].model === "tr909" &&
+        p.kit.voices[trackIndex("BD")].overdrive_on &&
+        p.bass.overdrive_on,
+    },
+    expertoStudio: {
+      shaperTargets: ["sidechain", "shaper_character"],
+      drums: { BD: { attack: 0.92 }, SD: { snappy: 0.86 } },
+      fx: {
+        overdrive_drive: 0.82,
+        sidechain_depth: 0.74,
+        sidechain_dg_bass: 0.84,
+        sidechain_dg_fx: 0.62,
+        delay_sync: true,
+      },
+      instruction: "Sube Sidechain (SC) fuerte, Od.dr y BD AtK en SOUND SHAPERS para el golpe industrial final.",
+      compactInstruction: "Shapers: SC fuerte + Od.dr + BD AtK",
+      confirmLabel: "✓ Hard Techno de estudio listo",
+      check: (p, base?: ShaperBaseline) =>
+        shaperDelta(p.fx.sidechain_depth, base?.sidechainDepth, 0.14, 0.48) ||
+        shaperDelta(p.fx.overdrive_drive, base?.odDrive, 0.14, 0.58) ||
+        shaperDelta(p.kit.voices[trackIndex("BD")].attack, base?.bdAttack, 0.12),
+    },
+  },
 ];
 
 // ============================================================================
-// 8 CANCIONES POPULARES DE ELECTRÓNICA REPLICADAS (1 por cada estilo)
+// 9 CANCIONES CLÁSICAS DE ELECTRÓNICA REPLICADAS (1 por cada estilo)
 // ============================================================================
 
 export const SONG_RECIPES: readonly LessonRecipe[] = [
@@ -1175,6 +1332,7 @@ export const SONG_RECIPES: readonly LessonRecipe[] = [
   {
     id: "song-higher-state",
     kind: "song",
+    era: "classic",
     styleId: "acid-techno",
     name: "Higher State of Consciousness",
     artist: "Josh Wink (1995)",
@@ -1325,6 +1483,7 @@ export const SONG_RECIPES: readonly LessonRecipe[] = [
   {
     id: "song-around-the-world",
     kind: "song",
+    era: "classic",
     styleId: "classic-house",
     name: "Around the World",
     artist: "Daft Punk (1997)",
@@ -1478,6 +1637,7 @@ export const SONG_RECIPES: readonly LessonRecipe[] = [
   {
     id: "song-blue-monday",
     kind: "song",
+    era: "classic",
     styleId: "electro",
     name: "Blue Monday",
     artist: "New Order (1983)",
@@ -1627,6 +1787,7 @@ export const SONG_RECIPES: readonly LessonRecipe[] = [
   {
     id: "song-firestarter",
     kind: "song",
+    era: "classic",
     styleId: "jungle-breaks",
     name: "Firestarter",
     artist: "The Prodigy (1996)",
@@ -1773,6 +1934,7 @@ export const SONG_RECIPES: readonly LessonRecipe[] = [
   {
     id: "song-phylyps-trak",
     kind: "song",
+    era: "classic",
     styleId: "dub-techno",
     name: "Phylyps Trak",
     artist: "Basic Channel (1993)",
@@ -1925,6 +2087,7 @@ export const SONG_RECIPES: readonly LessonRecipe[] = [
   {
     id: "song-the-bells",
     kind: "song",
+    era: "classic",
     styleId: "detroit-techno",
     name: "The Bells",
     artist: "Jeff Mills (1996)",
@@ -2070,6 +2233,7 @@ export const SONG_RECIPES: readonly LessonRecipe[] = [
   {
     id: "song-spastik",
     kind: "song",
+    era: "classic",
     styleId: "minimal-techno",
     name: "Spastik",
     artist: "Plastikman (1993)",
@@ -2220,6 +2384,7 @@ export const SONG_RECIPES: readonly LessonRecipe[] = [
   {
     id: "song-i-feel-love",
     kind: "song",
+    era: "classic",
     styleId: "synthwave-italo",
     name: "I Feel Love",
     artist: "Donna Summer / Moroder (1977)",
@@ -2371,6 +2536,164 @@ export const SONG_RECIPES: readonly LessonRecipe[] = [
       check: (p, base?: ShaperBaseline) =>
         p.fx.delay_sync !== base?.delaySync ||
         shaperDelta(p.fx.sidechain_depth, base?.sidechainDepth, 0.12, 0.25),
+    },
+  },
+
+  // 9. HARD TECHNO -> Born Slippy .NUXX (Underworld, 1995)
+  {
+    id: "song-born-slippy",
+    kind: "song",
+    era: "classic",
+    styleId: "hard-techno",
+    name: "Born Slippy .NUXX",
+    artist: "Underworld (1995)",
+    bpm: 140,
+    blurb: "Himno rave de los 90s: 909 martillante + pulso hipnótico de acordes en Fa#",
+    presetTagline: "Réplica T-8 · Hard Techno (140 BPM) — 909 rave imparable y pulso hipnótico en F#m",
+    bd: {
+      hits: [
+        { track: "BD", step: 0, accent: true, velocity: 1.0 },
+        { track: "BD", step: 4, accent: true, velocity: 0.94 },
+        { track: "BD", step: 8, accent: true, velocity: 1.0 },
+        { track: "BD", step: 12, accent: true, velocity: 0.94 },
+      ],
+      instruction: "Pulsa PLAY (▶), elige BASS DRUM y dispara el 909 arrollador de Born Slippy en 1, 5, 9 y 13.",
+      compactInstruction: "▶ PLAY + BD rave en 1, 5, 9 y 13",
+      confirmLabel: "✓ Bombo Born Slippy activo",
+    },
+    backbeat: {
+      tracks: ["SD", "HC"],
+      hits: [
+        { track: "SD", step: 4, accent: true, velocity: 0.88 },
+        { track: "SD", step: 12, accent: true, velocity: 0.9 },
+        { track: "HC", step: 4, velocity: 0.8 },
+        { track: "HC", step: 12, accent: true, velocity: 0.86 },
+      ],
+      instruction: "Activa SNARE DRUM y HAND CLAP en 5 y 13 para el latigazo rave noventero.",
+      compactInstruction: "SD + HC en 5 y 13",
+      confirmLabel: "✓ Backbeat rave listo",
+    },
+    hats: {
+      tracks: ["OH", "CH"],
+      hits: [
+        { track: "OH", step: 2, accent: true, velocity: 0.86 },
+        { track: "OH", step: 6, velocity: 0.82 },
+        { track: "OH", step: 10, accent: true, velocity: 0.86 },
+        { track: "OH", step: 14, accent: true, velocity: 0.88 },
+        ...Array.from({ length: 16 }, (_, step) => ({
+          track: "CH" as const,
+          step,
+          velocity: step % 2 === 0 ? 0.62 : 0.48,
+        })),
+      ],
+      instruction: "Activa OPEN HIHAT en 3, 7, 11, 15 y CLOSED HIHAT frenético en los 16 pasos.",
+      compactInstruction: "OH 3/7/11/15 + CH 16 pasos",
+      confirmLabel: "✓ Hats 909 a máxima velocidad",
+    },
+    bass: {
+      hits: [
+        { step: 0, note: 42, accent: true },
+        { step: 2, note: 42 },
+        { step: 4, note: 42, accent: true },
+        { step: 6, note: 45, slide: true },
+        { step: 8, note: 42, accent: true },
+        { step: 10, note: 47 },
+        { step: 12, note: 45, accent: true },
+        { step: 14, note: 40, slide: true },
+        { step: 15, note: 42 },
+      ],
+      instruction: "Elige BASS y programa el pulso hipnótico de Born Slippy (F#–A–B–E) en 1, 3, 5, 7, 9, 11, 13, 15 y 16.",
+      compactInstruction: "BASS: pulso hipnótico Born Slippy",
+      confirmLabel: "✓ Pulso Born Slippy activo",
+    },
+    medioSynth: {
+      knobGoals: [
+        { knob: "cutoff", applyValue: 0.62, rangeMin: 0.46, rangeMax: 0.86 },
+        { knob: "resonance", applyValue: 0.56, rangeMin: 0.4, rangeMax: 0.78 },
+        { knob: "env_mod", applyValue: 0.7, rangeMin: 0.52, rangeMax: 0.9 },
+      ],
+      bass: { cutoff: 0.62, resonance: 0.56, env_mod: 0.7, decay: 0.46, accent_amount: 0.86 },
+      instruction: "Abre CUTOFF, RESO y ENV MOD para el empuje rave brillante del sinte.",
+      compactInstruction: "Abre CUTOFF, RESO y ENV MOD",
+      knobHint: {
+        instruction: "Gira CUTOFF o ENV MOD del 303 para abrir el pulso rave.",
+        compactInstruction: "Gira CUTOFF o ENV MOD",
+      },
+      confirmLabel: "✓ Pulso rave brillante",
+    },
+    medioFx: {
+      knobGoals: [
+        { knob: "reverb", applyValue: 0.42, rangeMin: 0.24, rangeMax: 0.68 },
+        { knob: "delay", applyValue: 0.36, rangeMin: 0.2, rangeMax: 0.62 },
+      ],
+      fx: { reverb_level: 0.42, reverb_decay: 0.72, delay_level: 0.36, delay_feedback: 0.46 },
+      instruction: "Sube REVERB y DELAY para la épica sensación de festival británico de 1995.",
+      compactInstruction: "Sube REVERB de festival y DELAY",
+      knobHint: {
+        instruction: "Gira REVERB o DELAY para expandir el himno rave.",
+        compactInstruction: "Gira REVERB o DELAY",
+      },
+      confirmLabel: "✓ Espacio festivalero listo",
+    },
+    altoKit: {
+      selectTrack: "BD",
+      knobGoals: [
+        { knob: "bd_tune", applyValue: 0.38, rangeMin: 0.24, rangeMax: 0.46 },
+        { knob: "oh_decay", applyValue: 0.58, rangeMin: 0.44, rangeMax: 0.76 },
+      ],
+      drums: { BD: { tune: 0.38, decay: 0.68 }, OH: { decay: 0.58 } },
+      instruction: "Ajusta BD TUNE y OH DECAY en el panel para lograr el golpe masivo TR-909.",
+      compactInstruction: "Ajusta BD TUNE y OH DECAY",
+      knobHint: {
+        instruction: "Gira TUNE de BASS DRUM o DECAY de OPEN HIHAT.",
+        compactInstruction: "Gira BD TUNE o OH DECAY",
+      },
+      confirmLabel: "✓ Pegada 909 calibrada",
+    },
+    altoVariants: {
+      tracks: ["TOM", "SD"],
+      drumHits: [
+        { track: "TOM", step: 11, velocity: 0.74 },
+        { track: "TOM", step: 15, accent: true, velocity: 0.84 },
+        { track: "SD", step: 14, velocity: 0.64 },
+        { track: "SD", step: 15, accent: true, velocity: 0.8 },
+      ],
+      instruction: "Añade la subida rave: TOM en 12 y 16 más redoble de SNARE en 15 y 16.",
+      compactInstruction: "Variante: TOM 12/16 + SD 15/16",
+      confirmLabel: "✓ Subida rave activada",
+    },
+    expertoVoices: {
+      shaperTargets: ["bd_model_909", "bd_od", "bass_od"],
+      drums: {
+        BD: { model: "tr909", overdrive_on: true, overdrive_send: 0.54 },
+        SD: { overdrive_on: true, overdrive_send: 0.36 },
+      },
+      bass: { waveform: "saw", overdrive_on: true, overdrive_send: 0.58 },
+      instruction: "En SOUND SHAPERS confirma BD: TR-909 y activa BD Od.On + BASS Od.On.",
+      compactInstruction: "Shapers: TR-909 + BD Od.On + BASS Od.On",
+      confirmLabel: "✓ Saturación rave 1995 activa",
+      check: (p) =>
+        p.kit.voices[trackIndex("BD")].model === "tr909" &&
+        p.kit.voices[trackIndex("BD")].overdrive_on &&
+        p.bass.overdrive_on,
+    },
+    expertoStudio: {
+      shaperTargets: ["sidechain", "shaper_character"],
+      drums: { BD: { attack: 0.86 }, SD: { snappy: 0.84 } },
+      fx: {
+        overdrive_drive: 0.68,
+        sidechain_depth: 0.58,
+        sidechain_dg_bass: 0.68,
+        delay_sync: true,
+      },
+      drumHits: [{ track: "SD", step: 15, accent: true, velocity: 0.84, sub_step: "double" }],
+      instruction: "Sube Sidechain (SC), Od.dr y BD AtK en SOUND SHAPERS para el golpe final de Born Slippy.",
+      compactInstruction: "Shapers: SC + Od.dr + BD AtK",
+      confirmLabel: "✓ Born Slippy .NUXX completo",
+      check: (p, base?: ShaperBaseline) =>
+        shaperDelta(p.fx.sidechain_depth, base?.sidechainDepth, 0.14, 0.4) ||
+        shaperDelta(p.fx.overdrive_drive, base?.odDrive, 0.14, 0.5) ||
+        shaperDelta(p.kit.voices[trackIndex("BD")].attack, base?.bdAttack, 0.12),
     },
   },
 ];
