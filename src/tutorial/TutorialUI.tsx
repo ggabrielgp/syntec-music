@@ -36,14 +36,10 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({ tutorial, compact, onE
   return (
     <div className={`t8-tutorial-hud ${tutorial.confirming ? "is-confirm" : ""}`} role="status">
       <span className="t8-tutorial-hud-step">
-        {tutorial.lesson.name} · {tutorial.step.title}
+        {compact ? tutorial.step.title : `${tutorial.lesson.name} · ${tutorial.step.title}`}
       </span>
       <span className="t8-tutorial-hud-copy">
-        {tutorial.confirming
-          ? tutorial.step.confirmLabel
-          : compact
-          ? tutorial.step.compactInstruction
-          : tutorial.step.instruction}
+        {tutorial.confirming ? tutorial.step.confirmLabel : tutorial.step.instruction}
       </span>
       <button type="button" className="t8-tutorial-hud-btn is-primary" onClick={tutorial.applyCurrentStep}>
         Aplicar paso

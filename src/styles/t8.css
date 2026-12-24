@@ -159,6 +159,8 @@ body,
   font-weight: 700;
   letter-spacing: 0.05em;
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .t8-desk-pill:hover {
@@ -2217,6 +2219,19 @@ html.t8-compact-landscape .t8-drawer-hint {
   color: #fff;
 }
 
+.t8-top-status.is-tutorial-hud {
+  max-width: none;
+}
+
+.t8-top-status.is-tutorial-hud .t8-tutorial-entry,
+.t8-top-status.is-tutorial-hud .t8-export-cluster {
+  display: none;
+}
+
+.t8-top-status.is-tutorial-hud .t8-top-status-right {
+  flex-shrink: 0;
+}
+
 .t8-tutorial-hud {
   display: flex;
   align-items: center;
@@ -2241,7 +2256,7 @@ html.t8-compact-landscape .t8-drawer-hint {
   color: #d5dbe3;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
 }
 
 .t8-tutorial-hud-btn {
@@ -2258,6 +2273,7 @@ html.t8-compact-landscape .t8-drawer-hint {
   letter-spacing: 0.03em;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .t8-tutorial-hud-btn.is-primary {
@@ -2449,19 +2465,37 @@ html.t8-compact-landscape .t8-tutorial-style-blurb {
   font-size: 10px;
 }
 
+html.t8-compact-landscape .t8-top-status.is-tutorial-hud {
+  padding: 0;
+  gap: 4px;
+}
+
 html.t8-compact-landscape .t8-tutorial-hud {
   height: 26px;
-  gap: 4px;
+  gap: 3px;
+}
+
+html.t8-compact-landscape .t8-tutorial-hud-step,
+html.t8-compact-landscape .t8-tutorial-hud-copy,
+html.t8-compact-landscape .t8-tutorial-hud.is-complete strong {
+  font-size: 9px;
+  letter-spacing: 0;
 }
 
 html.t8-compact-landscape .t8-tutorial-hud-btn {
   min-height: 24px;
-  padding: 2px 6px;
+  padding: 2px 4px;
   font-size: 9px;
+  letter-spacing: 0;
 }
 
-html.t8-compact-landscape .t8-top-status:has(.t8-tutorial-hud) .t8-export-cluster {
-  display: none;
+html.t8-compact-landscape .t8-top-status.is-tutorial-hud .t8-desk-pill {
+  padding: 4px 5px;
+  letter-spacing: 0.02em;
+}
+
+html.t8-compact-landscape .t8-top-status.is-tutorial-hud .t8-top-status-right {
+  gap: 4px;
 }
 
 html.t8-compact-landscape .t8-tutorial-hud.is-complete {

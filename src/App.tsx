@@ -602,7 +602,7 @@ export default function App() {
         </div>
       )}
       {/* SUBTLE DESK UTILITY BAR */}
-      <div className="t8-top-status">
+      <div className={`t8-top-status ${tutorial.hudVisible || tutorial.phase === "exit" ? "is-tutorial-hud" : ""}`}>
         <div className="t8-top-status-left">
           {tutorial.hudVisible ? (
             <TutorialHud
