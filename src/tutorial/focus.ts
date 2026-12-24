@@ -244,42 +244,74 @@ export function resolveTutorialFocus(
     return stepKeyFocus(keys, copy);
   }
 
-  if (step.index === 1 || step.index === 2) {
-    const allowed = step.requireTracks ?? [];
-    const hits = step.drumHits ?? [];
-    const selectedAllowed = allowed.includes(ctx.selectedTrack);
-    if (!selectedAllowed) {
-      const pending = allowed.filter((track) => remainingDrumSteps(ctx.pattern, hits, track).length > 0);
-      const tracks = pending.length ? pending : allowed;
-      return trackFocus(tracks, selectCopy(tracks));
-    }
-    const remaining = remainingDrumSteps(ctx.pattern, hits, ctx.selectedTrack);
-    if (remaining.length === 0) {
-      const nextTrack = allowed.find(
-        (track) => track !== ctx.selectedTrack && remainingDrumSteps(ctx.pattern, hits, track).length > 0
+  const drumHits = step.drumHits ?? [];
+  const bassHits = step.bassHits ?? [];
+  if (drumHits.length > 0 || bassHits.length > 0) {
+    if (drumHits.length > 0) {
+      const reqDrumTracks = (step.requireTracks ?? []).filter(
+        (track): track is Exclude<SelectedTrack, "BASS"> => track !== "BASS"
       );
-      if (nextTrack) return trackFocus([nextTrack], TRACK_COPY[nextTrack].select);
+      const hitDrumTracks = [...new Set(drumHits.map((hit) => hit.track))];
+      const drumTracks = reqDrumTracks.length > 0 ? reqDrumTracks : hitDrumTracks;
+      const pendingDrumTracks = drumTracks.filter(
+        (track) => remainingDrumSteps(ctx.pattern, drumHits, track).length > 0
+      );
+
+      if (pendingDrumTracks.length > 0) {
+        if (pendingDrumTracks.includes(ctx.selectedTrack as Exclude<SelectedTrack, "BASS">)) {
+          const remaining = remainingDrumSteps(ctx.pattern, drumHits, ctx.selectedTrack);
+          return stepKeyFocus(remaining, TRACK_COPY[ctx.selectedTrack].keys);
+        }
+        return trackFocus(pendingDrumTracks, selectCopy(pendingDrumTracks));
+      }
+
+      if (bassHits.length === 0) {
+        if (drumTracks.includes(ctx.selectedTrack as Exclude<SelectedTrack, "BASS">)) {
+          return stepKeyFocus([], TRACK_COPY[ctx.selectedTrack].keys);
+        }
+        return trackFocus(drumTracks, selectCopy(drumTracks));
+      }
     }
-    const track = ctx.selectedTrack === "BASS" ? allowed[0] ?? "SD" : ctx.selectedTrack;
-    return stepKeyFocus(remaining, TRACK_COPY[track].keys);
+
+    if (bassHits.length > 0) {
+      if (ctx.selectedTrack !== "BASS") {
+        return trackFocus(["BASS"], TRACK_COPY.BASS.select);
+      }
+      return stepKeyFocus(remainingBassSteps(ctx.pattern, step), TRACK_COPY.BASS.keys);
+    }
   }
 
-  if (step.index === 3) {
-    if (ctx.selectedTrack !== "BASS") {
-      return trackFocus(["BASS"], TRACK_COPY.BASS.select);
-    }
-    return stepKeyFocus(remainingBassSteps(ctx.pattern, step), TRACK_COPY.BASS.keys);
+  if (step.knobGoals && step.knobGoals.length > 0) {
+    const knobs = step.knobGoals.map((goal) => goal.knob);
+    const first = knobs[0];
+    return withCopy(
+      {
+        targets: knobs.map((knob) => ({ kind: "knob" as const, knob })),
+        arrow: first ? { kind: "knob", knob: first } : null,
+      },
+      knobCopy(step)
+    );
   }
 
-  const knobs = (step.knobGoals ?? []).map((goal) => goal.knob);
-  const first = knobs[0];
-  return withCopy(
-    {
-      targets: knobs.map((knob) => ({ kind: "knob" as const, knob })),
-      arrow: first ? { kind: "knob", knob: first } : null,
-    },
-    knobCopy(step)
-  );
+  if (step.shaperTargets && step.shaperTargets.length > 0) {
+    const targets: TutorialTarget[] = step.shaperTargets.map((shaper) => ({
+      kind: "shaper" as const,
+      shaper,
+    }));
+    return {
+      targets,
+      arrow: targets[0] ?? null,
+      instruction: step.shaperHint?.instruction ?? step.instruction,
+      compactInstruction: step.shaperHint?.compactInstruction ?? step.compactInstruction,
+    };
+  }
+
+  return {
+    targets: step.targets,
+    arrow: step.targets[0] ?? null,
+    instruction: step.instruction,
+    compactInstruction: step.compactInstruction,
+  };
 }
 
 export function sameTarget(a: TutorialTarget | null, b: TutorialTarget | null): boolean {
@@ -288,5 +320,6 @@ export function sameTarget(a: TutorialTarget | null, b: TutorialTarget | null): 
   if (a.kind === "track" && b.kind === "track") return a.track === b.track;
   if (a.kind === "step" && b.kind === "step") return a.step === b.step;
   if (a.kind === "knob" && b.kind === "knob") return a.knob === b.knob;
+  if (a.kind === "shaper" && b.kind === "shaper") return a.shaper === b.shaper;
   return false;
 }

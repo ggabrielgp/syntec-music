@@ -24,6 +24,7 @@ import {
   trackIndex,
 } from "../types/t8";
 import { T8_PRESETS, T8Preset } from "../presets/t8Presets";
+import { TutorialShaperId } from "../tutorial/lessons";
 import { BackupResetSection } from "./BackupResetSection";
 
 export type DrawerTab = "MIXER" | "STEP" | "SOUND" | "SONG" | "PRESETS";
@@ -52,6 +53,8 @@ interface StudioMenuDrawerProps {
   onRestoreBank: (bank: PatternBank) => void;
   onFactoryReset: () => void;
   onBeforeBackupMutate: () => void;
+  isShaperTarget?: (id: TutorialShaperId) => boolean;
+  isShaperArrowTarget?: (id: TutorialShaperId) => boolean;
   onClose: () => void;
 }
 
@@ -104,8 +107,14 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
   onRestoreBank,
   onFactoryReset,
   onBeforeBackupMutate,
+  isShaperTarget,
+  isShaperArrowTarget,
   onClose,
 }) => {
+  const shaperAttr = (id: TutorialShaperId, allowArrow = true) => ({
+    ...(isShaperTarget?.(id) ? ({ "data-tutorial-target": "active" } as const) : {}),
+    ...(allowArrow && isShaperArrowTarget?.(id) ? ({ "data-tutorial-arrow": "true" } as const) : {}),
+  });
   const isBass = selectedTrack === "BASS";
   const activeDrumTrack: DrumTrack = isBass ? "BD" : selectedTrack;
   const activeDrumParams = pattern.kit.voices[trackIndex(activeDrumTrack)];
@@ -818,7 +827,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
           <div className="t8-drawer-row">
             <div className="t8-drawer-section">
               <span className="t8-drawer-tag">BD / SD / TOM / HC SHAPERS</span>
-              <label className="t8-mini-slider">
+              <label className="t8-mini-slider" {...shaperAttr("shaper_character", true)}>
                 BD AtK {Math.round(bdParams.attack * 255)}
                 <input
                   type="range"
@@ -828,7 +837,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   onChange={(e) => updateDrumVoice("BD", { attack: Number(e.target.value) / 255 })}
                 />
               </label>
-              <label className="t8-mini-slider">
+              <label className="t8-mini-slider" {...shaperAttr("shaper_character", false)}>
                 SD SnPy {Math.round(sdParams.snappy * 255)}
                 <input
                   type="range"
@@ -838,7 +847,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   onChange={(e) => updateDrumVoice("SD", { snappy: Number(e.target.value) / 255 })}
                 />
               </label>
-              <label className="t8-mini-slider">
+              <label className="t8-mini-slider" {...shaperAttr("shaper_character", false)}>
                 TOM CoLr {Math.round(tomParams.color * 100)}
                 <input
                   type="range"
@@ -848,7 +857,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   onChange={(e) => updateDrumVoice("TOM", { color: Number(e.target.value) / 100 })}
                 />
               </label>
-              <label className="t8-mini-slider">
+              <label className="t8-mini-slider" {...shaperAttr("shaper_character", false)}>
                 HC CoLr {Math.round(hcParams.color * 100)}
                 <input
                   type="range"
@@ -885,26 +894,39 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                 O.tNp {pattern.kit.oh_tempo_sync ? "ON" : "OFF"}
               </button>
               <div className="t8-seg-switch">
-                {TOM_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    className={tomParams.tom_mode === m.id ? "is-on" : ""}
-                    onClick={() => updateDrumVoice("TOM", { tom_mode: m.id })}
-                  >
-                    {m.label}
-                  </button>
-                ))}
+                {TOM_MODES.map((m) => {
+                  const tomShaperId: TutorialShaperId = m.id === "tom1" ? "tom_low" : "tom_mid";
+                  return (
+                    <button
+                      key={m.id}
+                      className={tomParams.tom_mode === m.id ? "is-on" : ""}
+                      onClick={() => updateDrumVoice("TOM", { tom_mode: m.id })}
+                      {...shaperAttr(tomShaperId)}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
               </div>
               <div className="t8-seg-switch">
-                {HC_MODES.map((m) => (
-                  <button
-                    key={m.id}
-                    className={hcParams.hc_mode === m.id ? "is-on" : ""}
-                    onClick={() => updateDrumVoice("HC", { hc_mode: m.id })}
-                  >
-                    {m.label}
-                  </button>
-                ))}
+                {HC_MODES.map((m) => {
+                  const hcShaperId: TutorialShaperId =
+                    m.id === "hand_clap"
+                      ? "hc_clap"
+                      : m.id === "noise_tom"
+                      ? "hc_noise_tom"
+                      : "hc_high_tom";
+                  return (
+                    <button
+                      key={m.id}
+                      className={hcParams.hc_mode === m.id ? "is-on" : ""}
+                      onClick={() => updateDrumVoice("HC", { hc_mode: m.id })}
+                      {...shaperAttr(hcShaperId)}
+                    >
+                      {m.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -916,12 +938,14 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                 <button
                   className={pattern.bass.waveform === "saw" ? "is-on" : ""}
                   onClick={() => updateBass({ waveform: "saw" })}
+                  {...shaperAttr("bass_wave_saw")}
                 >
                   303 SAW
                 </button>
                 <button
                   className={pattern.bass.waveform === "square" ? "is-on" : ""}
                   onClick={() => updateBass({ waveform: "square" })}
+                  {...shaperAttr("bass_wave_square")}
                 >
                   303 SQR
                 </button>
@@ -939,15 +963,24 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                 />
               </label>
               <div className="t8-seg-switch">
-                {VOICE_MODELS.map((m) => (
-                  <button
-                    key={m.id}
-                    className={activeDrumParams.model === m.id ? "is-on" : ""}
-                    onClick={() => updateDrumVoice(activeDrumTrack, { model: m.id })}
-                  >
-                    {activeDrumTrack}: {m.label}
-                  </button>
-                ))}
+                {VOICE_MODELS.map((m) => {
+                  const modelShaperId: TutorialShaperId =
+                    m.id === "tr909"
+                      ? "bd_model_909"
+                      : m.id === "tr808"
+                      ? "bd_model_808"
+                      : "bd_model_606";
+                  return (
+                    <button
+                      key={m.id}
+                      className={activeDrumParams.model === m.id ? "is-on" : ""}
+                      onClick={() => updateDrumVoice(activeDrumTrack, { model: m.id })}
+                      {...shaperAttr(modelShaperId)}
+                    >
+                      {activeDrumTrack}: {m.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -964,7 +997,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   </button>
                 ))}
               </div>
-              <label className="t8-mini-slider">
+              <label className="t8-mini-slider" {...shaperAttr("sidechain")}>
                 SC {Math.round(pattern.fx.sidechain_depth * 100)}
                 <input
                   type="range"
@@ -1012,11 +1045,18 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
               </label>
               {DRUM_TRACKS.map((track) => {
                 const v = pattern.kit.voices[trackIndex(track)];
+                const odShaper =
+                  track === "BD"
+                    ? shaperAttr("bd_od")
+                    : track === "SD"
+                    ? shaperAttr("sd_od")
+                    : {};
                 return (
                   <span key={track} className="t8-od-chip">
                     <button
                       className={`t8-desk-pill ${v.overdrive_on ? "is-active" : ""}`}
                       onClick={() => updateDrumVoice(track, { overdrive_on: !v.overdrive_on })}
+                      {...odShaper}
                     >
                       {track} Od.On
                     </button>
@@ -1038,6 +1078,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
               <button
                 className={`t8-desk-pill ${pattern.bass.overdrive_on ? "is-active" : ""}`}
                 onClick={() => updateBass({ overdrive_on: !pattern.bass.overdrive_on })}
+                {...shaperAttr("bass_od")}
               >
                 BASS Od.On
               </button>
@@ -1112,6 +1153,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
               <button
                 className={`t8-desk-pill ${pattern.fx.delay_sync ? "is-active" : ""}`}
                 onClick={() => updateFx({ delay_sync: !pattern.fx.delay_sync })}
+                {...shaperAttr("delay_sync")}
               >
                 d.Syn {pattern.fx.delay_sync ? "ON" : "OFF"}
               </button>
