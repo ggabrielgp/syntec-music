@@ -550,6 +550,8 @@ export default function App() {
 
   return (
     <div className={`t8-desk ${compactLandscape ? "is-compact-landscape" : ""} ${portraitLock ? "is-portrait-lock" : ""}`}>
+      <div className="t8-studio-vignette" aria-hidden="true" />
+      <div className="t8-studio-grain" aria-hidden="true" />
       {portraitLock && (
         <div className="t8-rotate-overlay" role="dialog" aria-label="Rotate to landscape">
           <div className="t8-rotate-card">
@@ -617,6 +619,7 @@ export default function App() {
         <div className="t8-rig">
           <div className="t8-desk-shadow" aria-hidden="true" />
           <main className="t8-hardware">
+            <span className="t8-chassis-grain" aria-hidden="true" />
             {/* TOP HEADER BEZEL */}
             <header className="t8-bezel-header">
               <div className="t8-brand-mark">
@@ -676,6 +679,7 @@ export default function App() {
 
             {/* RECESSED JET-BLACK INNER FACEPLATE */}
             <div className="t8-faceplate">
+              <span className="t8-face-grain" aria-hidden="true" />
               <div className="t8-columns-grid">
                 {/* COL 1: DISPLAY + TEMPO + TRANSPORT */}
                 <div className="t8-col t8-col-transport">
@@ -1251,7 +1255,9 @@ export default function App() {
               </div>
             </div>
           </main>
-          <div className="t8-orange-base" aria-hidden="true" />
+          <div className="t8-orange-base" aria-hidden="true">
+            <span className="t8-base-grain" />
+          </div>
         </div>
       </div>
       </div>

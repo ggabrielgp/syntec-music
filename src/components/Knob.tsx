@@ -1,4 +1,4 @@
-import React, { useMemo, useRef } from "react";
+import React, { useRef } from "react";
 
 export type KnobCollar = "red" | "orange" | "yellow" | "white" | "none";
 export type KnobVariant = "halo" | "mini" | "encoder" | "decay-dial";
@@ -23,85 +23,6 @@ const COLLAR_HEX: Record<KnobCollar, string> = {
   yellow: "#ebd026",
   white: "#eceff4",
   none: "transparent",
-};
-
-type CylinderKind = "knurl" | "smooth" | "decay";
-
-interface CylinderSpec {
-  diameter: number;
-  height: number;
-  faces: number;
-  kind: CylinderKind;
-}
-
-const CYLINDER: Record<KnobVariant, CylinderSpec> = {
-  halo: { diameter: 28, height: 20, faces: 22, kind: "knurl" },
-  mini: { diameter: 24, height: 16, faces: 20, kind: "knurl" },
-  encoder: { diameter: 46, height: 24, faces: 26, kind: "smooth" },
-  "decay-dial": { diameter: 44, height: 14, faces: 24, kind: "decay" },
-};
-
-function faceShade(index: number, faces: number): number {
-  const theta = (index / faces) * Math.PI * 2;
-  // CSS +Y is down. Light arrives from the upper-left of the faceplate.
-  const nx = Math.sin(theta);
-  const ny = -Math.cos(theta);
-  const ndotl = nx * -0.62 + ny * -0.78;
-  return Math.max(0.22, Math.min(1, 0.46 + ndotl * 0.54));
-}
-
-const KnobCylinder: React.FC<{
-  spec: CylinderSpec;
-  angle: number;
-  capClassName: string;
-  children?: React.ReactNode;
-  overlay?: React.ReactNode;
-}> = ({ spec, angle, capClassName, children, overlay }) => {
-  const { diameter, height, faces, kind } = spec;
-  const radius = diameter / 2;
-  const faceW = diameter * Math.sin(Math.PI / faces) + 0.85;
-
-  const wall = useMemo(
-    () =>
-      Array.from({ length: faces }, (_, i) => {
-        const shade = faceShade(i, faces);
-        return (
-          <span
-            key={i}
-            className={`t8k-face t8k-face--${kind}`}
-            style={
-              {
-                width: `${faceW}px`,
-                height: `${height}px`,
-                marginLeft: `${-faceW / 2}px`,
-                marginTop: `${-height / 2}px`,
-                transform: `rotateZ(${(360 / faces) * i}deg) translateY(${-radius}px) translateZ(${height / 2}px) rotateX(90deg)`,
-                "--face-shade": shade.toFixed(3),
-              } as React.CSSProperties
-            }
-          />
-        );
-      }),
-    [diameter, faceW, faces, height, kind, radius]
-  );
-
-  return (
-    <div
-      className={`t8k-cyl t8k-cyl--${kind}`}
-      style={{ width: diameter, height: diameter }}
-    >
-      <span className="t8k-cyl-bottom" />
-      {wall}
-      <div className={`t8k-topcap ${capClassName}`}>
-        <span className="t8k-cap-bevel" />
-        <span className="t8k-cap-spec" />
-        <div className="t8k-cap-rotor" style={{ transform: `rotateZ(${angle}deg)` }}>
-          {children}
-        </div>
-        {overlay}
-      </div>
-    </div>
-  );
 };
 
 export const Knob: React.FC<KnobProps> = ({
@@ -184,18 +105,15 @@ export const Knob: React.FC<KnobProps> = ({
           {...pointerHandlers}
           title={tooltip}
         >
-          <div className="t8k-cast-shadow t8k-cast-shadow--decay" />
-          <div className="t8k-skirt t8k-skirt--decay" />
-          <KnobCylinder
-            spec={CYLINDER["decay-dial"]}
-            angle={angle}
-            capClassName="t8k-topcap--decay"
-            overlay={<span className="t8k-decay-text">{label ?? "DECAY"}</span>}
-          >
-            <span className="t8k-decay-indicator">
-              <i />
-            </span>
-          </KnobCylinder>
+          <div className="t8k-barrel t8k-barrel--decay" />
+          <div className="t8k-topcap t8k-topcap--decay">
+            <div className="t8k-cap-rotor" style={{ transform: `rotateZ(${angle}deg)` }}>
+              <span className="t8k-decay-indicator">
+                <i />
+              </span>
+            </div>
+            <span className="t8k-decay-text">{label ?? "DECAY"}</span>
+          </div>
         </div>
       </div>
     );
@@ -210,11 +128,12 @@ export const Knob: React.FC<KnobProps> = ({
           {...pointerHandlers}
           title={tooltip}
         >
-          <div className="t8k-cast-shadow t8k-cast-shadow--encoder" />
-          <div className="t8k-skirt t8k-skirt--encoder" />
-          <KnobCylinder spec={CYLINDER.encoder} angle={angle} capClassName="t8k-topcap--encoder">
-            <span className="t8k-encoder-dimple" />
-          </KnobCylinder>
+          <div className="t8k-barrel t8k-barrel--encoder" />
+          <div className="t8k-topcap t8k-topcap--encoder">
+            <div className="t8k-cap-rotor" style={{ transform: `rotateZ(${angle}deg)` }}>
+              <span className="t8k-encoder-dimple" />
+            </div>
+          </div>
         </div>
         {label && <span className="t8k-label t8k-label--wide">{label}</span>}
       </div>
@@ -222,7 +141,6 @@ export const Knob: React.FC<KnobProps> = ({
   }
 
   const isHalo = variant === "halo";
-  const spec = isHalo ? CYLINDER.halo : CYLINDER.mini;
 
   return (
     <div className={`t8k-wrap ${isHalo ? "t8k-wrap--halo" : "t8k-wrap--mini"}`}>
@@ -243,15 +161,12 @@ export const Knob: React.FC<KnobProps> = ({
               : undefined
           }
         />
-        <div className={`t8k-cast-shadow ${isHalo ? "t8k-cast-shadow--halo" : "t8k-cast-shadow--mini"}`} />
-        <div className={`t8k-skirt ${isHalo ? "t8k-skirt--halo" : "t8k-skirt--mini"}`} />
-        <KnobCylinder
-          spec={spec}
-          angle={angle}
-          capClassName={isHalo ? "t8k-topcap--halo" : "t8k-topcap--mini"}
-        >
-          <span className="t8k-pointer" />
-        </KnobCylinder>
+        <div className={`t8k-barrel ${isHalo ? "t8k-barrel--halo" : "t8k-barrel--mini"}`} />
+        <div className={`t8k-topcap ${isHalo ? "t8k-topcap--halo" : "t8k-topcap--mini"}`}>
+          <div className="t8k-cap-rotor" style={{ transform: `rotateZ(${angle}deg)` }}>
+            <span className="t8k-pointer" />
+          </div>
+        </div>
       </div>
 
       <div className="t8k-dots" aria-hidden="true">
