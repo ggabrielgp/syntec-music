@@ -11,8 +11,8 @@ Scope: Add a subtle `(?)` helper button directly above the red 14-segment LED di
 
 ## Tasks
 
-- [ ] **T1** (`S1-S2`) [worker] Create `src/panel/displayCodeHelp.ts`, add `(?)` helper + last-flash memory + Portal popover/glossary in `src/components/Display7Seg.tsx`, and style cleanly in `src/styles/t8.css` — commit: pending
-- [ ] **T2** (`S3`) [worker] Extend `LessonRecipe` / `buildPatternFromRecipe` in `src/tutorial/lessons.ts` with `tie` + `presetExtension` (32-step + `motionSteps` + `rhythmAccentSteps`), and upgrade all 9 Modern DJ tracks in `src/tutorial/modernSongs.ts` and `src/presets/t8Presets.ts` to exact studio BPM, key, 32-step musical patterns, and live Motion Recording — commit: pending
+- [x] **T1** (`S1-S2`) [worker] Create `src/panel/displayCodeHelp.ts`, add `(?)` helper + last-flash memory + Portal popover/glossary in `src/components/Display7Seg.tsx`, and style cleanly in `src/styles/t8.css` — commit: `49e8c76` (slice boundary: full LED code decoder + glossary + Portal popover)
+- [x] **T2** (`S3`) [worker] Extend `LessonRecipe` / `buildPatternFromRecipe` in `src/tutorial/lessons.ts` with `tie` + `presetExtension` (32-step + `motionSteps` + `rhythmAccentSteps`), and upgrade all 9 Modern DJ tracks in `src/tutorial/modernSongs.ts` and `src/presets/t8Presets.ts` to exact studio BPM, key, 32-step musical patterns, and live Motion Recording — commit: `9a5ca8a` (verified via `pnpm build` + live browser checks)
 
 ## Log
 
