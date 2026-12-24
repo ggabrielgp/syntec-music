@@ -59,14 +59,15 @@ function applyCompactFit(compact: boolean): void {
   const visualTop = Math.min(stageRect.top, ...visualRects.map((r) => r.top));
   const visualBottom = Math.max(stageRect.bottom, ...visualRects.map((r) => r.bottom));
   const visualW = Math.max(stage.offsetWidth, DESIGN_WIDTH, visualRight - visualLeft, 1);
-  const visualH = Math.max(stage.offsetHeight, visualBottom - visualTop, 1);
+  // Keep a 3D tilt/shadow allowance so TOP ↔ 3D toggles never clip or rescale mid-animation.
+  const visualH = Math.max(stage.offsetHeight, visualBottom - visualTop, 1) + 52;
   const scale = Math.min(1, availW / visualW, availH / visualH);
   root.style.setProperty("--t8-design-width", `${DESIGN_WIDTH}px`);
   root.style.setProperty("--t8-design-height", `${visualH}px`);
   root.style.setProperty("--t8-fit-scale", String(Math.max(0.28, scale)));
 }
 
-export function useViewportLayout(menuOpen: boolean, view3D = true): ViewportLayout {
+export function useViewportLayout(menuOpen: boolean): ViewportLayout {
   const [layout, setLayout] = useState<ViewportLayout>(() => {
     if (typeof window === "undefined") {
       return { portraitLock: false, compactLandscape: false };
@@ -90,11 +91,14 @@ export function useViewportLayout(menuOpen: boolean, view3D = true): ViewportLay
     };
 
     apply();
+    const onViewSettled = () => apply();
     window.addEventListener("resize", apply);
     window.addEventListener("orientationchange", apply);
     window.visualViewport?.addEventListener("resize", apply);
     window.visualViewport?.addEventListener("scroll", apply);
+    const settleTimer = window.setTimeout(onViewSettled, 460);
     return () => {
+      window.clearTimeout(settleTimer);
       window.removeEventListener("resize", apply);
       window.removeEventListener("orientationchange", apply);
       window.visualViewport?.removeEventListener("resize", apply);
@@ -104,7 +108,7 @@ export function useViewportLayout(menuOpen: boolean, view3D = true): ViewportLay
       document.documentElement.style.removeProperty("--t8-design-height");
       document.documentElement.style.removeProperty("--t8-design-width");
     };
-  }, [menuOpen, view3D]);
+  }, [menuOpen]);
 
   return layout;
 }
