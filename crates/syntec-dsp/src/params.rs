@@ -658,6 +658,10 @@ fn default_motion_steps() -> [StepMotion; MAX_STEPS] {
     [StepMotion::default(); MAX_STEPS]
 }
 
+fn default_rhythm_accent_steps() -> Vec<bool> {
+    vec![false; MAX_STEPS]
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pattern {
     pub name: String,
@@ -677,6 +681,9 @@ pub struct Pattern {
     /// Per-step Motion parameter automation overrides.
     #[serde(default = "default_motion_steps")]
     pub motion_steps: [StepMotion; MAX_STEPS],
+    /// Official T-8 global rhythm accent lane (per step, 0..MAX_STEPS).
+    #[serde(default = "default_rhythm_accent_steps")]
+    pub rhythm_accent_steps: Vec<bool>,
     pub drum_steps: [[DrumStep; MAX_STEPS]; NUM_DRUM_TRACKS],
     pub bass_steps: [BassStep; MAX_STEPS],
     pub kit: KitParams,
@@ -707,6 +714,7 @@ impl Default for Pattern {
             fill_pattern: None,
             motion_enabled: true,
             motion_steps: [StepMotion::default(); MAX_STEPS],
+            rhythm_accent_steps: default_rhythm_accent_steps(),
             drum_steps: [[DrumStep::default(); MAX_STEPS]; NUM_DRUM_TRACKS],
             bass_steps: [BassStep::default(); MAX_STEPS],
             kit: KitParams::default(),
@@ -726,6 +734,7 @@ impl Pattern {
             DrumTrack::ALL
                 .iter()
                 .all(|&t| !self.drum_steps[t.index()][s].active)
+                && !self.rhythm_accent_steps.get(s).copied().unwrap_or(false)
                 && self.motion_steps[s].is_empty()
         })
     }
@@ -751,7 +760,11 @@ impl Pattern {
                     self.drum_steps[track][s + 16] = self.drum_steps[track][s];
                 }
             }
+            if self.rhythm_accent_steps.len() < MAX_STEPS {
+                self.rhythm_accent_steps.resize(MAX_STEPS, false);
+            }
             for s in 0..16 {
+                self.rhythm_accent_steps[s + 16] = self.rhythm_accent_steps[s];
                 self.motion_steps[s + 16] = self.motion_steps[s];
             }
         }
@@ -771,6 +784,13 @@ impl Pattern {
                     self.drum_steps[track][(i + shift) % MAX_STEPS] = old[i];
                 }
             }
+            if self.rhythm_accent_steps.len() < MAX_STEPS {
+                self.rhythm_accent_steps.resize(MAX_STEPS, false);
+            }
+            let old_accent = self.rhythm_accent_steps.clone();
+            for i in 0..MAX_STEPS {
+                self.rhythm_accent_steps[(i + shift) % MAX_STEPS] = old_accent[i];
+            }
             let old_motion = self.motion_steps;
             for i in 0..MAX_STEPS {
                 self.motion_steps[(i + shift) % MAX_STEPS] = old_motion[i];
@@ -784,6 +804,32 @@ impl Pattern {
         }
     }
 
+    /// Rotate a single drum track's steps within `last_step` (`Some(track)`),
+    /// or the bass track's steps within `bass_last_step` (`None`), circularly
+    /// forward (`+1`) or backward (`-1`) without losing step data.
+    pub fn shift_track_steps(&mut self, track: Option<DrumTrack>, steps: i32) {
+        match track {
+            Some(t) => {
+                let len = self.last_step.clamp(1, MAX_STEPS);
+                let n = len as i32;
+                let shift = ((steps % n) + n) % n;
+                if shift == 0 {
+                    return;
+                }
+                self.drum_steps[t.index()][..len].rotate_right(shift as usize);
+            }
+            None => {
+                let len = self.bass_last_step.clamp(1, MAX_STEPS);
+                let n = len as i32;
+                let shift = ((steps % n) + n) % n;
+                if shift == 0 {
+                    return;
+                }
+                self.bass_steps[..len].rotate_right(shift as usize);
+            }
+        }
+    }
+
     pub fn copy_scope_from(&mut self, src: &Pattern, scope: PatternScope) {
         match scope {
             PatternScope::All => {
@@ -793,6 +839,7 @@ impl Pattern {
             }
             PatternScope::Rhythm => {
                 self.drum_steps = src.drum_steps;
+                self.rhythm_accent_steps = src.rhythm_accent_steps.clone();
                 self.last_step = src.last_step;
                 self.motion_steps = src.motion_steps;
                 self.motion_enabled = src.motion_enabled;

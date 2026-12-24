@@ -1261,4 +1261,76 @@ mod tests {
             assert!(!preset.bass_triplet);
         }
     }
+
+    #[test]
+    fn hybrid_factory_kit_defaults_and_rhythm_accent_steps_serde_compat() {
+        let kit = KitParams::default();
+        assert_eq!(kit.voices[DrumTrack::Bd.index()].model, DrumVoiceModel::Tr909);
+        assert_eq!(kit.voices[DrumTrack::Sd.index()].model, DrumVoiceModel::Tr606);
+        assert_eq!(kit.voices[DrumTrack::Tom.index()].model, DrumVoiceModel::Tr808);
+        assert_eq!(kit.voices[DrumTrack::Hc.index()].model, DrumVoiceModel::Tr808);
+        assert_eq!(kit.voices[DrumTrack::Ch.index()].model, DrumVoiceModel::Tr606);
+        assert_eq!(kit.voices[DrumTrack::Oh.index()].model, DrumVoiceModel::Tr606);
+
+        let pat = Pattern::default();
+        assert_eq!(pat.rhythm_accent_steps.len(), MAX_STEPS);
+        assert!(pat.rhythm_accent_steps.iter().all(|&a| !a));
+
+        // Legacy Pattern JSON without `rhythm_accent_steps` must deserialize cleanly.
+        let mut val = serde_json::to_value(&pat).expect("serialize pattern");
+        val.as_object_mut().unwrap().remove("rhythm_accent_steps");
+        let parsed: Pattern = serde_json::from_value(val).expect("legacy pattern without rhythm_accent_steps");
+        assert_eq!(parsed.rhythm_accent_steps.len(), MAX_STEPS);
+        assert!(parsed.rhythm_accent_steps.iter().all(|&a| !a));
+    }
+
+    #[test]
+    fn shift_track_steps_rotates_single_track_and_bass_within_last_step() {
+        let mut pat = Pattern::default();
+        pat.last_step = 8;
+        pat.bass_last_step = 6;
+
+        pat.drum_steps[DrumTrack::Bd.index()][0].active = true;
+        pat.drum_steps[DrumTrack::Bd.index()][7].active = true;
+        pat.drum_steps[DrumTrack::Bd.index()][10].active = true; // outside last_step
+        pat.drum_steps[DrumTrack::Sd.index()][0].active = true;
+
+        pat.shift_track_steps(Some(DrumTrack::Bd), 1);
+        assert!(pat.drum_steps[DrumTrack::Bd.index()][0].active, "step 7 wraps to 0");
+        assert!(pat.drum_steps[DrumTrack::Bd.index()][1].active, "step 0 moves to 1");
+        assert!(!pat.drum_steps[DrumTrack::Bd.index()][7].active);
+        assert!(pat.drum_steps[DrumTrack::Bd.index()][10].active, "step outside last_step untouched");
+        assert!(pat.drum_steps[DrumTrack::Sd.index()][0].active, "other drum track untouched");
+
+        pat.shift_track_steps(Some(DrumTrack::Bd), -1);
+        assert!(pat.drum_steps[DrumTrack::Bd.index()][0].active);
+        assert!(pat.drum_steps[DrumTrack::Bd.index()][7].active);
+        assert!(!pat.drum_steps[DrumTrack::Bd.index()][1].active);
+
+        pat.bass_steps[0] = BassStep { active: true, note: 36, ..BassStep::default() };
+        pat.bass_steps[5] = BassStep { active: true, note: 48, ..BassStep::default() };
+        pat.bass_steps[8] = BassStep { active: true, note: 60, ..BassStep::default() };
+
+        pat.shift_track_steps(None, 1);
+        assert_eq!(pat.bass_steps[0].note, 48);
+        assert!(pat.bass_steps[0].active);
+        assert_eq!(pat.bass_steps[1].note, 36);
+        assert!(pat.bass_steps[1].active);
+        assert!(!pat.bass_steps[5].active);
+        assert_eq!(pat.bass_steps[8].note, 60);
+
+        pat.shift_track_steps(None, -1);
+        assert_eq!(pat.bass_steps[0].note, 36);
+        assert_eq!(pat.bass_steps[5].note, 48);
+
+        // Edge lengths must never panic
+        for edge in [0, 1, 99] {
+            pat.last_step = edge;
+            pat.bass_last_step = edge;
+            pat.shift_track_steps(Some(DrumTrack::Bd), 1);
+            pat.shift_track_steps(Some(DrumTrack::Bd), -1);
+            pat.shift_track_steps(None, 1);
+            pat.shift_track_steps(None, -1);
+        }
+    }
 }
