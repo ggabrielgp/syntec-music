@@ -5,11 +5,15 @@ import { WebT8AudioBridge } from "../audio/webAudioBridge";
 import {
   clonePatternScope,
   createFallbackBank,
+  DEFAULT_MASTER_DJ_PARAMS,
   EngineCommand,
+  MasterDjParams,
   maybeAutocopySecondPage,
   Pattern,
   PatternBank,
+  PunchInFx,
   quantizeBpm,
+  ReleaseFx,
   shiftPatternScope,
   shiftTrackSteps,
   TelemetrySnapshot,
@@ -37,7 +41,45 @@ const DEFAULT_TELEMETRY: TelemetrySnapshot = {
   chain_pos: null,
   mix_in_loaded: false,
   mix_in_playing: false,
+  bar_count: 0,
+  phrase_step: 1,
+  beat_phase: 0,
+  band_low: 0,
+  band_mid: 0,
+  band_high: 0,
+  punch_in_active: false,
+  release_fx_active: false,
 };
+
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function normalizeTelemetry(
+  raw: Partial<TelemetrySnapshot> | null | undefined
+): TelemetrySnapshot {
+  if (!raw) return DEFAULT_TELEMETRY;
+  return {
+    ...DEFAULT_TELEMETRY,
+    ...raw,
+    bar_count: Math.max(0, Math.floor(finiteOr(raw.bar_count, 0))),
+    phrase_step: clamp(Math.round(finiteOr(raw.phrase_step, 1)), 1, 16),
+    beat_phase: clamp(finiteOr(raw.beat_phase, 0), 0, 1),
+    band_low: Math.max(0, finiteOr(raw.band_low, 0)),
+    band_mid: Math.max(0, finiteOr(raw.band_mid, 0)),
+    band_high: Math.max(0, finiteOr(raw.band_high, 0)),
+    punch_in_active: Boolean(raw.punch_in_active),
+    release_fx_active: Boolean(raw.release_fx_active),
+  };
+}
+
+function meterUiEqual(a: number, b: number): boolean {
+  return Math.round(a * 50) === Math.round(b * 50);
+}
 
 function telemetryUiEqual(a: TelemetrySnapshot, b: TelemetrySnapshot): boolean {
   return (
@@ -49,8 +91,30 @@ function telemetryUiEqual(a: TelemetrySnapshot, b: TelemetrySnapshot): boolean {
     a.fill_active === b.fill_active &&
     a.chain_pos === b.chain_pos &&
     a.mix_in_loaded === b.mix_in_loaded &&
-    a.mix_in_playing === b.mix_in_playing
+    a.mix_in_playing === b.mix_in_playing &&
+    a.bar_count === b.bar_count &&
+    a.phrase_step === b.phrase_step &&
+    Math.round(a.beat_phase * 12) === Math.round(b.beat_phase * 12) &&
+    meterUiEqual(a.band_low, b.band_low) &&
+    meterUiEqual(a.band_mid, b.band_mid) &&
+    meterUiEqual(a.band_high, b.band_high) &&
+    a.punch_in_active === b.punch_in_active &&
+    a.release_fx_active === b.release_fx_active
   );
+}
+
+function clampMasterDjParams(params: MasterDjParams): MasterDjParams {
+  return {
+    ...params,
+    iso_low: clamp(finiteOr(params.iso_low, 1), 0, 2),
+    iso_mid: clamp(finiteOr(params.iso_mid, 1), 0, 2),
+    iso_high: clamp(finiteOr(params.iso_high, 1), 0, 2),
+    kill_low: Boolean(params.kill_low),
+    kill_mid: Boolean(params.kill_mid),
+    kill_high: Boolean(params.kill_high),
+    filter: clamp(finiteOr(params.filter, 0), -1, 1),
+    filter_resonance: clamp(finiteOr(params.filter_resonance, 0.25), 0, 1),
+  };
 }
 
 function applyOptimistic(bank: PatternBank, cmd: EngineCommand): PatternBank {
@@ -188,6 +252,7 @@ function applyOptimistic(bank: PatternBank, cmd: EngineCommand): PatternBank {
 export function useT8Engine() {
   const [bank, setBank] = useState<PatternBank>(() => createFallbackBank());
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(DEFAULT_TELEMETRY);
+  const [masterDj, setMasterDj] = useState<MasterDjParams>(() => ({ ...DEFAULT_MASTER_DJ_PARAMS }));
   const [statusMessage, setStatusMessage] = useState<string>(
     isTauriRuntime() ? "Rust DSP Audio Ready" : "Web WASM DSP — Click PLAY or any pad to start audio"
   );
@@ -198,6 +263,8 @@ export function useT8Engine() {
   const webBridgeRef = useRef<WebT8AudioBridge | null>(null);
   const bankRef = useRef(bank);
   bankRef.current = bank;
+  const masterDjRef = useRef<MasterDjParams>(masterDj);
+  masterDjRef.current = masterDj;
   const committedBankRef = useRef<PatternBank>(createFallbackBank());
 
   // Initialize Desktop Tauri or Browser WebAssembly AudioWorklet bridge
@@ -214,7 +281,7 @@ export function useT8Engine() {
           setBank(b);
           committedBankRef.current = structuredClone(b);
           setSampleRate(sr);
-          setTelemetry(t);
+          setTelemetry(normalizeTelemetry(t));
           setLoaded(true);
         })
         .catch((err) => {
@@ -226,9 +293,10 @@ export function useT8Engine() {
       const bridge = new WebT8AudioBridge({
         onTelemetry: (snap) => {
           if (!active) return;
-          setTelemetry((prev) => (telemetryUiEqual(prev, snap) ? prev : snap));
-          if (snap.active_pattern !== bankRef.current.active_pattern) {
-            setBank((prev) => ({ ...prev, active_pattern: snap.active_pattern }));
+          const normalized = normalizeTelemetry(snap);
+          setTelemetry((prev) => (telemetryUiEqual(prev, normalized) ? prev : normalized));
+          if (normalized.active_pattern !== bankRef.current.active_pattern) {
+            setBank((prev) => ({ ...prev, active_pattern: normalized.active_pattern }));
           }
         },
         onStatus: (msg) => {
@@ -275,9 +343,10 @@ export function useT8Engine() {
     const id = window.setInterval(() => {
       invoke<TelemetrySnapshot>("get_telemetry")
         .then((snap) => {
-          setTelemetry((prev) => (telemetryUiEqual(prev, snap) ? prev : snap));
-          if (snap.active_pattern !== bankRef.current.active_pattern) {
-            setBank((prev) => ({ ...prev, active_pattern: snap.active_pattern }));
+          const normalized = normalizeTelemetry(snap);
+          setTelemetry((prev) => (telemetryUiEqual(prev, normalized) ? prev : normalized));
+          if (normalized.active_pattern !== bankRef.current.active_pattern) {
+            setBank((prev) => ({ ...prev, active_pattern: normalized.active_pattern }));
           }
         })
         .catch(() => {});
@@ -469,12 +538,47 @@ export function useT8Engine() {
     [sendCommand]
   );
 
+  const updateMasterDj = useCallback(
+    (patch: Partial<MasterDjParams>) => {
+      const next = clampMasterDjParams({ ...masterDjRef.current, ...patch });
+      masterDjRef.current = next;
+      setMasterDj(next);
+      sendCommand({ type: "set_master_dj_params", params: next });
+    },
+    [sendCommand]
+  );
+
+  const setPunchInFx = useCallback(
+    (fx: PunchInFx) => {
+      const next = { ...masterDjRef.current, punch_in: fx };
+      masterDjRef.current = next;
+      setMasterDj(next);
+      sendCommand({ type: "set_punch_in_fx", fx });
+    },
+    [sendCommand]
+  );
+
+  const triggerReleaseFx = useCallback(
+    (fx: ReleaseFx) => {
+      sendCommand({ type: "trigger_release_fx", fx });
+    },
+    [sendCommand]
+  );
+
+  const resetMasterDj = useCallback(() => {
+    const next = { ...DEFAULT_MASTER_DJ_PARAMS };
+    masterDjRef.current = next;
+    setMasterDj(next);
+    sendCommand({ type: "reset_master_dj" });
+  }, [sendCommand]);
+
   const activePattern = bank.patterns[bank.active_pattern] ?? bank.patterns[0];
 
   return {
     bank,
     activePattern,
     telemetry,
+    masterDj,
     sampleRate,
     loaded,
     stepLoopLen,
@@ -489,6 +593,10 @@ export function useT8Engine() {
     exportWav,
     loadMixInFile,
     replacePattern,
+    updateMasterDj,
+    setPunchInFx,
+    triggerReleaseFx,
+    resetMasterDj,
     isTauri: isTauriRuntime(),
   };
 }

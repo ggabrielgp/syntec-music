@@ -184,6 +184,43 @@ export interface PatternBank {
   chain: number[];
 }
 
+export type PunchInFx =
+  | "off"
+  | "beat_repeat_quarter"
+  | "beat_repeat_eighth"
+  | "beat_repeat_sixteenth"
+  | "tape_stop"
+  | "filter_roll"
+  | "noise_riser";
+
+export type ReleaseFx = "off" | "echo_out" | "backspin";
+
+export interface MasterDjParams {
+  iso_low: number;
+  iso_mid: number;
+  iso_high: number;
+  kill_low: boolean;
+  kill_mid: boolean;
+  kill_high: boolean;
+  filter: number;
+  filter_resonance: number;
+  punch_in: PunchInFx;
+  release_fx: ReleaseFx;
+}
+
+export const DEFAULT_MASTER_DJ_PARAMS: MasterDjParams = {
+  iso_low: 1,
+  iso_mid: 1,
+  iso_high: 1,
+  kill_low: false,
+  kill_mid: false,
+  kill_high: false,
+  filter: 0,
+  filter_resonance: 0.25,
+  punch_in: "off",
+  release_fx: "off",
+};
+
 export interface TelemetrySnapshot {
   playing: boolean;
   current_step: number;
@@ -197,6 +234,14 @@ export interface TelemetrySnapshot {
   chain_pos: number | null;
   mix_in_loaded: boolean;
   mix_in_playing: boolean;
+  bar_count: number;
+  phrase_step: number;
+  beat_phase: number;
+  band_low: number;
+  band_mid: number;
+  band_high: number;
+  punch_in_active: boolean;
+  release_fx_active: boolean;
 }
 
 export type EngineCommand =
@@ -236,7 +281,11 @@ export type EngineCommand =
   | { type: "release_bass_note" }
   | { type: "load_mix_in"; samples_l: number[]; samples_r: number[]; looping: boolean }
   | { type: "set_mix_in_playing"; playing: boolean }
-  | { type: "clear_mix_in" };
+  | { type: "clear_mix_in" }
+  | { type: "set_master_dj_params"; params: MasterDjParams }
+  | { type: "set_punch_in_fx"; fx: PunchInFx }
+  | { type: "trigger_release_fx"; fx: ReleaseFx }
+  | { type: "reset_master_dj" };
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 

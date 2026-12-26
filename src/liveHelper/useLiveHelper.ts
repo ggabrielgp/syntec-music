@@ -27,6 +27,7 @@ interface UseLiveHelperArgs {
   patternIndex: number;
   playing: boolean;
   currentStep: number;
+  telemetryBarCount?: number;
   selectedTrack: SelectedTrack;
   shiftHeld: boolean;
   settings: AppSettings;
@@ -61,6 +62,7 @@ export function useLiveHelper({
   patternIndex,
   playing,
   currentStep,
+  telemetryBarCount,
   selectedTrack,
   shiftHeld,
   settings,
@@ -84,6 +86,8 @@ export function useLiveHelper({
   } | null>(null);
 
   const prevStepRef = useRef<number>(currentStep);
+  const prevBarCountRef = useRef<number | undefined>(telemetryBarCount);
+  const dspBarClockSeenRef = useRef<boolean>(false);
   const lastFingerprintRef = useRef<string>("");
   const baselineRef = useRef<LiveBaseline>(captureLiveBaseline(pattern));
   const patternRef = useRef<Pattern>(pattern);
@@ -182,16 +186,40 @@ export function useLiveHelper({
     ]
   );
 
-  // Track bar wrap-around from sequencer telemetry + fire armed Bar-1 actions cleanly on step 0
+  // Track bar boundaries from sample-accurate DSP Phrase Clock (`telemetry.bar_count`),
+  // falling back to sequencer step-0 wrap when an older WASM build does not emit it.
   useEffect(() => {
     if (!active || !playing) {
       prevStepRef.current = currentStep;
+      prevBarCountRef.current = telemetryBarCount;
+      dspBarClockSeenRef.current = false;
       return;
     }
-    const prev = prevStepRef.current;
+
+    const prevStep = prevStepRef.current;
     prevStepRef.current = currentStep;
-    const wrappedToBar1 = currentStep < prev;
-    if (!wrappedToBar1) return;
+
+    const prevBar = prevBarCountRef.current;
+    prevBarCountRef.current = telemetryBarCount;
+
+    let boundaryReached = false;
+
+    if (typeof telemetryBarCount === "number" && typeof prevBar === "number") {
+      if (telemetryBarCount > prevBar) {
+        dspBarClockSeenRef.current = true;
+        boundaryReached = true;
+      } else if (telemetryBarCount < prevBar) {
+        // Transport restarted or reset; re-anchor without firing a spurious bar advance.
+        dspBarClockSeenRef.current = false;
+        return;
+      }
+    }
+
+    if (!boundaryReached && !dspBarClockSeenRef.current && currentStep < prevStep) {
+      boundaryReached = true;
+    }
+
+    if (!boundaryReached) return;
 
     setBarCount((b) => b + 1);
     setStaleBars((s) => s + 1);
@@ -199,7 +227,15 @@ export function useLiveHelper({
     if (armedSuggestionId && currentSuggestion && currentSuggestion.id === armedSuggestionId) {
       runSuggestionNow(currentSuggestion);
     }
-  }, [active, armedSuggestionId, currentStep, currentSuggestion, playing, runSuggestionNow]);
+  }, [
+    active,
+    armedSuggestionId,
+    currentStep,
+    currentSuggestion,
+    playing,
+    runSuggestionNow,
+    telemetryBarCount,
+  ]);
 
   // Auto-detect when the user manually fulfills the current suggestion!
   useEffect(() => {

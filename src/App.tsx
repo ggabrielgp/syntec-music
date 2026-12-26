@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
-import { Download, HelpCircle, RotateCcw, Save, Settings, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Disc3, Download, HelpCircle, RotateCcw, Save, Settings, SlidersHorizontal, Sparkles } from "lucide-react";
 import { Display7Seg } from "./components/Display7Seg";
 import { Knob } from "./components/Knob";
+import { MasterDjStagePanel } from "./components/MasterDjStagePanel";
 import { DrawerTab, StudioMenuDrawer } from "./components/StudioMenuDrawer";
 import { useT8Engine } from "./hooks/useT8Engine";
 import { useViewportLayout } from "./hooks/useViewportLayout";
@@ -92,6 +93,7 @@ export default function App() {
     bank,
     activePattern,
     telemetry,
+    masterDj,
     sampleRate,
     stepLoopLen,
     statusMessage,
@@ -105,6 +107,10 @@ export default function App() {
     exportWav,
     loadMixInFile,
     replacePattern,
+    updateMasterDj,
+    setPunchInFx,
+    triggerReleaseFx,
+    resetMasterDj,
     isTauri,
   } = useT8Engine();
 
@@ -126,6 +132,7 @@ export default function App() {
   swipeToPaintRef.current = settings.swipeToPaint;
 
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
+  const [djStageOpen, setDjStageOpen] = useState<boolean>(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
   const [view3D, setView3D] = useState<boolean>(() => settings.defaultView3D);
   const [viewTilting, setViewTilting] = useState<boolean>(false);
@@ -454,6 +461,7 @@ export default function App() {
     patternIndex: bank.active_pattern,
     playing: telemetry.playing,
     currentStep: telemetry.current_step,
+    telemetryBarCount: telemetry.bar_count,
     selectedTrack,
     shiftHeld,
     settings,
@@ -1804,6 +1812,14 @@ export default function App() {
         </div>
         <div className="t8-top-status-right">
           <button
+            className={`t8-desk-pill t8-dj-entry ${djStageOpen ? "is-active" : ""}`}
+            aria-expanded={djStageOpen}
+            onClick={() => setDjStageOpen((open) => !open)}
+            title="Toggle Master DJ Stage (Isolator, Bipolar Filter, Punch-in & Release FX)"
+          >
+            <Disc3 size={11} /> LIVE DJ
+          </button>
+          <button
             className={`t8-desk-pill t8-live-entry ${liveHelper.active ? "is-active" : ""}`}
             onClick={() => {
               if (howItWorks.active) howItWorks.exit();
@@ -1916,6 +1932,18 @@ export default function App() {
           </span>
         </div>
       </div>
+
+      {djStageOpen && (
+        <MasterDjStagePanel
+          masterDj={masterDj}
+          telemetry={telemetry}
+          onUpdateMasterDj={updateMasterDj}
+          onSetPunchInFx={setPunchInFx}
+          onTriggerReleaseFx={triggerReleaseFx}
+          onReset={resetMasterDj}
+          onClose={() => setDjStageOpen(false)}
+        />
+      )}
 
       {/* ================================================================
           3D STUDIO STAGE — PHOTOREALISTIC ROLAND AIRA COMPACT T-8
