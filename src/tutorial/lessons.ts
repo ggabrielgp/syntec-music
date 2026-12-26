@@ -226,6 +226,9 @@ export interface TutorialStep {
   shaperTargets?: TutorialShaperId[];
   shaperHint?: { instruction: string; compactInstruction: string };
   openDrawerTab?: "shapers";
+  holdSeconds?: number;
+  holdInstruction?: string;
+  holdCompactInstruction?: string;
   apply: TutorialStepApply;
   isComplete: (ctx: TutorialCheckContext) => boolean;
 }
@@ -253,6 +256,11 @@ export interface LessonRecipe {
   bpm: number;
   blurb: string;
   presetTagline?: string;
+  canvasVoice?: {
+    drums?: Partial<Record<DrumTrack, Partial<DrumVoiceParams>>>;
+    bass?: Partial<BassParams>;
+    fx?: Partial<FxParams>;
+  };
   bd: {
     hits: DrumHitSpec[];
     instruction: string;
@@ -310,6 +318,11 @@ export interface LessonRecipe {
     tracks: SelectedTrack[];
     drumHits?: DrumHitSpec[];
     bassHits?: BassHitSpec[];
+    knobGoals?: KnobGoal[];
+    knobHint?: { instruction: string; compactInstruction: string };
+    drums?: Partial<Record<DrumTrack, Partial<DrumVoiceParams>>>;
+    bass?: Partial<BassParams>;
+    fx?: Partial<FxParams>;
     instruction: string;
     compactInstruction: string;
     confirmLabel: string;
@@ -346,6 +359,7 @@ export interface LessonRecipe {
     fx?: Partial<FxParams>;
     motionSteps?: Record<number, StepMotion>;
   };
+  customSteps?: (difficulty: TutorialDifficulty) => TutorialStep[];
 }
 
 const DELTA_NORMALIZED = 0.1;
@@ -444,38 +458,76 @@ export function createTutorialCanvas(lesson: TutorialLesson): Pattern {
   pattern.kit.voices[trackIndex("SD")].overdrive_on = false;
   pattern.kit.voices[trackIndex("TOM")].tom_mode = "tom1";
   pattern.kit.voices[trackIndex("HC")].hc_mode = "hand_clap";
+
+  const recipe = getLessonRecipe(lesson.id);
+  if (recipe.canvasVoice) {
+    mergeDrumParams(pattern, recipe.canvasVoice.drums);
+    if (recipe.canvasVoice.bass) {
+      pattern.bass = { ...pattern.bass, ...recipe.canvasVoice.bass };
+    }
+    if (recipe.canvasVoice.fx) {
+      pattern.fx = { ...pattern.fx, ...recipe.canvasVoice.fx };
+    }
+  }
   return pattern;
 }
 
-function drumsActive(pattern: Pattern, hits: DrumHitSpec[]): boolean {
+export function drumsActive(pattern: Pattern, hits: DrumHitSpec[]): boolean {
   return hits.every((hit) => pattern.drum_steps[trackIndex(hit.track)]?.[hit.step]?.active);
 }
 
-function bassActive(pattern: Pattern, hits: BassHitSpec[]): boolean {
+export function bassActive(pattern: Pattern, hits: BassHitSpec[]): boolean {
   return hits.every((hit) => pattern.bass_steps[hit.step]?.active);
 }
 
-function knobMoved(ctx: TutorialCheckContext, goals: KnobGoal[]): boolean {
+export function knobMoved(ctx: TutorialCheckContext, goals: KnobGoal[]): boolean {
   return goals.some((goal) => {
     const current = readKnobValue(ctx.pattern, goal.knob);
     const baseline = ctx.knobBaseline[goal.knob];
-    const delta = goal.knob === "bass_pitch" ? DELTA_PITCH : DELTA_NORMALIZED;
-    if (baseline !== undefined && Math.abs(current - baseline) >= delta) return true;
-    if (goal.rangeMin !== undefined && goal.rangeMax !== undefined) {
-      return current >= goal.rangeMin && current <= goal.rangeMax;
+    const isPitch = goal.knob === "bass_pitch";
+    const delta = isPitch ? DELTA_PITCH : DELTA_NORMALIZED;
+    const minMove = isPitch ? 1 : 0.02;
+    const hasRange = goal.rangeMin !== undefined || goal.rangeMax !== undefined;
+    const inRange =
+      (goal.rangeMin === undefined || current >= goal.rangeMin) &&
+      (goal.rangeMax === undefined || current <= goal.rangeMax);
+
+    if (baseline === undefined) {
+      return hasRange
+        ? inRange
+        : Math.abs(current - goal.applyValue) <= (isPitch ? 0.5 : 0.03);
     }
-    if (goal.rangeMin !== undefined) return current >= goal.rangeMin;
-    if (goal.rangeMax !== undefined) return current <= goal.rangeMax;
-    return false;
+
+    const moveDiff = current - baseline;
+    const moved = Math.abs(moveDiff);
+    if (moved < minMove) return false;
+
+    const targetDiff = goal.applyValue - baseline;
+    const targetTolerance = isPitch ? 0.5 : 0.03;
+    const alreadyAtTarget = Math.abs(targetDiff) <= targetTolerance;
+    const towardTarget = moveDiff * targetDiff > 0;
+    const strictlyCloser =
+      Math.abs(current - goal.applyValue) < Math.abs(baseline - goal.applyValue);
+
+    if (hasRange) {
+      if (inRange && (alreadyAtTarget || towardTarget)) return true;
+      if (moved >= delta && towardTarget && strictlyCloser) return true;
+      return false;
+    }
+
+    if (moved >= delta && (alreadyAtTarget || (towardTarget && strictlyCloser))) {
+      return true;
+    }
+    return Math.abs(current - goal.applyValue) <= (isPitch ? 0.5 : 0.03);
   });
 }
 
-function trackReady(ctx: TutorialCheckContext, tracks?: SelectedTrack[]): boolean {
+export function trackReady(ctx: TutorialCheckContext, tracks?: SelectedTrack[]): boolean {
   if (!tracks || tracks.length === 0) return true;
   return tracks.includes(ctx.selectedTrack);
 }
 
-function stepTargets(
+export function stepTargets(
   tracks: SelectedTrack[],
   steps: number[],
   extra: TutorialTarget[] = []
@@ -487,11 +539,11 @@ function stepTargets(
   ];
 }
 
-function drumSteps(hits: DrumHitSpec[]): number[] {
+export function drumSteps(hits: DrumHitSpec[]): number[] {
   return [...new Set(hits.map((hit) => hit.step))];
 }
 
-function bassSteps(hits: BassHitSpec[]): number[] {
+export function bassSteps(hits: BassHitSpec[]): number[] {
   return [...new Set(hits.map((hit) => hit.step))];
 }
 
@@ -514,6 +566,21 @@ export function buildLesson(
   recipe: LessonRecipe,
   difficulty: TutorialDifficulty = "medio"
 ): TutorialLesson {
+  if (recipe.customSteps) {
+    return {
+      id: recipe.id,
+      kind: recipe.kind,
+      era: recipe.era,
+      styleId: recipe.styleId,
+      difficulty,
+      name: recipe.name,
+      artist: recipe.artist,
+      bpm: recipe.bpm,
+      blurb: recipe.blurb,
+      steps: recipe.customSteps(difficulty),
+    };
+  }
+
   const totalSteps = getDifficultyMeta(difficulty).stepCount;
   const label = (n: number) => `Paso ${n}/${totalSteps}`;
 
@@ -661,6 +728,11 @@ export function buildLesson(
     // Paso 8: Variantes de sonido / acentos / relleno en el panel frontal
     const variantDrumHits = recipe.altoVariants.drumHits ?? [];
     const variantBassHits = recipe.altoVariants.bassHits ?? [];
+    const variantKnobGoals = recipe.altoVariants.knobGoals ?? [];
+    const variantIsKnobOnly =
+      variantKnobGoals.length > 0 &&
+      variantDrumHits.length === 0 &&
+      variantBassHits.length === 0;
     const allVariantSteps = [
       ...new Set([...drumSteps(variantDrumHits), ...bassSteps(variantBassHits)]),
     ];
@@ -670,16 +742,26 @@ export function buildLesson(
       instruction: recipe.altoVariants.instruction,
       compactInstruction: recipe.altoVariants.compactInstruction,
       confirmLabel: recipe.altoVariants.confirmLabel,
-      requireTracks: recipe.altoVariants.tracks,
+      requireTracks: variantIsKnobOnly ? undefined : recipe.altoVariants.tracks,
       drumHits: variantDrumHits.length > 0 ? variantDrumHits : undefined,
       bassHits: variantBassHits.length > 0 ? variantBassHits : undefined,
-      targets: stepTargets(recipe.altoVariants.tracks, allVariantSteps),
+      knobGoals: variantKnobGoals.length > 0 ? variantKnobGoals : undefined,
+      knobHint: recipe.altoVariants.knobHint,
+      targets: variantIsKnobOnly
+        ? variantKnobGoals.map((goal) => ({ kind: "knob" as const, knob: goal.knob }))
+        : stepTargets(recipe.altoVariants.tracks, allVariantSteps),
       apply: {
         selectTrack: recipe.altoVariants.tracks[0],
         drumHits: variantDrumHits.length > 0 ? variantDrumHits : undefined,
         bassHits: variantBassHits.length > 0 ? variantBassHits : undefined,
+        drums: recipe.altoVariants.drums,
+        bass: recipe.altoVariants.bass,
+        fx: recipe.altoVariants.fx,
       },
       isComplete: (ctx) => {
+        if (variantIsKnobOnly) {
+          return knobMoved(ctx, variantKnobGoals);
+        }
         const drumsOk =
           variantDrumHits.length === 0 || drumsActive(ctx.pattern, variantDrumHits);
         const bassOk =
@@ -762,6 +844,16 @@ export function buildPatternFromRecipe(recipe: LessonRecipe, nameOverride?: stri
   pattern.last_step = 16;
   pattern.bass_last_step = 16;
 
+  if (recipe.canvasVoice) {
+    mergeDrumParams(pattern, recipe.canvasVoice.drums);
+    if (recipe.canvasVoice.bass) {
+      pattern.bass = { ...pattern.bass, ...recipe.canvasVoice.bass };
+    }
+    if (recipe.canvasVoice.fx) {
+      pattern.fx = { ...pattern.fx, ...recipe.canvasVoice.fx };
+    }
+  }
+
   const applyDrums = (hits?: DrumHitSpec[]) => {
     if (!hits) return;
     for (const hit of hits) {
@@ -795,6 +887,13 @@ export function buildPatternFromRecipe(recipe: LessonRecipe, nameOverride?: stri
   }
   applyDrums(recipe.altoVariants.drumHits);
   applyBass(recipe.altoVariants.bassHits);
+  mergeDrumParams(pattern, recipe.altoVariants.drums);
+  if (recipe.altoVariants.bass) {
+    pattern.bass = { ...pattern.bass, ...recipe.altoVariants.bass };
+  }
+  if (recipe.altoVariants.fx) {
+    pattern.fx = { ...pattern.fx, ...recipe.altoVariants.fx };
+  }
 
   mergeDrumParams(pattern, recipe.expertoVoices.drums);
   if (recipe.expertoVoices.bass) {

@@ -2691,7 +2691,8 @@ export default function App() {
 
       <TutorialArrow
         enabled={tutorial.active}
-        token={`${tutorial.stepIndex}-${tutorial.focus?.instruction ?? ""}-${selectedTrack}-${telemetry.playing}-${view3D}-${menuOpen}-${drawerTab}`}
+        badge={tutorial.focus?.arrowBadge}
+        token={`${tutorial.stepIndex}-${JSON.stringify(tutorial.focus?.arrow ?? null)}-${tutorial.focus?.arrowBadge?.direction ?? ""}-${tutorial.focus?.instruction ?? ""}-${selectedTrack}-${telemetry.playing}-${view3D}-${menuOpen}-${drawerTab}`}
       />
 
       <HowItWorksPanel controller={howItWorks} />

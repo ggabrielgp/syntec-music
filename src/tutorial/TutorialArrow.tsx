@@ -1,4 +1,5 @@
 import React, { useLayoutEffect, useState } from "react";
+import type { TutorialArrowBadge } from "./focus";
 
 interface ArrowPos {
   x: number;
@@ -6,7 +7,11 @@ interface ArrowPos {
   place: "above" | "below";
 }
 
-export const TutorialArrow: React.FC<{ enabled: boolean; token: string }> = ({ enabled, token }) => {
+export const TutorialArrow: React.FC<{
+  enabled: boolean;
+  token: string;
+  badge?: TutorialArrowBadge | null;
+}> = ({ enabled, token, badge }) => {
   const [pos, setPos] = useState<ArrowPos | null>(null);
 
   useLayoutEffect(() => {
@@ -22,7 +27,8 @@ export const TutorialArrow: React.FC<{ enabled: boolean; token: string }> = ({ e
         return;
       }
       const rect = el.getBoundingClientRect();
-      const place: ArrowPos["place"] = rect.top > 52 ? "above" : "below";
+      const topThreshold = badge ? 58 : 52;
+      const place: ArrowPos["place"] = rect.top > topThreshold ? "above" : "below";
       setPos({
         x: rect.left + rect.width / 2,
         y: place === "above" ? rect.top : rect.bottom,
@@ -42,15 +48,34 @@ export const TutorialArrow: React.FC<{ enabled: boolean; token: string }> = ({ e
       window.removeEventListener("scroll", update, true);
       document.querySelector(".t8-rig")?.removeEventListener("transitionend", onRigEnd);
     };
-  }, [enabled, token]);
+  }, [enabled, token, badge?.direction, badge?.label]);
 
   if (!enabled || !pos) return null;
 
+  const dirClass = badge ? `is-dir-${badge.direction}` : "";
+  const pill = badge ? (
+    <span className={`t8-tutorial-arrow-badge is-${badge.direction}`}>
+      {badge.label}
+    </span>
+  ) : null;
+
   return (
     <div
-      className={`t8-tutorial-arrow is-${pos.place}`}
+      className={`t8-tutorial-arrow is-${pos.place} ${dirClass}`.trim()}
       style={{ left: pos.x, top: pos.y }}
       aria-hidden="true"
-    />
+    >
+      {pos.place === "above" ? (
+        <>
+          {pill}
+          <span className="t8-tutorial-arrow-tip" />
+        </>
+      ) : (
+        <>
+          <span className="t8-tutorial-arrow-tip" />
+          {pill}
+        </>
+      )}
+    </div>
   );
 };

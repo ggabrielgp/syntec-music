@@ -29,7 +29,7 @@ import {
 } from "./lessons";
 import { resolveTutorialFocus, sameTarget, TutorialFocus } from "./focus";
 
-export type TutorialPhase = "idle" | "select" | "running" | "confirm" | "exit" | "complete";
+export type TutorialPhase = "idle" | "select" | "running" | "hold" | "confirm" | "exit" | "complete";
 
 export interface TutorialSnapshot {
   patternIndex: number;
@@ -75,10 +75,12 @@ export function useTutorial({
   const [lessonId, setLessonId] = useState<TutorialLessonId | null>(null);
   const [difficulty, setDifficulty] = useState<TutorialDifficulty>("medio");
   const [stepIndex, setStepIndex] = useState(0);
+  const [holdRemaining, setHoldRemaining] = useState<number | null>(null);
   const snapshotRef = useRef<TutorialSnapshot | null>(null);
   const knobBaselineRef = useRef<Partial<Record<TutorialKnobId, number>>>({});
   const shaperBaselineRef = useRef<ShaperBaseline | undefined>(undefined);
   const confirmTimerRef = useRef<number | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
   const advancingRef = useRef(false);
   const resumePhaseRef = useRef<TutorialPhase>("idle");
   const patternRef = useRef(pattern);
@@ -89,12 +91,19 @@ export function useTutorial({
     [lessonId, difficulty]
   );
   const step: TutorialStep | null = lesson?.steps[stepIndex] ?? null;
-  const active = phase === "running" || phase === "confirm";
+  const active = phase === "running" || phase === "hold" || phase === "confirm";
 
   const clearConfirmTimer = () => {
     if (confirmTimerRef.current !== null) {
       window.clearTimeout(confirmTimerRef.current);
       confirmTimerRef.current = null;
+    }
+  };
+
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearInterval(holdTimerRef.current);
+      holdTimerRef.current = null;
     }
   };
 
@@ -126,6 +135,8 @@ export function useTutorial({
 
   const finishLesson = useCallback(() => {
     clearConfirmTimer();
+    clearHoldTimer();
+    setHoldRemaining(null);
     advancingRef.current = false;
     resumePhaseRef.current = "complete";
     setPhase("complete");
@@ -139,6 +150,8 @@ export function useTutorial({
         return;
       }
       const nextStep = lesson.steps[nextIndex];
+      clearHoldTimer();
+      setHoldRemaining(null);
       advancingRef.current = false;
       setStepIndex(nextIndex);
       setPhase("running");
@@ -150,6 +163,8 @@ export function useTutorial({
 
   const beginConfirmThenAdvance = useCallback(() => {
     if (!lesson || advancingRef.current) return;
+    clearHoldTimer();
+    setHoldRemaining(null);
     advancingRef.current = true;
     setPhase("confirm");
     clearConfirmTimer();
@@ -159,8 +174,25 @@ export function useTutorial({
     }, CONFIRM_MS);
   }, [goToStep, lesson, stepIndex]);
 
+  const beginHoldOrAdvance = useCallback(
+    (current: TutorialStep) => {
+      if (!lesson || advancingRef.current) return;
+      const secs = current.holdSeconds ?? 0;
+      if (secs > 0) {
+        clearHoldTimer();
+        setHoldRemaining(secs);
+        setPhase("hold");
+        return;
+      }
+      beginConfirmThenAdvance();
+    },
+    [beginConfirmThenAdvance, lesson]
+  );
+
   const openSelector = useCallback(() => {
     clearConfirmTimer();
+    clearHoldTimer();
+    setHoldRemaining(null);
     advancingRef.current = false;
     setPhase((current) => {
       resumePhaseRef.current = current === "select" ? resumePhaseRef.current : current;
@@ -186,7 +218,10 @@ export function useTutorial({
       replacePattern(patternIndex, canvas);
       sendCommand({ type: "set_bpm", bpm: nextLesson.bpm });
       onPrepareDeck();
-      onSelectTrack("BD");
+      onSelectTrack(nextLesson.steps[0]?.apply.selectTrack ?? "BD");
+      clearConfirmTimer();
+      clearHoldTimer();
+      setHoldRemaining(null);
       setLessonId(id);
       setStepIndex(0);
       resumePhaseRef.current = "running";
@@ -268,14 +303,22 @@ export function useTutorial({
   );
 
   const applyCurrentStep = useCallback(() => {
-    if (!step || (phase !== "running" && phase !== "confirm")) return;
+    if (!step || (phase !== "running" && phase !== "confirm" && phase !== "hold")) return;
+    if (phase === "hold") {
+      clearHoldTimer();
+      setHoldRemaining(null);
+      goToStep(stepIndex + 1, patternRef.current);
+      return;
+    }
     applyStepMutations(step);
-    beginConfirmThenAdvance();
-  }, [applyStepMutations, beginConfirmThenAdvance, phase, step]);
+    beginHoldOrAdvance(step);
+  }, [applyStepMutations, beginHoldOrAdvance, goToStep, phase, step, stepIndex]);
 
   const skipCurrentStep = useCallback(() => {
-    if (!lesson || (phase !== "running" && phase !== "confirm")) return;
+    if (!lesson || (phase !== "running" && phase !== "confirm" && phase !== "hold")) return;
     clearConfirmTimer();
+    clearHoldTimer();
+    setHoldRemaining(null);
     goToStep(stepIndex + 1, patternRef.current);
   }, [goToStep, lesson, phase, stepIndex]);
 
@@ -285,6 +328,8 @@ export function useTutorial({
       return;
     }
     clearConfirmTimer();
+    clearHoldTimer();
+    setHoldRemaining(null);
     advancingRef.current = false;
     setPhase("exit");
   }, [phase]);
@@ -362,15 +407,50 @@ export function useTutorial({
       knobBaseline: knobBaselineRef.current,
       shaperBaseline: shaperBaselineRef.current,
     });
-    if (done) beginConfirmThenAdvance();
-  }, [beginConfirmThenAdvance, pattern, phase, playing, selectedTrack, step]);
+    if (done) beginHoldOrAdvance(step);
+  }, [beginHoldOrAdvance, pattern, phase, playing, selectedTrack, step]);
 
-  useEffect(() => () => clearConfirmTimer(), []);
+  useEffect(() => {
+    if (phase !== "hold" || !playing) {
+      clearHoldTimer();
+      return;
+    }
+    clearHoldTimer();
+    holdTimerRef.current = window.setInterval(() => {
+      setHoldRemaining((prev) => {
+        if (prev === null) return null;
+        if (prev <= 1) {
+          clearHoldTimer();
+          beginConfirmThenAdvance();
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearHoldTimer();
+  }, [beginConfirmThenAdvance, phase, playing]);
+
+  useEffect(
+    () => () => {
+      clearConfirmTimer();
+      clearHoldTimer();
+    },
+    []
+  );
 
   const focus: TutorialFocus | null =
-    active && step
-      ? resolveTutorialFocus(step, { pattern, playing, selectedTrack })
-      : null;
+    phase === "hold"
+      ? !playing
+        ? {
+            targets: [{ kind: "play" }],
+            arrow: { kind: "play" },
+            instruction: "Pulsa PLAY para continuar la cuenta regresiva.",
+            compactInstruction: "Pulsa PLAY para seguir.",
+          }
+        : null
+      : active && step
+        ? resolveTutorialFocus(step, { pattern, playing, selectedTrack })
+        : null;
 
   const isTarget = useCallback(
     (query: {
@@ -411,7 +491,8 @@ export function useTutorial({
     [focus]
   );
 
-  const hudVisible = phase === "running" || phase === "confirm" || phase === "complete";
+  const hudVisible =
+    phase === "running" || phase === "hold" || phase === "confirm" || phase === "complete";
 
   return useMemo(
     () => ({
@@ -426,6 +507,8 @@ export function useTutorial({
       focus,
       hudVisible,
       confirming: phase === "confirm",
+      holding: phase === "hold",
+      holdRemaining,
       snapshot: snapshotRef.current,
       openSelector,
       closeSelector,
@@ -448,6 +531,7 @@ export function useTutorial({
       closeSelector,
       continuePlaying,
       difficulty,
+      holdRemaining,
       hudVisible,
       isArrowTarget,
       isTarget,

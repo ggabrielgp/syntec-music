@@ -70,8 +70,29 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({
 
   const diffMeta = getDifficultyMeta(tutorial.lesson.difficulty);
 
+  const hudCopy = tutorial.confirming
+    ? tutorial.step.confirmLabel
+    : tutorial.holding
+      ? compact
+        ? tutorial.step.holdCompactInstruction ??
+          tutorial.step.holdInstruction ??
+          `Mantén el groove ${tutorial.holdRemaining ?? 0}s...`
+        : tutorial.step.holdInstruction ?? `Mantén este groove ${tutorial.holdRemaining ?? 0}s...`
+      : compact
+        ? tutorial.focus?.compactInstruction ?? tutorial.step.compactInstruction
+        : tutorial.focus?.instruction ?? tutorial.step.instruction;
+
+  const hudTitle = tutorial.confirming
+    ? tutorial.step.confirmLabel
+    : tutorial.holding
+      ? tutorial.step.holdInstruction ?? hudCopy
+      : tutorial.focus?.instruction ?? tutorial.step.instruction;
+
   return (
-    <div className={`t8-tutorial-hud ${tutorial.confirming ? "is-confirm" : ""}`} role="status">
+    <div
+      className={`t8-tutorial-hud ${tutorial.confirming ? "is-confirm" : ""} ${tutorial.holding ? "is-hold" : ""}`}
+      role="status"
+    >
       <span
         className={`t8-tutorial-diff-pill is-diff-${diffMeta.id}`}
         data-tutorial-hud-difficulty={diffMeta.id}
@@ -81,16 +102,23 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({
       <span className="t8-tutorial-hud-step">
         {compact ? tutorial.step.title : `${tutorial.lesson.name} · ${tutorial.step.title}`}
       </span>
-      <span className="t8-tutorial-hud-copy">
-        {tutorial.confirming
-          ? tutorial.step.confirmLabel
-          : compact
-            ? tutorial.focus?.compactInstruction ?? tutorial.step.compactInstruction
-            : tutorial.focus?.instruction ?? tutorial.step.instruction}
+      {tutorial.holding && tutorial.holdRemaining !== null && (
+        <span className="t8-tutorial-hold-pill" data-tutorial-hold-remaining={tutorial.holdRemaining}>
+          ⏱ {tutorial.holdRemaining}s
+        </span>
+      )}
+      <span className="t8-tutorial-hud-copy" title={hudTitle}>
+        {hudCopy}
       </span>
-      <button type="button" className="t8-tutorial-hud-btn is-primary" onClick={tutorial.applyCurrentStep}>
-        Aplicar paso
-      </button>
+      {tutorial.holding ? (
+        <button type="button" className="t8-tutorial-hud-btn is-primary" onClick={tutorial.skipCurrentStep}>
+          {compact ? "Seguir" : "Continuar ahora"}
+        </button>
+      ) : (
+        <button type="button" className="t8-tutorial-hud-btn is-primary" onClick={tutorial.applyCurrentStep}>
+          Aplicar paso
+        </button>
+      )}
       <button type="button" className="t8-tutorial-hud-btn" onClick={tutorial.skipCurrentStep}>
         Saltar
       </button>

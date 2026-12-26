@@ -1,11 +1,144 @@
 import { Pattern, SelectedTrack, trackIndex } from "../types/t8";
-import { DrumHitSpec, TutorialStep, TutorialTarget } from "./lessons";
+import {
+  DrumHitSpec,
+  KnobGoal,
+  readKnobValue,
+  TutorialKnobId,
+  TutorialStep,
+  TutorialTarget,
+} from "./lessons";
+
+export interface TutorialArrowBadge {
+  label: string;
+  direction: "up" | "down";
+}
 
 export interface TutorialFocus {
   targets: TutorialTarget[];
   arrow: TutorialTarget | null;
+  arrowBadge?: TutorialArrowBadge | null;
   instruction: string;
   compactInstruction: string;
+}
+
+const KNOB_LABELS: Record<TutorialKnobId, string> = {
+  cutoff: "CUTOFF",
+  resonance: "RESO",
+  decay: "DECAY",
+  env_mod: "ENV MOD",
+  delay: "DELAY",
+  reverb: "REVERB",
+  bd_tune: "BD TUNE",
+  bd_decay: "BD DECAY",
+  sd_tune: "SD TUNE",
+  sd_decay: "SD DECAY",
+  tom_tune: "TOM TUNE",
+  hc_tune: "HC TUNE",
+  ch_decay: "CH DECAY",
+  oh_decay: "OH DECAY",
+  bass_pitch: "BASS PITCH",
+};
+
+type KnobDirection = "up" | "down" | "done";
+
+interface EvaluatedKnobGoal {
+  goal: KnobGoal;
+  label: string;
+  currentText: string;
+  targetText: string;
+  direction: KnobDirection;
+  outOfRange: boolean;
+}
+
+function formatKnobValue(knob: TutorialKnobId, value: number): string {
+  if (knob === "bass_pitch") {
+    const rounded = Math.round(value);
+    return rounded > 0 ? `+${rounded} st` : `${rounded} st`;
+  }
+  const pct = Math.round(Math.max(0, Math.min(1, value)) * 100);
+  return `${pct}%`;
+}
+
+function evaluateKnobGoal(pattern: Pattern, goal: KnobGoal): EvaluatedKnobGoal {
+  const current = readKnobValue(pattern, goal.knob);
+  const tolerance = goal.knob === "bass_pitch" ? 0.5 : 0.03;
+  const belowMin = goal.rangeMin !== undefined && current < goal.rangeMin - 1e-6;
+  const aboveMax = goal.rangeMax !== undefined && current > goal.rangeMax + 1e-6;
+  const outOfRange = belowMin || aboveMax;
+
+  let direction: KnobDirection;
+  if (belowMin) {
+    direction = "up";
+  } else if (aboveMax) {
+    direction = "down";
+  } else if (Math.abs(current - goal.applyValue) <= tolerance) {
+    direction = "done";
+  } else {
+    direction = current < goal.applyValue ? "up" : "down";
+  }
+
+  return {
+    goal,
+    label: KNOB_LABELS[goal.knob],
+    currentText: formatKnobValue(goal.knob, current),
+    targetText: formatKnobValue(goal.knob, goal.applyValue),
+    direction,
+    outOfRange,
+  };
+}
+
+function buildKnobGuidance(
+  pattern: Pattern,
+  goals: KnobGoal[]
+): {
+  copy: FocusCopy;
+  arrowGoal: EvaluatedKnobGoal | null;
+  arrowBadge: TutorialArrowBadge | null;
+} {
+  const evaluated = goals.map((goal) => evaluateKnobGoal(pattern, goal));
+  const verbose = evaluated.length <= 2;
+
+  const fullParts = evaluated.map((item) => {
+    if (item.direction === "up") {
+      return verbose
+        ? `Sube (+) ${item.label} hacia ~${item.targetText} (actual ${item.currentText})`
+        : `Sube (+) ${item.label} ~${item.targetText} (${item.currentText})`;
+    }
+    if (item.direction === "down") {
+      return verbose
+        ? `Baja (-) ${item.label} hacia ~${item.targetText} (actual ${item.currentText})`
+        : `Baja (-) ${item.label} ~${item.targetText} (${item.currentText})`;
+    }
+    return `${item.label} en ~${item.targetText} (actual ${item.currentText})`;
+  });
+
+  const compactParts = evaluated.map((item) => {
+    if (item.direction === "up") return `${item.label} ↑+ ~${item.targetText}`;
+    if (item.direction === "down") return `${item.label} ↓- ~${item.targetText}`;
+    return `${item.label} ✓ ${item.currentText}`;
+  });
+
+  const arrowGoal =
+    evaluated.find((item) => item.outOfRange) ??
+    evaluated.find((item) => item.direction !== "done") ??
+    evaluated[0] ??
+    null;
+
+  const arrowBadge: TutorialArrowBadge | null =
+    arrowGoal?.direction === "up"
+      ? { label: "↑ +", direction: "up" }
+      : arrowGoal?.direction === "down"
+        ? { label: "↓ -", direction: "down" }
+        : null;
+
+  return {
+    copy: {
+      instruction: fullParts.join(" · "),
+      compactInstruction: compactParts.join(" · "),
+    },
+    arrowGoal,
+    arrowBadge,
+  };
 }
 
 interface FocusCopy {
@@ -229,19 +362,21 @@ export function resolveTutorialFocus(
         }
       );
     }
-    if (ctx.selectedTrack !== "BD") {
-      return trackFocus(["BD"], TRACK_COPY.BD.select);
+    if ((step.drumHits?.length ?? 0) > 0 && (step.requireTracks?.includes("BD") ?? true)) {
+      if (ctx.selectedTrack !== "BD") {
+        return trackFocus(["BD"], TRACK_COPY.BD.select);
+      }
+      const remaining = remainingDrumSteps(ctx.pattern, step.drumHits ?? [], "BD");
+      const keys = remaining.length ? remaining : (step.drumHits ?? []).map((hit) => hit.step);
+      const copy =
+        keys.length === 4
+          ? {
+              instruction: "Pulsa las 4 teclas del bombo (marca el pulso).",
+              compactInstruction: "Marca las 4 teclas del bombo.",
+            }
+          : TRACK_COPY.BD.keys;
+      return stepKeyFocus(keys, copy);
     }
-    const remaining = remainingDrumSteps(ctx.pattern, step.drumHits ?? [], "BD");
-    const keys = remaining.length ? remaining : (step.drumHits ?? []).map((hit) => hit.step);
-    const copy =
-      keys.length === 4
-        ? {
-            instruction: "Pulsa las 4 teclas del bombo (marca el pulso).",
-            compactInstruction: "Marca las 4 teclas del bombo.",
-          }
-        : TRACK_COPY.BD.keys;
-    return stepKeyFocus(keys, copy);
   }
 
   const drumHits = step.drumHits ?? [];
@@ -283,13 +418,22 @@ export function resolveTutorialFocus(
 
   if (step.knobGoals && step.knobGoals.length > 0) {
     const knobs = step.knobGoals.map((goal) => goal.knob);
-    const first = knobs[0];
+    const { copy, arrowGoal, arrowBadge } = buildKnobGuidance(
+      ctx.pattern,
+      step.knobGoals
+    );
+    const fallbackCopy = knobCopy(step);
     return withCopy(
       {
         targets: knobs.map((knob) => ({ kind: "knob" as const, knob })),
-        arrow: first ? { kind: "knob", knob: first } : null,
+        arrow: arrowGoal
+          ? { kind: "knob", knob: arrowGoal.goal.knob }
+          : knobs[0]
+            ? { kind: "knob", knob: knobs[0] }
+            : null,
+        arrowBadge,
       },
-      knobCopy(step)
+      copy.instruction ? copy : fallbackCopy
     );
   }
 
