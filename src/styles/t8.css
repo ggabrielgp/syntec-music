@@ -1131,6 +1131,15 @@ body,
   border-color: rgba(255, 138, 61, 0.55);
 }
 
+.t8k-vernier.has-goal {
+  border-color: rgba(56, 232, 255, 0.55);
+}
+
+.t8k-vernier.is-goal-hit {
+  border-color: rgba(52, 211, 153, 0.85);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.56), 0 0 14px rgba(52, 211, 153, 0.28);
+}
+
 .t8k-vernier.is-top {
   transform: translate3d(-50%, calc(-100% + 4px), 0);
 }
@@ -1162,6 +1171,58 @@ body,
   font-weight: 800;
   line-height: 1;
   color: rgba(226, 232, 240, 0.52);
+  transition: color 120ms ease;
+}
+
+.t8k-vernier-sign.is-cue-up {
+  color: #38e8ff;
+}
+
+.t8k-vernier-sign.is-cue-down {
+  color: #ff9a4d;
+}
+
+.t8k-vernier-target-chip {
+  color: #38e8ff;
+  font-weight: 800;
+}
+
+.t8k-vernier-target-chip.is-hit {
+  color: #34d399;
+}
+
+.t8k-vernier-goal-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: rgba(56, 232, 255, 0.16);
+  border-left: 1px dashed rgba(56, 232, 255, 0.55);
+  border-right: 1px dashed rgba(56, 232, 255, 0.55);
+  pointer-events: none;
+}
+
+.t8k-vernier-goal-zone.is-hit {
+  background: rgba(52, 211, 153, 0.24);
+  border-color: rgba(52, 211, 153, 0.72);
+}
+
+.t8k-vernier-goal-dot {
+  position: absolute;
+  bottom: 4px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: #38e8ff;
+  border: 1.5px solid #e6fbff;
+  box-shadow: 0 0 8px rgba(56, 232, 255, 0.95);
+  pointer-events: none;
+}
+
+.t8k-vernier-goal-dot.is-hit {
+  background: #34d399;
+  border-color: #ecfdf5;
+  box-shadow: 0 0 10px rgba(52, 211, 153, 0.95);
 }
 
 .t8k-vernier-readout {

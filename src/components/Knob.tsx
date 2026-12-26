@@ -4,6 +4,12 @@ import { createPortal } from "react-dom";
 export type KnobCollar = "red" | "orange" | "yellow" | "white" | "none";
 export type KnobVariant = "halo" | "mini" | "encoder" | "decay-dial";
 
+export interface KnobTutorialGoal {
+  target: number;
+  rangeMin?: number;
+  rangeMax?: number;
+}
+
 interface KnobProps {
   label?: string;
   value: number;
@@ -18,6 +24,7 @@ interface KnobProps {
   title?: string;
   tutorialActive?: boolean;
   tutorialArrow?: boolean;
+  tutorialGoal?: KnobTutorialGoal | null;
 }
 
 interface VernierTick {
@@ -144,6 +151,7 @@ export const Knob: React.FC<KnobProps> = ({
   title,
   tutorialActive = false,
   tutorialArrow = false,
+  tutorialGoal = null,
 }) => {
   const dragRef = useRef<{
     x: number;
@@ -169,6 +177,50 @@ export const Knob: React.FC<KnobProps> = ({
 
   const fmt = (v: number) =>
     formatValue ? formatValue(v) : `${Math.round(((v - min) / (max - min || 1)) * 100)}`;
+
+  const toStripPos = (raw: number) => {
+    const c = Math.max(min, Math.min(max, raw));
+    const n = max === min ? 0 : (c - min) / (max - min);
+    const val = scale.normalizedPercent ? n * 100 : c;
+    return (val - scale.scaleMin) * scale.pxPerUnit;
+  };
+
+  const goalMetrics = useMemo(() => {
+    if (!tutorialGoal) return null;
+    const hasRange =
+      tutorialGoal.rangeMin !== undefined || tutorialGoal.rangeMax !== undefined;
+    const tol = scale.normalizedPercent ? 0.04 : 0.5;
+    const inRange = hasRange
+      ? (tutorialGoal.rangeMin === undefined || clamped >= tutorialGoal.rangeMin - 1e-6) &&
+        (tutorialGoal.rangeMax === undefined || clamped <= tutorialGoal.rangeMax + 1e-6)
+      : Math.abs(clamped - tutorialGoal.target) <= tol;
+
+    const dir: "left" | "right" | "hit" = inRange
+      ? "hit"
+      : tutorialGoal.rangeMin !== undefined && clamped < tutorialGoal.rangeMin
+        ? "right"
+        : tutorialGoal.rangeMax !== undefined && clamped > tutorialGoal.rangeMax
+          ? "left"
+          : clamped < tutorialGoal.target
+            ? "right"
+            : "left";
+
+    const targetPos = toStripPos(tutorialGoal.target);
+    const zoneLeft =
+      tutorialGoal.rangeMin !== undefined ? toStripPos(tutorialGoal.rangeMin) : null;
+    const zoneRight =
+      tutorialGoal.rangeMax !== undefined ? toStripPos(tutorialGoal.rangeMax) : null;
+
+    return {
+      inRange,
+      dir,
+      targetPos,
+      targetLabel: fmt(tutorialGoal.target),
+      zoneLeft,
+      zoneWidth:
+        zoneLeft !== null && zoneRight !== null ? Math.max(4, zoneRight - zoneLeft) : null,
+    };
+  }, [clamped, max, min, scale, tutorialGoal]);
 
   const clearTimers = () => {
     if (hideTimerRef.current !== null) {
@@ -321,7 +373,7 @@ export const Knob: React.FC<KnobProps> = ({
           <div
             className={`t8k-vernier ${anchor.side === "bottom" ? "is-bottom" : "is-top"} ${
               vernierVisible ? "is-show" : ""
-            }`}
+            } ${goalMetrics ? (goalMetrics.inRange ? "is-goal-hit" : "has-goal") : ""}`}
             style={{ top: anchor.top, left: anchor.left, touchAction: "none" }}
             onPointerDown={onVernierPointerDown}
             onPointerMove={onVernierPointerMove}
@@ -333,15 +385,51 @@ export const Knob: React.FC<KnobProps> = ({
             title="Desliza izquierda (−) / derecha (+) para ajustar con precisión"
           >
             <div className="t8k-vernier-head">
-              <span className="t8k-vernier-sign">−</span>
-              <span className="t8k-vernier-readout">{fmt(clamped)}</span>
-              <span className="t8k-vernier-sign">+</span>
+              <span
+                className={`t8k-vernier-sign ${
+                  goalMetrics?.dir === "left" ? "is-cue-down" : ""
+                }`}
+              >
+                {goalMetrics?.dir === "left" ? "◀ −" : "−"}
+              </span>
+              <span className="t8k-vernier-readout">
+                {fmt(clamped)}
+                {goalMetrics && (
+                  <span
+                    className={`t8k-vernier-target-chip ${
+                      goalMetrics.inRange ? "is-hit" : ""
+                    }`}
+                  >
+                    {goalMetrics.inRange ? " ✓" : ` → ${goalMetrics.targetLabel}`}
+                  </span>
+                )}
+              </span>
+              <span
+                className={`t8k-vernier-sign ${
+                  goalMetrics?.dir === "right" ? "is-cue-up" : ""
+                }`}
+              >
+                {goalMetrics?.dir === "right" ? "+ ▶" : "+"}
+              </span>
             </div>
             <div className="t8k-vernier-track">
               <div
                 className="t8k-vernier-strip"
                 style={{ transform: `translate3d(${stripOffsetX}px, 0, 0)` }}
               >
+                {goalMetrics &&
+                  goalMetrics.zoneLeft !== null &&
+                  goalMetrics.zoneWidth !== null && (
+                    <span
+                      className={`t8k-vernier-goal-zone ${
+                        goalMetrics.inRange ? "is-hit" : ""
+                      }`}
+                      style={{
+                        left: goalMetrics.zoneLeft,
+                        width: goalMetrics.zoneWidth,
+                      }}
+                    />
+                  )}
                 {scale.ticks.map((tick) => (
                   <React.Fragment key={tick.val}>
                     <span
@@ -355,6 +443,14 @@ export const Knob: React.FC<KnobProps> = ({
                     )}
                   </React.Fragment>
                 ))}
+                {goalMetrics && (
+                  <span
+                    className={`t8k-vernier-goal-dot ${
+                      goalMetrics.inRange ? "is-hit" : ""
+                    }`}
+                    style={{ left: goalMetrics.targetPos }}
+                  />
+                )}
               </div>
               <span className="t8k-vernier-needle" />
             </div>

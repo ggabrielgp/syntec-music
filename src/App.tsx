@@ -191,6 +191,16 @@ export default function App() {
   const tutTrack = (track: SelectedTrack) => tutorial.isTarget({ track });
   const tutStep = (step: number) => tutorial.isTarget({ step });
   const tutKnob = (knob: TutorialKnobId) => tutorial.isTarget({ knob });
+  const tutKnobGoal = (knob: TutorialKnobId) => {
+    if (!tutorial.active) return null;
+    const goal = tutorial.step?.knobGoals?.find((g) => g.knob === knob);
+    if (!goal) return null;
+    return {
+      target: goal.applyValue,
+      rangeMin: goal.rangeMin,
+      rangeMax: goal.rangeMax,
+    };
+  };
   const tutAttr = (on: boolean, arrow = false) => ({
     ...(on ? ({ "data-tutorial-active": "true" } as const) : {}),
     ...(arrow ? ({ "data-tutorial-arrow": "true" } as const) : {}),
@@ -2052,6 +2062,7 @@ export default function App() {
                       onPreview={setDisplayOverride}
                       tutorialActive={tutKnob("bd_tune")}
                       tutorialArrow={tutorial.isArrowTarget({ knob: "bd_tune" })}
+                      tutorialGoal={tutKnobGoal("bd_tune")}
                     />
                   </div>
                   <div className="t8-hw-slot" {...hwAttr("bd_decay")}>
@@ -2064,6 +2075,7 @@ export default function App() {
                       onPreview={setDisplayOverride}
                       tutorialActive={tutKnob("bd_decay")}
                       tutorialArrow={tutorial.isArrowTarget({ knob: "bd_decay" })}
+                      tutorialGoal={tutKnobGoal("bd_decay")}
                     />
                   </div>
                   <button
@@ -2101,6 +2113,7 @@ export default function App() {
                       onPreview={setDisplayOverride}
                       tutorialActive={tutKnob("sd_tune")}
                       tutorialArrow={tutorial.isArrowTarget({ knob: "sd_tune" })}
+                      tutorialGoal={tutKnobGoal("sd_tune")}
                     />
                   </div>
                   <div className="t8-hw-slot" {...hwAttr("sd_decay")}>
@@ -2113,6 +2126,7 @@ export default function App() {
                       onPreview={setDisplayOverride}
                       tutorialActive={tutKnob("sd_decay")}
                       tutorialArrow={tutorial.isArrowTarget({ knob: "sd_decay" })}
+                      tutorialGoal={tutKnobGoal("sd_decay")}
                     />
                   </div>
                   <button
@@ -2162,6 +2176,7 @@ export default function App() {
                         tutorial.isArrowTarget({ knob: "tom_tune" }) ||
                         tutorial.isArrowTarget({ knob: "hc_tune" })
                       }
+                      tutorialGoal={tutKnobGoal(col4Track === "TOM" ? "tom_tune" : "hc_tune")}
                     />
                   </div>
                   <button
@@ -2221,6 +2236,7 @@ export default function App() {
                         tutorial.isArrowTarget({ knob: "ch_decay" }) ||
                         tutorial.isArrowTarget({ knob: "oh_decay" })
                       }
+                      tutorialGoal={tutKnobGoal(col5Track === "CH" ? "ch_decay" : "oh_decay")}
                     />
                   </div>
                   <button
@@ -2269,6 +2285,7 @@ export default function App() {
                         onPreview={setDisplayOverride}
                         tutorialActive={tutKnob("cutoff")}
                         tutorialArrow={tutorial.isArrowTarget({ knob: "cutoff" })}
+                        tutorialGoal={tutKnobGoal("cutoff")}
                       />
                     </div>
 
@@ -2285,6 +2302,7 @@ export default function App() {
                         onPreview={setDisplayOverride}
                         tutorialActive={tutKnob("bass_pitch")}
                         tutorialArrow={tutorial.isArrowTarget({ knob: "bass_pitch" })}
+                        tutorialGoal={tutKnobGoal("bass_pitch")}
                       />
                     </div>
                     <div className="t8-hw-slot" {...hwAttr("bass_reso")}>
@@ -2297,6 +2315,7 @@ export default function App() {
                         onPreview={setDisplayOverride}
                         tutorialActive={tutKnob("resonance")}
                         tutorialArrow={tutorial.isArrowTarget({ knob: "resonance" })}
+                        tutorialGoal={tutKnobGoal("resonance")}
                       />
                     </div>
 
@@ -2310,6 +2329,7 @@ export default function App() {
                         onPreview={setDisplayOverride}
                         tutorialActive={tutKnob("decay")}
                         tutorialArrow={tutorial.isArrowTarget({ knob: "decay" })}
+                        tutorialGoal={tutKnobGoal("decay")}
                       />
                     </div>
                     <div className="t8-hw-slot" {...hwAttr("bass_env_mod")}>
@@ -2322,6 +2342,7 @@ export default function App() {
                         onPreview={setDisplayOverride}
                         tutorialActive={tutKnob("env_mod")}
                         tutorialArrow={tutorial.isArrowTarget({ knob: "env_mod" })}
+                        tutorialGoal={tutKnobGoal("env_mod")}
                       />
                     </div>
 
@@ -2454,6 +2475,7 @@ export default function App() {
                       onPreview={setDisplayOverride}
                       tutorialActive={!shiftHeld && tutKnob("delay")}
                       tutorialArrow={!shiftHeld && tutorial.isArrowTarget({ knob: "delay" })}
+                      tutorialGoal={!shiftHeld ? tutKnobGoal("delay") : null}
                     />
                   </div>
                   <div className="t8-hw-slot" {...hwAttr("reverb")}>
@@ -2468,6 +2490,7 @@ export default function App() {
                       onPreview={setDisplayOverride}
                       tutorialActive={!shiftHeld && tutKnob("reverb")}
                       tutorialArrow={!shiftHeld && tutorial.isArrowTarget({ knob: "reverb" })}
+                      tutorialGoal={!shiftHeld ? tutKnobGoal("reverb") : null}
                     />
                   </div>
                   <div style={{ flex: 1 }} />
