@@ -49,8 +49,8 @@ const COLLAR_HEX: Record<KnobCollar, string> = {
   none: "transparent",
 };
 
-const VERNIER_WIDTH = 116;
-const VERNIER_HEIGHT = 44;
+const VERNIER_WIDTH = 224;
+const VERNIER_HEIGHT = 56;
 const VERNIER_GAP = 10;
 
 function computeVernierScale(min: number, max: number): VernierScale {
@@ -70,22 +70,22 @@ function computeVernierScale(min: number, max: number): VernierScale {
     minor = 0.5;
     mid = 1;
     major = 2;
-    pxPerUnit = 16;
+    pxPerUnit = 24;
   } else if (displaySpan <= 30) {
     minor = 1;
-    mid = 3;
-    major = 6;
-    pxPerUnit = 7.4;
+    mid = 2;
+    major = 5;
+    pxPerUnit = 12;
   } else if (displaySpan <= 110) {
-    minor = 2;
-    mid = 10;
-    major = 20;
-    pxPerUnit = 2.45;
+    minor = 1;
+    mid = 5;
+    major = 10;
+    pxPerUnit = 4.2;
   } else {
     minor = 2;
     mid = 10;
     major = 20;
-    pxPerUnit = 2.2;
+    pxPerUnit = 3.2;
   }
 
   const ticks: VernierTick[] = [];
@@ -120,7 +120,8 @@ function measureAnchor(el: HTMLElement): VernierAnchor {
   const rect = el.getBoundingClientRect();
   const fitsTop = rect.top - VERNIER_GAP - VERNIER_HEIGHT >= 8;
   const centerX = rect.left + rect.width / 2;
-  const halfW = VERNIER_WIDTH / 2;
+  const effectiveW = Math.min(VERNIER_WIDTH, Math.max(120, window.innerWidth - 16));
+  const halfW = effectiveW / 2;
   const clampedLeft = Math.max(halfW + 8, Math.min(window.innerWidth - halfW - 8, centerX));
   return {
     top: fitsTop ? rect.top - VERNIER_GAP : rect.bottom + VERNIER_GAP,
@@ -144,7 +145,13 @@ export const Knob: React.FC<KnobProps> = ({
   tutorialActive = false,
   tutorialArrow = false,
 }) => {
-  const dragRef = useRef<{ y: number; startVal: number } | null>(null);
+  const dragRef = useRef<{
+    x: number;
+    y: number;
+    startVal: number;
+    source: "knob" | "vernier";
+  } | null>(null);
+  const vernierHoverRef = useRef(false);
   const hideTimerRef = useRef<number | null>(null);
   const unmountTimerRef = useRef<number | null>(null);
 
@@ -199,35 +206,86 @@ export const Knob: React.FC<KnobProps> = ({
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { y: e.clientY, startVal: clamped };
+    dragRef.current = { x: e.clientX, y: e.clientY, startVal: clamped, source: "knob" };
     showVernier(e.currentTarget);
     onPreview?.(fmt(clamped));
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current) return;
+    if (!dragRef.current || dragRef.current.source !== "knob") return;
+    const dx = e.clientX - dragRef.current.x;
     const dy = dragRef.current.y - e.clientY;
-    const sens = e.shiftKey ? 420 : 135;
-    const next = Math.max(min, Math.min(max, dragRef.current.startVal + (dy / sens) * (max - min)));
+    // Slide right (+dx) or up (+dy) increases value; finer travel prevents overshooting.
+    const deltaPx = dx + dy;
+    const sens = e.shiftKey ? 560 : 240;
+    const next = Math.max(min, Math.min(max, dragRef.current.startVal + (deltaPx / sens) * (max - min)));
     onChange(next);
     onPreview?.(fmt(next));
   };
 
   const onPointerUp = () => {
-    if (!dragRef.current) return;
+    if (!dragRef.current || dragRef.current.source !== "knob") return;
     dragRef.current = null;
     onPreview?.(null);
-    scheduleHideVernier(240);
+    if (!vernierHoverRef.current) {
+      scheduleHideVernier(850);
+    }
+  };
+
+  const onVernierPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    clearTimers();
+    dragRef.current = { x: e.clientX, y: e.clientY, startVal: clamped, source: "vernier" };
+    onPreview?.(fmt(clamped));
+  };
+
+  const onVernierPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current || dragRef.current.source !== "vernier") return;
+    const dx = e.clientX - dragRef.current.x;
+    const sens = e.shiftKey ? 640 : 280;
+    const next = Math.max(min, Math.min(max, dragRef.current.startVal + (dx / sens) * (max - min)));
+    onChange(next);
+    onPreview?.(fmt(next));
+  };
+
+  const onVernierPointerUp = () => {
+    if (!dragRef.current || dragRef.current.source !== "vernier") return;
+    dragRef.current = null;
+    onPreview?.(null);
+    if (!vernierHoverRef.current) {
+      scheduleHideVernier(420);
+    }
+  };
+
+  const onVernierPointerEnter = () => {
+    vernierHoverRef.current = true;
+    clearTimers();
+    setVernierVisible(true);
+  };
+
+  const onVernierPointerLeave = () => {
+    vernierHoverRef.current = false;
+    if (!dragRef.current) {
+      scheduleHideVernier(360);
+    }
   };
 
   const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const step = (max - min) * (e.shiftKey ? 0.01 : 0.035);
+    const step = (max - min) * (e.shiftKey ? 0.005 : 0.02);
     const next = Math.max(min, Math.min(max, clamped + (e.deltaY < 0 ? step : -step)));
-    showVernier(e.currentTarget);
+    if (e.currentTarget.classList.contains("t8k-vernier")) {
+      clearTimers();
+    } else {
+      showVernier(e.currentTarget);
+    }
     onChange(next);
     onPreview?.(fmt(next));
-    scheduleHideVernier(460);
+    if (!vernierHoverRef.current) {
+      scheduleHideVernier(650);
+    }
   };
 
   const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -236,12 +294,13 @@ export const Knob: React.FC<KnobProps> = ({
       showVernier(e.currentTarget);
       onChange(defaultValue);
       onPreview?.(fmt(defaultValue));
-      scheduleHideVernier(480);
+      scheduleHideVernier(650);
     }
   };
 
   const tooltip =
-    title ?? `${label ?? "Knob"}: ${fmt(clamped)} (arrastra arriba/abajo · Shift fino · doble clic reset)`;
+    title ??
+    `${label ?? "Knob"}: ${fmt(clamped)} (desliza izq/der o arriba/abajo · Shift fino · doble clic reset)`;
   const tutorialAttr = {
     ...(tutorialActive ? ({ "data-tutorial-active": "true" } as const) : {}),
     ...(tutorialArrow ? ({ "data-tutorial-arrow": "true" } as const) : {}),
@@ -263,10 +322,21 @@ export const Knob: React.FC<KnobProps> = ({
             className={`t8k-vernier ${anchor.side === "bottom" ? "is-bottom" : "is-top"} ${
               vernierVisible ? "is-show" : ""
             }`}
-            style={{ top: anchor.top, left: anchor.left }}
-            aria-hidden="true"
+            style={{ top: anchor.top, left: anchor.left, touchAction: "none" }}
+            onPointerDown={onVernierPointerDown}
+            onPointerMove={onVernierPointerMove}
+            onPointerUp={onVernierPointerUp}
+            onPointerCancel={onVernierPointerUp}
+            onPointerEnter={onVernierPointerEnter}
+            onPointerLeave={onVernierPointerLeave}
+            onWheel={onWheel}
+            title="Desliza izquierda (−) / derecha (+) para ajustar con precisión"
           >
-            <div className="t8k-vernier-readout">{fmt(clamped)}</div>
+            <div className="t8k-vernier-head">
+              <span className="t8k-vernier-sign">−</span>
+              <span className="t8k-vernier-readout">{fmt(clamped)}</span>
+              <span className="t8k-vernier-sign">+</span>
+            </div>
             <div className="t8k-vernier-track">
               <div
                 className="t8k-vernier-strip"
