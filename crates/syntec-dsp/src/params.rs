@@ -1208,10 +1208,10 @@ pub struct TelemetrySnapshot {
     /// Continuous fractional position (0.0..1.0) within the current quarter-note beat.
     #[serde(default)]
     pub beat_phase: f32,
-    /// Smoothed Low-band (<250 Hz) output meter peak.
+    /// Smoothed Low-band (<200 Hz) output meter peak.
     #[serde(default)]
     pub band_low: f32,
-    /// Smoothed Mid-band (250 Hz–2.5 kHz) output meter peak.
+    /// Smoothed Mid-band (200 Hz–2.5 kHz) output meter peak.
     #[serde(default)]
     pub band_mid: f32,
     /// Smoothed High-band (>2.5 kHz) output meter peak.

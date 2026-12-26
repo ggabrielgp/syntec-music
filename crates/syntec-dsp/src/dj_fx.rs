@@ -96,6 +96,7 @@ pub struct MasterDjStage {
     slew_iso_low: f32,
     slew_iso_mid: f32,
     slew_iso_high: f32,
+    slew_iso_wet: f32,
     slew_filter: f32,
     slew_reso: f32,
     slew_coeff: f32,
@@ -156,6 +157,7 @@ impl MasterDjStage {
             slew_iso_low: 1.0,
             slew_iso_mid: 1.0,
             slew_iso_high: 1.0,
+            slew_iso_wet: 0.0,
             slew_filter: 0.0,
             slew_reso: 0.25,
             slew_coeff,
@@ -204,6 +206,7 @@ impl MasterDjStage {
         self.slew_iso_low = 1.0;
         self.slew_iso_mid = 1.0;
         self.slew_iso_high = 1.0;
+        self.slew_iso_wet = 0.0;
         self.slew_filter = 0.0;
         self.slew_reso = 0.25;
         self.iso_low_l.reset();
@@ -259,6 +262,10 @@ impl MasterDjStage {
         } else {
             params.iso_high.clamp(0.0, 2.0)
         };
+        let iso_neutral = (self.slew_iso_low - 1.0).abs() < 1e-4
+            && (self.slew_iso_mid - 1.0).abs() < 1e-4
+            && (self.slew_iso_high - 1.0).abs() < 1e-4;
+        self.slew_iso_wet = if iso_neutral { 0.0 } else { 1.0 };
         self.slew_filter = params.filter.clamp(-1.0, 1.0);
         self.slew_reso = params.filter_resonance.clamp(0.0, 1.0);
     }
@@ -412,26 +419,31 @@ impl MasterDjStage {
         let iso_neutral = (self.slew_iso_low - 1.0).abs() < 1e-4
             && (self.slew_iso_mid - 1.0).abs() < 1e-4
             && (self.slew_iso_high - 1.0).abs() < 1e-4;
+        let iso_wet_target = if iso_neutral { 0.0 } else { 1.0 };
+        self.slew_iso_wet += (iso_wet_target - self.slew_iso_wet) * self.slew_coeff;
+        if iso_neutral && self.slew_iso_wet < 1e-4 {
+            self.slew_iso_wet = 0.0;
+        }
         let filter_neutral = self.slew_filter.abs() < 1e-4;
 
-        // 1. 3-band Linkwitz-Riley (LR4, 24 dB/oct) DJ Isolator
+        // 1. 3-band Linkwitz-Riley (LR4, 24 dB/oct) DJ Isolator with click-free wet crossfade
         let (mut l, mut r) = {
             let (low_l, rest_l) = self.iso_low_l.split(in_l, 280.0, self.sample_rate);
             let (mid_l, high_l) = self.iso_mid_l.split(rest_l, 2_500.0, self.sample_rate);
             let (low_r, rest_r) = self.iso_low_r.split(in_r, 280.0, self.sample_rate);
             let (mid_r, high_r) = self.iso_mid_r.split(rest_r, 2_500.0, self.sample_rate);
 
-            if iso_neutral {
+            if iso_neutral && self.slew_iso_wet == 0.0 {
                 (in_l, in_r)
             } else {
-                (
-                    low_l * self.slew_iso_low
-                        + mid_l * self.slew_iso_mid
-                        + high_l * self.slew_iso_high,
-                    low_r * self.slew_iso_low
-                        + mid_r * self.slew_iso_mid
-                        + high_r * self.slew_iso_high,
-                )
+                let wet_l = low_l * self.slew_iso_low
+                    + mid_l * self.slew_iso_mid
+                    + high_l * self.slew_iso_high;
+                let wet_r = low_r * self.slew_iso_low
+                    + mid_r * self.slew_iso_mid
+                    + high_r * self.slew_iso_high;
+                let w = self.slew_iso_wet;
+                (in_l * (1.0 - w) + wet_l * w, in_r * (1.0 - w) + wet_r * w)
             }
         };
 
@@ -461,7 +473,7 @@ impl MasterDjStage {
             let _ = self.master_svf_r.process(r, 18_000.0, 0.707, self.sample_rate);
         }
 
-        // Always feed pre-allocated capture ring buffer (except while TapeStop or BeatRepeat owns history)
+        // Always feed pre-allocated capture ring buffer (except while BeatRepeat freezes its slice)
         let ring_len = self.ring_l.len();
         let record_ring = !matches!(
             self.active_punch,
@@ -675,5 +687,54 @@ mod tests {
         lpf_high_rms = (lpf_high_rms / (n - 2_000) as f32).sqrt();
         assert!(hpf_bass_rms < 0.05, "HPF +0.85 should cut 70 Hz, got {hpf_bass_rms}");
         assert!(lpf_high_rms < 0.05, "LPF -0.85 should cut 6 kHz, got {lpf_high_rms}");
+    }
+
+    #[test]
+    fn isolator_neutral_to_active_transition_has_no_phase_click() {
+        let sr = 48_000.0;
+        let mut stage = MasterDjStage::new(sr);
+        let mut params = MasterDjParams::default();
+        let mut prev = 0.0_f32;
+        let mut max_steady_delta = 0.0_f32;
+        let mut max_transition_delta = 0.0_f32;
+
+        for i in 0..4_000 {
+            let x = (2.0 * PI * 120.0 * i as f32 / sr).sin() * 0.8;
+            if i == 2_000 {
+                params.iso_high = 1.05;
+            }
+            let (l, _) = stage.process_frame(x, x, &params, 120.0);
+            if i > 100 && i < 2_000 {
+                max_steady_delta = max_steady_delta.max((l - prev).abs());
+            } else if (2_000..2_200).contains(&i) {
+                max_transition_delta = max_transition_delta.max((l - prev).abs());
+            }
+            prev = l;
+        }
+        assert!(
+            max_transition_delta < max_steady_delta * 4.0,
+            "isolator transition click detected: steady={max_steady_delta}, transition={max_transition_delta}"
+        );
+    }
+
+    #[test]
+    fn punch_in_release_auto_triggers_armed_release_fx() {
+        let sr = 48_000.0;
+        let mut stage = MasterDjStage::new(sr);
+        let mut params = MasterDjParams {
+            punch_in: PunchInFx::BeatRepeatEighth,
+            release_fx: ReleaseFx::EchoOut,
+            ..MasterDjParams::default()
+        };
+        for i in 0..12_000 {
+            let x = (2.0 * PI * 220.0 * i as f32 / sr).sin() * 0.5;
+            stage.process_frame(x, x, &params, 128.0);
+        }
+        assert!(stage.is_punch_in_active());
+        assert!(!stage.is_release_fx_active());
+        params.punch_in = PunchInFx::Off;
+        stage.process_frame(0.0, 0.0, &params, 128.0);
+        assert!(!stage.is_punch_in_active());
+        assert!(stage.is_release_fx_active());
     }
 }

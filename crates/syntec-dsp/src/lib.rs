@@ -515,7 +515,9 @@ impl SynthEngine {
                 self.fx_bus.trigger_release_fx(fx, bpm);
             }
             EngineCommand::ResetMasterDj => {
+                let bpm = self.rhythm_pattern().bpm;
                 self.master_dj = MasterDjParams::default();
+                self.fx_bus.trigger_release_fx(ReleaseFx::Off, bpm);
                 if !self.playing {
                     self.fx_bus.snap_dj_params(&self.master_dj);
                 }
@@ -1608,5 +1610,46 @@ mod tests {
             }
             assert!(energy > 0.5, "release fx {rel:?} unexpectedly silent");
         }
+    }
+
+    #[test]
+    fn reset_master_dj_cancels_active_release_fx_tail_and_schema_matches_ts() {
+        for fx in [
+            "off",
+            "beat_repeat_quarter",
+            "beat_repeat_eighth",
+            "beat_repeat_sixteenth",
+            "tape_stop",
+            "filter_roll",
+            "noise_riser",
+        ] {
+            let raw = format!(r#"{{"type":"set_punch_in_fx","fx":"{fx}"}}"#);
+            let cmd: EngineCommand = serde_json::from_str(&raw).expect("parse punch_in");
+            assert_eq!(serde_json::to_string(&cmd).unwrap(), raw);
+        }
+        for rel in ["off", "echo_out", "backspin"] {
+            let raw = format!(r#"{{"type":"trigger_release_fx","fx":"{rel}"}}"#);
+            let cmd: EngineCommand = serde_json::from_str(&raw).expect("parse release_fx");
+            assert_eq!(serde_json::to_string(&cmd).unwrap(), raw);
+        }
+
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        for _ in 0..12_000 {
+            engine.process_frame();
+        }
+        engine.apply_command(EngineCommand::TriggerReleaseFx {
+            fx: ReleaseFx::EchoOut,
+        });
+        engine.process_frame();
+        assert!(engine.telemetry().release_fx_active);
+
+        engine.apply_command(EngineCommand::ResetMasterDj);
+        engine.process_frame();
+        assert!(
+            !engine.telemetry().release_fx_active,
+            "ResetMasterDj must cancel active ReleaseFx tails"
+        );
+        assert_eq!(engine.master_dj_params(), MasterDjParams::default());
     }
 }

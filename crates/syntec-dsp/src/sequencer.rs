@@ -454,10 +454,15 @@ impl Sequencer {
             }
         }
 
-        // Advance sample-accurate 4/4 beat/bar/phrase clock
+        // Advance sample-accurate 4/4 beat/bar/phrase clock (preserve phase proportionally across BPM jumps)
         let bpm = crate::params::quantize_bpm(rhythm_pattern.bpm) as f64;
         let sr = sample_rate.max(8_000.0) as f64;
-        self.beat_len_samples = ((60.0 / bpm) * sr).max(1.0);
+        let new_beat_len = ((60.0 / bpm) * sr).max(1.0);
+        if self.beat_len_samples > 1.0 && (new_beat_len - self.beat_len_samples).abs() > 1e-6 {
+            let phase = (self.beat_sample_pos / self.beat_len_samples).clamp(0.0, 0.999_999);
+            self.beat_sample_pos = phase * new_beat_len;
+        }
+        self.beat_len_samples = new_beat_len;
         self.beat_sample_pos += 1.0;
         if self.beat_sample_pos >= self.beat_len_samples {
             self.beat_sample_pos -= self.beat_len_samples;

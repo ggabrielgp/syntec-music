@@ -134,7 +134,11 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         | EngineCommand::ReleaseBassNote
         | EngineCommand::LoadMixIn { .. }
         | EngineCommand::SetMixInPlaying { .. }
-        | EngineCommand::ClearMixIn => {}
+        | EngineCommand::ClearMixIn
+        | EngineCommand::SetMasterDjParams { .. }
+        | EngineCommand::SetPunchInFx { .. }
+        | EngineCommand::TriggerReleaseFx { .. }
+        | EngineCommand::ResetMasterDj => {}
     }
 }
 

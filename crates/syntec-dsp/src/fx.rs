@@ -152,7 +152,7 @@ pub struct FxBus {
     combs_r: [CombFilter; 4],
     allpasses_l: [AllpassFilter; 2],
     allpasses_r: [AllpassFilter; 2],
-    // 3-band LR4 (24 dB/oct) output energy analyzer (Low <250 Hz, Mid, High >2.5 kHz)
+    // 3-band LR4 (24 dB/oct) output energy analyzer (Low <200 Hz, Mid, High >2.5 kHz)
     meter_low: Lr4Section,
     meter_mid: Lr4Section,
     // Engine-level Master DJ Stage (Isolator, bipolar HPF/LPF, Punch-in & Release FX)
