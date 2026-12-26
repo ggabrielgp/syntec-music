@@ -30,13 +30,13 @@ export const LiveHelperHud: React.FC<LiveHelperHudProps> = ({
     ? helper.feedback
     : helper.isArmed && suggestion
       ? compact
-        ? `⏱ Armado (${stepsRemaining} pasos) → ${suggestion.badge}`
-        : `⏱ Armado · Entra ${suggestion.badge} clavado en el compás 1 (en ${stepsRemaining} pasos)…`
+        ? `⏱ En ${stepsRemaining} pasos → ${suggestion.label}`
+        : `⏱ Armado · Entra «${suggestion.label}» clavado en el compás 1 (en ${stepsRemaining} pasos)…`
       : suggestion
         ? compact
           ? suggestion.compactInstruction
           : suggestion.instruction
-        : "Toca libremente · analizando tu mezcla en vivo.";
+        : "Toca libremente · escuchando tu ritmo en vivo.";
 
   return (
     <div
@@ -45,17 +45,12 @@ export const LiveHelperHud: React.FC<LiveHelperHudProps> = ({
       } ${cuePhraseSoon ? "is-phrase-end" : ""}`}
       role="status"
     >
-      <span className={`t8-live-phase-pill is-phase-${helper.analysis.phase}`}>
-        {helper.analysis.phaseLabel}
+      <span
+        className={`t8-live-bar-pill ${cuePhraseSoon ? "is-phrase-end" : ""}`}
+        title={`Compás ${helper.phraseBar} de ${helper.phraseBars}`}
+      >
+        {playing ? `${helper.phraseBar}/${helper.phraseBars}` : "PAUSA"}
       </span>
-      <span className="t8-live-bar-pill" title={`Energía estimada: ${helper.analysis.energy}%`}>
-        {playing
-          ? `Compás ${helper.phraseBar}/${helper.phraseBars}`
-          : "EN PAUSA"}
-      </span>
-      {suggestion && !helper.feedback && (
-        <span className={`t8-live-badge is-tone-${suggestion.tone}`}>{suggestion.badge}</span>
-      )}
       <span className="t8-live-copy" title={copyText}>
         {copyText}
       </span>
@@ -66,8 +61,8 @@ export const LiveHelperHud: React.FC<LiveHelperHudProps> = ({
           onClick={helper.triggerSuggestionAction}
           title={
             suggestion.quantizeToBar1 && playing
-              ? "Arma esta transición para ejecutarse exactamente en el paso 1 del próximo compás"
-              : "Aplica esta sugerencia ahora"
+              ? "Arma este cambio para entrar exactamente en el paso 1 del próximo compás"
+              : "Aplicar ahora"
           }
         >
           {helper.isArmed ? "Cancelar" : suggestion.actionLabel}
@@ -78,9 +73,9 @@ export const LiveHelperHud: React.FC<LiveHelperHudProps> = ({
           type="button"
           className="t8-tutorial-hud-btn"
           onClick={helper.nextIdea}
-          title="Ver otra sugerencia musical compatible con tu mezcla actual"
+          title="Ver otra variación musical que calza con tu ritmo actual"
         >
-          Otra idea
+          Otra
         </button>
       )}
       {helper.canUndo && (
@@ -88,13 +83,18 @@ export const LiveHelperHud: React.FC<LiveHelperHudProps> = ({
           type="button"
           className="t8-tutorial-hud-btn"
           onClick={helper.undoLastVariation}
-          title="Revertir la última variación aplicada por el helper"
+          title="Volver al patrón anterior (Snap-back)"
         >
-          Revertir
+          ↩
         </button>
       )}
-      <button type="button" className="t8-tutorial-hud-btn" onClick={helper.exit}>
-        Salir
+      <button
+        type="button"
+        className="t8-tutorial-hud-btn"
+        onClick={helper.exit}
+        title="Cerrar Live Helper"
+      >
+        ×
       </button>
     </div>
   );

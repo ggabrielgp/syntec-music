@@ -69,6 +69,7 @@ export function useLiveHelper({
   const [barCount, setBarCount] = useState(1);
   const [staleBars, setStaleBars] = useState(0);
   const [skipIndex, setSkipIndex] = useState(0);
+  const [recentIds, setRecentIds] = useState<string[]>([]);
   const [armedSuggestionId, setArmedSuggestionId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [undoSnapshot, setUndoSnapshot] = useState<{
@@ -105,8 +106,15 @@ export function useLiveHelper({
   const analysis: LiveAnalysis = useMemo(() => analyzeLivePattern(pattern), [pattern]);
 
   const suggestions: LiveSuggestion[] = useMemo(
-    () => buildLiveSuggestions(pattern, analysis, staleBars, settings.liveHelperPhraseBars),
-    [analysis, pattern, settings.liveHelperPhraseBars, staleBars]
+    () =>
+      buildLiveSuggestions(
+        pattern,
+        analysis,
+        staleBars,
+        settings.liveHelperPhraseBars,
+        recentIds
+      ),
+    [analysis, pattern, recentIds, settings.liveHelperPhraseBars, staleBars]
   );
 
   const currentSuggestion: LiveSuggestion | null =
@@ -150,7 +158,8 @@ export function useLiveHelper({
       setArmedSuggestionId(null);
       setStaleBars(0);
       setSkipIndex(0);
-      flashFeedback(`✓ ${suggestion.badge} aplicado`);
+      setRecentIds((prev) => [suggestion.id, ...prev.filter((id) => id !== suggestion.id)].slice(0, 5));
+      flashFeedback(`✓ ${suggestion.label}`);
     },
     [
       flashFeedback,
@@ -188,7 +197,10 @@ export function useLiveHelper({
     if (currentSuggestion.isFulfilled(pattern, baselineRef.current)) {
       setStaleBars(0);
       setSkipIndex(0);
-      flashFeedback(`✓ ¡Bien! ${currentSuggestion.badge} completado a mano`);
+      setRecentIds((prev) =>
+        [currentSuggestion.id, ...prev.filter((id) => id !== currentSuggestion.id)].slice(0, 5)
+      );
+      flashFeedback(`✓ ${currentSuggestion.label} hecho`);
     }
   }, [active, armedSuggestionId, currentSuggestion, flashFeedback, pattern]);
 
