@@ -363,8 +363,8 @@ export interface LessonRecipe {
   customSteps?: (difficulty: TutorialDifficulty) => TutorialStep[];
 }
 
-const DELTA_NORMALIZED = 0.1;
-const DELTA_PITCH = 1;
+const KNOB_TOLERANCE_NORMALIZED = 0.04;
+const KNOB_TOLERANCE_PITCH = 0.5;
 
 export function drumStepValue(hit: DrumHitSpec): DrumStep {
   return {
@@ -481,45 +481,41 @@ export function bassActive(pattern: Pattern, hits: BassHitSpec[]): boolean {
   return hits.every((hit) => pattern.bass_steps[hit.step]?.active);
 }
 
+function isGoalSatisfied(value: number, goal: KnobGoal): boolean {
+  const isPitch = goal.knob === "bass_pitch";
+  const hasRange = goal.rangeMin !== undefined || goal.rangeMax !== undefined;
+  if (hasRange) {
+    return (
+      (goal.rangeMin === undefined || value >= goal.rangeMin - 1e-6) &&
+      (goal.rangeMax === undefined || value <= goal.rangeMax + 1e-6)
+    );
+  }
+  return Math.abs(value - goal.applyValue) <= (isPitch ? KNOB_TOLERANCE_PITCH : KNOB_TOLERANCE_NORMALIZED);
+}
+
 export function knobMoved(ctx: TutorialCheckContext, goals: KnobGoal[]): boolean {
+  if (goals.length === 0) return true;
+
+  // Every knob in the step must reach its target range before advancing,
+  // so multi-knob steps never skip the remaining knobs after touching the first one.
+  const allSatisfied = goals.every((goal) =>
+    isGoalSatisfied(readKnobValue(ctx.pattern, goal.knob), goal)
+  );
+  if (!allSatisfied) return false;
+
+  // Guard against instant auto-completion when every goal already starts in range:
+  // require at least one goal to actually move from its entry baseline.
+  const allStartedInRange = goals.every((goal) => {
+    const base = ctx.knobBaseline[goal.knob];
+    return base !== undefined && isGoalSatisfied(base, goal);
+  });
+  if (!allStartedInRange) return true;
+
   return goals.some((goal) => {
-    const current = readKnobValue(ctx.pattern, goal.knob);
-    const baseline = ctx.knobBaseline[goal.knob];
-    const isPitch = goal.knob === "bass_pitch";
-    const delta = isPitch ? DELTA_PITCH : DELTA_NORMALIZED;
-    const minMove = isPitch ? 1 : 0.02;
-    const hasRange = goal.rangeMin !== undefined || goal.rangeMax !== undefined;
-    const inRange =
-      (goal.rangeMin === undefined || current >= goal.rangeMin) &&
-      (goal.rangeMax === undefined || current <= goal.rangeMax);
-
-    if (baseline === undefined) {
-      return hasRange
-        ? inRange
-        : Math.abs(current - goal.applyValue) <= (isPitch ? 0.5 : 0.03);
-    }
-
-    const moveDiff = current - baseline;
-    const moved = Math.abs(moveDiff);
-    if (moved < minMove) return false;
-
-    const targetDiff = goal.applyValue - baseline;
-    const targetTolerance = isPitch ? 0.5 : 0.03;
-    const alreadyAtTarget = Math.abs(targetDiff) <= targetTolerance;
-    const towardTarget = moveDiff * targetDiff > 0;
-    const strictlyCloser =
-      Math.abs(current - goal.applyValue) < Math.abs(baseline - goal.applyValue);
-
-    if (hasRange) {
-      if (inRange && (alreadyAtTarget || towardTarget)) return true;
-      if (moved >= delta && towardTarget && strictlyCloser) return true;
-      return false;
-    }
-
-    if (moved >= delta && (alreadyAtTarget || (towardTarget && strictlyCloser))) {
-      return true;
-    }
-    return Math.abs(current - goal.applyValue) <= (isPitch ? 0.5 : 0.03);
+    const base = ctx.knobBaseline[goal.knob];
+    if (base === undefined) return true;
+    const minMove = goal.knob === "bass_pitch" ? 1 : 0.04;
+    return Math.abs(readKnobValue(ctx.pattern, goal.knob) - base) >= minMove;
   });
 }
 

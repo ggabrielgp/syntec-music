@@ -61,16 +61,19 @@ function formatKnobValue(knob: TutorialKnobId, value: number): string {
 
 function evaluateKnobGoal(pattern: Pattern, goal: KnobGoal): EvaluatedKnobGoal {
   const current = readKnobValue(pattern, goal.knob);
-  const tolerance = goal.knob === "bass_pitch" ? 0.5 : 0.03;
+  const tolerance = goal.knob === "bass_pitch" ? 0.5 : 0.04;
+  const hasRange = goal.rangeMin !== undefined || goal.rangeMax !== undefined;
   const belowMin = goal.rangeMin !== undefined && current < goal.rangeMin - 1e-6;
   const aboveMax = goal.rangeMax !== undefined && current > goal.rangeMax + 1e-6;
-  const outOfRange = belowMin || aboveMax;
+  const outOfRange = hasRange ? belowMin || aboveMax : Math.abs(current - goal.applyValue) > tolerance;
 
   let direction: KnobDirection;
   if (belowMin) {
     direction = "up";
   } else if (aboveMax) {
     direction = "down";
+  } else if (hasRange) {
+    direction = "done";
   } else if (Math.abs(current - goal.applyValue) <= tolerance) {
     direction = "done";
   } else {
@@ -96,34 +99,10 @@ function buildKnobGuidance(
   arrowBadge: TutorialArrowBadge | null;
 } {
   const evaluated = goals.map((goal) => evaluateKnobGoal(pattern, goal));
-  const verbose = evaluated.length <= 2;
+  const pending = evaluated.filter((item) => item.direction !== "done");
+  const doneCount = evaluated.length - pending.length;
 
-  const fullParts = evaluated.map((item) => {
-    if (item.direction === "up") {
-      return verbose
-        ? `Sube (+) ${item.label} hacia ~${item.targetText} (actual ${item.currentText})`
-        : `Sube (+) ${item.label} ~${item.targetText} (${item.currentText})`;
-    }
-    if (item.direction === "down") {
-      return verbose
-        ? `Baja (-) ${item.label} hacia ~${item.targetText} (actual ${item.currentText})`
-        : `Baja (-) ${item.label} ~${item.targetText} (${item.currentText})`;
-    }
-    return `${item.label} en ~${item.targetText} (actual ${item.currentText})`;
-  });
-
-  const compactParts = evaluated.map((item) => {
-    if (item.direction === "up") return `${item.label} ↑+ ~${item.targetText}`;
-    if (item.direction === "down") return `${item.label} ↓- ~${item.targetText}`;
-    return `${item.label} ✓ ${item.currentText}`;
-  });
-
-  const arrowGoal =
-    evaluated.find((item) => item.outOfRange) ??
-    evaluated.find((item) => item.direction !== "done") ??
-    evaluated[0] ??
-    null;
-
+  const arrowGoal = pending[0] ?? evaluated[0] ?? null;
   const arrowBadge: TutorialArrowBadge | null =
     arrowGoal?.direction === "up"
       ? { label: "↑ +", direction: "up" }
@@ -131,10 +110,42 @@ function buildKnobGuidance(
         ? { label: "↓ -", direction: "down" }
         : null;
 
+  if (pending.length === 0 && arrowGoal) {
+    return {
+      copy: {
+        instruction: `Mueve ligeramente ${arrowGoal.label} (actual ${arrowGoal.currentText}) para confirmar el ajuste`,
+        compactInstruction: `Ajusta ${arrowGoal.label} (${arrowGoal.currentText})`,
+      },
+      arrowGoal,
+      arrowBadge,
+    };
+  }
+
+  const active = pending[0];
+  const rest = pending.slice(1);
+  const actionFull =
+    active.direction === "up"
+      ? `Sube (+) ${active.label} hacia ~${active.targetText} (actual ${active.currentText})`
+      : `Baja (-) ${active.label} hacia ~${active.targetText} (actual ${active.currentText})`;
+  const actionCompact =
+    active.direction === "up"
+      ? `${active.label} ↑+ ~${active.targetText} (${active.currentText})`
+      : `${active.label} ↓- ~${active.targetText} (${active.currentText})`;
+
+  const progressTag = evaluated.length > 1 ? ` [${doneCount + 1}/${evaluated.length}]` : "";
+  const restSummary =
+    rest.length > 0
+      ? ` · Luego: ${rest.map((item) => `${item.label} ${item.direction === "up" ? "↑+" : "↓-"}`).join(", ")}`
+      : "";
+  const restCompact =
+    rest.length > 0
+      ? ` · +${rest.map((item) => item.label).join(", ")}`
+      : "";
+
   return {
     copy: {
-      instruction: fullParts.join(" · "),
-      compactInstruction: compactParts.join(" · "),
+      instruction: `${actionFull}${progressTag}${restSummary}`,
+      compactInstruction: `${actionCompact}${restCompact}`,
     },
     arrowGoal,
     arrowBadge,
