@@ -1,0 +1,320 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BassParams,
+  DrumTrack,
+  DrumVoiceParams,
+  EngineCommand,
+  FxParams,
+  Pattern,
+  SelectedTrack,
+} from "../types/t8";
+import { AppSettings } from "../settings/appSettings";
+import { TutorialKnobId } from "../tutorial/lessons";
+import {
+  analyzeLivePattern,
+  buildLiveSuggestions,
+  captureLiveBaseline,
+  LiveAnalysis,
+  LiveBaseline,
+  LiveKnobGoal,
+  LiveSuggestion,
+} from "./engine";
+
+interface UseLiveHelperArgs {
+  pattern: Pattern;
+  patternIndex: number;
+  playing: boolean;
+  currentStep: number;
+  settings: AppSettings;
+  sendCommand: (cmd: EngineCommand) => void;
+  replacePattern: (index: number, pattern: Pattern) => void;
+  updateDrumVoice: (track: DrumTrack, patch: Partial<DrumVoiceParams>) => void;
+  updateBass: (patch: Partial<BassParams>) => void;
+  updateFx: (patch: Partial<FxParams>) => void;
+  onSelectTrack: (track: SelectedTrack) => void;
+}
+
+function quickPatternFingerprint(pattern: Pattern): string {
+  const bdM = pattern.kit.voices[0]?.muted ? 1 : 0;
+  const ohM = pattern.kit.voices[5]?.muted ? 1 : 0;
+  const cut = Math.round(pattern.bass.cutoff * 20);
+  const res = Math.round(pattern.bass.resonance * 20);
+  const dly = Math.round(pattern.fx.delay_level * 20);
+  const rev = Math.round(pattern.fx.reverb_level * 20);
+  const drumActive = pattern.drum_steps.reduce(
+    (acc, row) => acc + row.slice(0, 16).filter((s) => s.active).length,
+    0
+  );
+  const bassActive = pattern.bass_steps
+    .slice(0, 16)
+    .map((s) => (s.active ? `${s.note}${s.accent ? "A" : ""}` : "."))
+    .join("");
+  return `${bdM}:${ohM}:${cut}:${res}:${dly}:${rev}:${drumActive}:${bassActive}`;
+}
+
+export function useLiveHelper({
+  pattern,
+  patternIndex,
+  playing,
+  currentStep,
+  settings,
+  sendCommand,
+  replacePattern,
+  updateDrumVoice,
+  updateBass,
+  updateFx,
+  onSelectTrack,
+}: UseLiveHelperArgs) {
+  const [active, setActive] = useState(false);
+  const [barCount, setBarCount] = useState(1);
+  const [staleBars, setStaleBars] = useState(0);
+  const [skipIndex, setSkipIndex] = useState(0);
+  const [armedSuggestionId, setArmedSuggestionId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [undoSnapshot, setUndoSnapshot] = useState<{
+    patternIndex: number;
+    pattern: Pattern;
+  } | null>(null);
+
+  const prevStepRef = useRef<number>(currentStep);
+  const lastFingerprintRef = useRef<string>("");
+  const baselineRef = useRef<LiveBaseline>(captureLiveBaseline(pattern));
+  const patternRef = useRef<Pattern>(pattern);
+  patternRef.current = pattern;
+  const feedbackTimerRef = useRef<number | null>(null);
+
+  const flashFeedback = useCallback((msg: string) => {
+    setFeedback(msg);
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = window.setTimeout(() => {
+      feedbackTimerRef.current = null;
+      setFeedback(null);
+    }, 1800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) {
+        window.clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  const analysis: LiveAnalysis = useMemo(() => analyzeLivePattern(pattern), [pattern]);
+
+  const suggestions: LiveSuggestion[] = useMemo(
+    () => buildLiveSuggestions(pattern, analysis, staleBars, settings.liveHelperPhraseBars),
+    [analysis, pattern, settings.liveHelperPhraseBars, staleBars]
+  );
+
+  const currentSuggestion: LiveSuggestion | null =
+    suggestions.length > 0 ? suggestions[skipIndex % suggestions.length] : null;
+
+  const suggestionKey = currentSuggestion?.id ?? "";
+
+  // Reset baseline whenever the active suggestion changes
+  useEffect(() => {
+    if (!active) return;
+    baselineRef.current = captureLiveBaseline(patternRef.current);
+  }, [active, suggestionKey]);
+
+  // Track user mutations to measure real musical stagnation in bars
+  const fingerprint = useMemo(() => quickPatternFingerprint(pattern), [pattern]);
+  useEffect(() => {
+    if (!active) return;
+    if (lastFingerprintRef.current && lastFingerprintRef.current !== fingerprint) {
+      setStaleBars(0);
+    }
+    lastFingerprintRef.current = fingerprint;
+  }, [active, fingerprint]);
+
+  // Execute a suggestion (storing undo snapshot when supported)
+  const runSuggestionNow = useCallback(
+    (suggestion: LiveSuggestion) => {
+      const livePat = patternRef.current;
+      if (suggestion.supportsUndo) {
+        setUndoSnapshot({
+          patternIndex,
+          pattern: structuredClone(livePat),
+        });
+      }
+      suggestion.execute(livePat, {
+        sendCommand,
+        updateDrumVoice,
+        updateBass,
+        updateFx,
+        onSelectTrack,
+      });
+      setArmedSuggestionId(null);
+      setStaleBars(0);
+      setSkipIndex(0);
+      flashFeedback(`✓ ${suggestion.badge} aplicado`);
+    },
+    [
+      flashFeedback,
+      onSelectTrack,
+      patternIndex,
+      sendCommand,
+      updateBass,
+      updateDrumVoice,
+      updateFx,
+    ]
+  );
+
+  // Track bar wrap-around from sequencer telemetry + fire armed Bar-1 actions cleanly on step 0
+  useEffect(() => {
+    if (!active || !playing) {
+      prevStepRef.current = currentStep;
+      return;
+    }
+    const prev = prevStepRef.current;
+    prevStepRef.current = currentStep;
+    const wrappedToBar1 = currentStep < prev;
+    if (!wrappedToBar1) return;
+
+    setBarCount((b) => b + 1);
+    setStaleBars((s) => s + 1);
+
+    if (armedSuggestionId && currentSuggestion && currentSuggestion.id === armedSuggestionId) {
+      runSuggestionNow(currentSuggestion);
+    }
+  }, [active, armedSuggestionId, currentStep, currentSuggestion, playing, runSuggestionNow]);
+
+  // Auto-detect when the user manually fulfills the current suggestion!
+  useEffect(() => {
+    if (!active || !currentSuggestion || armedSuggestionId) return;
+    if (currentSuggestion.isFulfilled(pattern, baselineRef.current)) {
+      setStaleBars(0);
+      setSkipIndex(0);
+      flashFeedback(`✓ ¡Bien! ${currentSuggestion.badge} completado a mano`);
+    }
+  }, [active, armedSuggestionId, currentSuggestion, flashFeedback, pattern]);
+
+  const toggle = useCallback(() => {
+    setActive((prev) => {
+      const next = !prev;
+      if (next) {
+        setBarCount(1);
+        setStaleBars(0);
+        setSkipIndex(0);
+        setArmedSuggestionId(null);
+        setFeedback(null);
+        lastFingerprintRef.current = quickPatternFingerprint(patternRef.current);
+        baselineRef.current = captureLiveBaseline(patternRef.current);
+      } else {
+        setArmedSuggestionId(null);
+        setFeedback(null);
+      }
+      return next;
+    });
+  }, []);
+
+  const exit = useCallback(() => {
+    setActive(false);
+    setArmedSuggestionId(null);
+    setFeedback(null);
+  }, []);
+
+  const nextIdea = useCallback(() => {
+    setArmedSuggestionId(null);
+    setSkipIndex((i) => i + 1);
+  }, []);
+
+  const triggerSuggestionAction = useCallback(() => {
+    if (!currentSuggestion) return;
+    if (armedSuggestionId === currentSuggestion.id) {
+      setArmedSuggestionId(null);
+      return;
+    }
+    if (currentSuggestion.quantizeToBar1 && playing) {
+      setArmedSuggestionId(currentSuggestion.id);
+      return;
+    }
+    runSuggestionNow(currentSuggestion);
+  }, [armedSuggestionId, currentSuggestion, playing, runSuggestionNow]);
+
+  const undoLastVariation = useCallback(() => {
+    if (!undoSnapshot) return;
+    replacePattern(undoSnapshot.patternIndex, structuredClone(undoSnapshot.pattern));
+    setUndoSnapshot(null);
+    setArmedSuggestionId(null);
+    flashFeedback("↩ Variación revertida");
+  }, [flashFeedback, replacePattern, undoSnapshot]);
+
+  const phraseBar = ((barCount - 1) % settings.liveHelperPhraseBars) + 1;
+  const barsToPhraseEnd = settings.liveHelperPhraseBars - phraseBar;
+  const isArmed = Boolean(armedSuggestionId && currentSuggestion?.id === armedSuggestionId);
+
+  const highlightEnabled = active && settings.liveHelperHighlight && !feedback;
+
+  const isHighlightedKnob = useCallback(
+    (knob: TutorialKnobId) =>
+      highlightEnabled && currentSuggestion?.knobGoal?.knob === knob,
+    [currentSuggestion, highlightEnabled]
+  );
+
+  const getKnobGoal = useCallback(
+    (knob: TutorialKnobId): LiveKnobGoal | null => {
+      if (!highlightEnabled || currentSuggestion?.knobGoal?.knob !== knob) return null;
+      return currentSuggestion.knobGoal;
+    },
+    [currentSuggestion, highlightEnabled]
+  );
+
+  const isHighlightedTrack = useCallback(
+    (track: SelectedTrack) =>
+      highlightEnabled && currentSuggestion?.highlightTrack === track,
+    [currentSuggestion, highlightEnabled]
+  );
+
+  return useMemo(
+    () => ({
+      active,
+      analysis,
+      barCount,
+      phraseBar,
+      phraseBars: settings.liveHelperPhraseBars,
+      barsToPhraseEnd,
+      staleBars,
+      suggestion: currentSuggestion,
+      suggestionCount: suggestions.length,
+      isArmed,
+      feedback,
+      canUndo: undoSnapshot !== null,
+      toggle,
+      exit,
+      nextIdea,
+      triggerSuggestionAction,
+      undoLastVariation,
+      isHighlightedKnob,
+      getKnobGoal,
+      isHighlightedTrack,
+    }),
+    [
+      active,
+      analysis,
+      barCount,
+      barsToPhraseEnd,
+      currentSuggestion,
+      exit,
+      feedback,
+      getKnobGoal,
+      isArmed,
+      isHighlightedKnob,
+      isHighlightedTrack,
+      nextIdea,
+      phraseBar,
+      settings.liveHelperPhraseBars,
+      staleBars,
+      suggestions.length,
+      toggle,
+      triggerSuggestionAction,
+      undoLastVariation,
+      undoSnapshot,
+    ]
+  );
+}
+
+export type LiveHelperController = ReturnType<typeof useLiveHelper>;

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useAppSettings, VernierPosition } from "../settings/appSettings";
 
 export type KnobCollar = "red" | "orange" | "yellow" | "white" | "none";
 export type KnobVariant = "halo" | "mini" | "encoder" | "decay-dial";
@@ -45,7 +46,7 @@ interface VernierScale {
 interface VernierAnchor {
   top: number;
   left: number;
-  side: "top" | "bottom";
+  side: VernierPosition;
 }
 
 const COLLAR_HEX: Record<KnobCollar, string> = {
@@ -56,11 +57,13 @@ const COLLAR_HEX: Record<KnobCollar, string> = {
   none: "transparent",
 };
 
-const VERNIER_WIDTH = 224;
-const VERNIER_HEIGHT = 56;
+const H_VERNIER_WIDTH = 224;
+const H_VERNIER_HEIGHT = 56;
+const V_VERNIER_WIDTH = 68;
+const V_VERNIER_HEIGHT = 164;
 const VERNIER_GAP = 10;
 
-function computeVernierScale(min: number, max: number): VernierScale {
+function computeVernierScale(min: number, max: number, vertical: boolean): VernierScale {
   const span = max - min;
   const normalizedPercent = min === 0 && span > 0 && span <= 1.001;
   const scaleMin = normalizedPercent ? 0 : min;
@@ -77,22 +80,22 @@ function computeVernierScale(min: number, max: number): VernierScale {
     minor = 0.5;
     mid = 1;
     major = 2;
-    pxPerUnit = 24;
+    pxPerUnit = vertical ? 18 : 24;
   } else if (displaySpan <= 30) {
     minor = 1;
     mid = 2;
     major = 5;
-    pxPerUnit = 12;
+    pxPerUnit = vertical ? 9 : 12;
   } else if (displaySpan <= 110) {
-    minor = 1;
-    mid = 5;
-    major = 10;
-    pxPerUnit = 4.2;
+    minor = vertical ? 2 : 1;
+    mid = vertical ? 10 : 5;
+    major = vertical ? 20 : 10;
+    pxPerUnit = vertical ? 3.0 : 4.2;
   } else {
     minor = 2;
     mid = 10;
     major = 20;
-    pxPerUnit = 3.2;
+    pxPerUnit = vertical ? 2.4 : 3.2;
   }
 
   const ticks: VernierTick[] = [];
@@ -100,7 +103,7 @@ function computeVernierScale(min: number, max: number): VernierScale {
   for (let i = 0; i <= count; i += 1) {
     const rawVal = scaleMin + i * minor;
     const val = Math.round(rawVal * 1000) / 1000;
-    const pos = (val - scaleMin) * pxPerUnit;
+    const pos = vertical ? -(val - scaleMin) * pxPerUnit : (val - scaleMin) * pxPerUnit;
     const remMajor = Math.abs(val % major);
     const isMajor = remMajor < 0.001 || Math.abs(remMajor - major) < 0.001;
     const remMid = Math.abs(val % mid);
@@ -123,17 +126,47 @@ function computeVernierScale(min: number, max: number): VernierScale {
   return { scaleMin, scaleMax, pxPerUnit, normalizedPercent, ticks };
 }
 
-function measureAnchor(el: HTMLElement): VernierAnchor {
+function measureAnchor(el: HTMLElement, preferred: VernierPosition): VernierAnchor {
   const rect = el.getBoundingClientRect();
-  const fitsTop = rect.top - VERNIER_GAP - VERNIER_HEIGHT >= 8;
+  if (preferred === "left" || preferred === "right") {
+    const fitsRight = rect.right + VERNIER_GAP + V_VERNIER_WIDTH + 8 <= window.innerWidth;
+    const fitsLeft = rect.left - VERNIER_GAP - V_VERNIER_WIDTH >= 8;
+    const side: VernierPosition =
+      preferred === "right"
+        ? fitsRight
+          ? "right"
+          : "left"
+        : fitsLeft
+          ? "left"
+          : "right";
+    const centerY = rect.top + rect.height / 2;
+    const halfH = V_VERNIER_HEIGHT / 2;
+    const clampedTop = Math.max(halfH + 8, Math.min(window.innerHeight - halfH - 8, centerY));
+    return {
+      top: clampedTop,
+      left: side === "right" ? rect.right + VERNIER_GAP : rect.left - VERNIER_GAP,
+      side,
+    };
+  }
+
+  const fitsTop = rect.top - VERNIER_GAP - H_VERNIER_HEIGHT >= 8;
+  const fitsBottom = rect.bottom + VERNIER_GAP + H_VERNIER_HEIGHT + 8 <= window.innerHeight;
+  const side: VernierPosition =
+    preferred === "top"
+      ? fitsTop
+        ? "top"
+        : "bottom"
+      : fitsBottom
+        ? "bottom"
+        : "top";
   const centerX = rect.left + rect.width / 2;
-  const effectiveW = Math.min(VERNIER_WIDTH, Math.max(120, window.innerWidth - 16));
+  const effectiveW = Math.min(H_VERNIER_WIDTH, Math.max(120, window.innerWidth - 16));
   const halfW = effectiveW / 2;
   const clampedLeft = Math.max(halfW + 8, Math.min(window.innerWidth - halfW - 8, centerX));
   return {
-    top: fitsTop ? rect.top - VERNIER_GAP : rect.bottom + VERNIER_GAP,
+    top: side === "top" ? rect.top - VERNIER_GAP : rect.bottom + VERNIER_GAP,
     left: clampedLeft,
-    side: fitsTop ? "top" : "bottom",
+    side,
   };
 }
 
@@ -167,13 +200,24 @@ export const Knob: React.FC<KnobProps> = ({
   const [vernierVisible, setVernierVisible] = useState(false);
   const [anchor, setAnchor] = useState<VernierAnchor | null>(null);
 
+  const { settings } = useAppSettings();
+  const isVerticalVernier =
+    (anchor?.side ?? settings.vernierPosition) === "left" ||
+    (anchor?.side ?? settings.vernierPosition) === "right";
+  const fineMode = settings.knobSensitivity === "fine";
+
   const clamped = Math.max(min, Math.min(max, value));
   const norm = max === min ? 0 : (clamped - min) / (max - min);
   const angle = -135 + norm * 270;
 
-  const scale = useMemo(() => computeVernierScale(min, max), [min, max]);
+  const scale = useMemo(
+    () => computeVernierScale(min, max, isVerticalVernier),
+    [isVerticalVernier, max, min]
+  );
   const displayValue = scale.normalizedPercent ? norm * 100 : clamped;
-  const stripOffsetX = -(displayValue - scale.scaleMin) * scale.pxPerUnit;
+  const stripOffset = isVerticalVernier
+    ? (displayValue - scale.scaleMin) * scale.pxPerUnit
+    : -(displayValue - scale.scaleMin) * scale.pxPerUnit;
 
   const fmt = (v: number) =>
     formatValue ? formatValue(v) : `${Math.round(((v - min) / (max - min || 1)) * 100)}`;
@@ -182,7 +226,9 @@ export const Knob: React.FC<KnobProps> = ({
     const c = Math.max(min, Math.min(max, raw));
     const n = max === min ? 0 : (c - min) / (max - min);
     const val = scale.normalizedPercent ? n * 100 : c;
-    return (val - scale.scaleMin) * scale.pxPerUnit;
+    return isVerticalVernier
+      ? -(val - scale.scaleMin) * scale.pxPerUnit
+      : (val - scale.scaleMin) * scale.pxPerUnit;
   };
 
   const goalMetrics = useMemo(() => {
@@ -206,21 +252,23 @@ export const Knob: React.FC<KnobProps> = ({
             : "left";
 
     const targetPos = toStripPos(tutorialGoal.target);
-    const zoneLeft =
+    const posA =
       tutorialGoal.rangeMin !== undefined ? toStripPos(tutorialGoal.rangeMin) : null;
-    const zoneRight =
+    const posB =
       tutorialGoal.rangeMax !== undefined ? toStripPos(tutorialGoal.rangeMax) : null;
+    const zoneStart = posA !== null && posB !== null ? Math.min(posA, posB) : null;
+    const zoneSpan =
+      posA !== null && posB !== null ? Math.max(4, Math.abs(posB - posA)) : null;
 
     return {
       inRange,
       dir,
       targetPos,
       targetLabel: fmt(tutorialGoal.target),
-      zoneLeft,
-      zoneWidth:
-        zoneLeft !== null && zoneRight !== null ? Math.max(4, zoneRight - zoneLeft) : null,
+      zoneStart,
+      zoneSpan,
     };
-  }, [clamped, max, min, scale, tutorialGoal]);
+  }, [clamped, isVerticalVernier, max, min, scale, tutorialGoal]);
 
   const clearTimers = () => {
     if (hideTimerRef.current !== null) {
@@ -236,8 +284,9 @@ export const Knob: React.FC<KnobProps> = ({
   useEffect(() => clearTimers, []);
 
   const showVernier = (el: HTMLElement) => {
+    if (!settings.vernierEnabled) return;
     clearTimers();
-    setAnchor(measureAnchor(el));
+    setAnchor(measureAnchor(el, settings.vernierPosition));
     setVernierMounted(true);
     window.requestAnimationFrame(() => {
       setVernierVisible(true);
@@ -269,7 +318,8 @@ export const Knob: React.FC<KnobProps> = ({
     const dy = dragRef.current.y - e.clientY;
     // Slide right (+dx) or up (+dy) increases value; finer travel prevents overshooting.
     const deltaPx = dx + dy;
-    const sens = e.shiftKey ? 560 : 240;
+    const baseSens = fineMode ? 420 : 240;
+    const sens = e.shiftKey ? baseSens * 2.2 : baseSens;
     const next = Math.max(min, Math.min(max, dragRef.current.startVal + (deltaPx / sens) * (max - min)));
     onChange(next);
     onPreview?.(fmt(next));
@@ -295,9 +345,12 @@ export const Knob: React.FC<KnobProps> = ({
 
   const onVernierPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragRef.current || dragRef.current.source !== "vernier") return;
-    const dx = e.clientX - dragRef.current.x;
-    const sens = e.shiftKey ? 640 : 280;
-    const next = Math.max(min, Math.min(max, dragRef.current.startVal + (dx / sens) * (max - min)));
+    const deltaPx = isVerticalVernier
+      ? dragRef.current.y - e.clientY
+      : e.clientX - dragRef.current.x;
+    const baseSens = fineMode ? 480 : 280;
+    const sens = e.shiftKey ? baseSens * 2.2 : baseSens;
+    const next = Math.max(min, Math.min(max, dragRef.current.startVal + (deltaPx / sens) * (max - min)));
     onChange(next);
     onPreview?.(fmt(next));
   };
@@ -368,12 +421,14 @@ export const Knob: React.FC<KnobProps> = ({
   };
 
   const vernierPortal =
-    vernierMounted && anchor && typeof document !== "undefined"
+    settings.vernierEnabled && vernierMounted && anchor && typeof document !== "undefined"
       ? createPortal(
           <div
-            className={`t8k-vernier ${anchor.side === "bottom" ? "is-bottom" : "is-top"} ${
-              vernierVisible ? "is-show" : ""
-            } ${goalMetrics ? (goalMetrics.inRange ? "is-goal-hit" : "has-goal") : ""}`}
+            className={`t8k-vernier is-${anchor.side} ${
+              isVerticalVernier ? "is-vertical" : "is-horizontal"
+            } ${vernierVisible ? "is-show" : ""} ${
+              goalMetrics ? (goalMetrics.inRange ? "is-goal-hit" : "has-goal") : ""
+            }`}
             style={{ top: anchor.top, left: anchor.left, touchAction: "none" }}
             onPointerDown={onVernierPointerDown}
             onPointerMove={onVernierPointerMove}
@@ -382,16 +437,22 @@ export const Knob: React.FC<KnobProps> = ({
             onPointerEnter={onVernierPointerEnter}
             onPointerLeave={onVernierPointerLeave}
             onWheel={onWheel}
-            title="Desliza izquierda (−) / derecha (+) para ajustar con precisión"
+            title={
+              isVerticalVernier
+                ? "Desliza arriba (+) / abajo (−) para ajustar con precisión"
+                : "Desliza izquierda (−) / derecha (+) para ajustar con precisión"
+            }
           >
             <div className="t8k-vernier-head">
-              <span
-                className={`t8k-vernier-sign ${
-                  goalMetrics?.dir === "left" ? "is-cue-down" : ""
-                }`}
-              >
-                {goalMetrics?.dir === "left" ? "◀ −" : "−"}
-              </span>
+              {!isVerticalVernier && (
+                <span
+                  className={`t8k-vernier-sign ${
+                    goalMetrics?.dir === "left" ? "is-cue-down" : ""
+                  }`}
+                >
+                  {goalMetrics?.dir === "left" ? "◀ −" : "−"}
+                </span>
+              )}
               <span className="t8k-vernier-readout">
                 {fmt(clamped)}
                 {goalMetrics && (
@@ -404,40 +465,50 @@ export const Knob: React.FC<KnobProps> = ({
                   </span>
                 )}
               </span>
-              <span
-                className={`t8k-vernier-sign ${
-                  goalMetrics?.dir === "right" ? "is-cue-up" : ""
-                }`}
-              >
-                {goalMetrics?.dir === "right" ? "+ ▶" : "+"}
-              </span>
+              {!isVerticalVernier && (
+                <span
+                  className={`t8k-vernier-sign ${
+                    goalMetrics?.dir === "right" ? "is-cue-up" : ""
+                  }`}
+                >
+                  {goalMetrics?.dir === "right" ? "+ ▶" : "+"}
+                </span>
+              )}
             </div>
             <div className="t8k-vernier-track">
               <div
                 className="t8k-vernier-strip"
-                style={{ transform: `translate3d(${stripOffsetX}px, 0, 0)` }}
+                style={{
+                  transform: isVerticalVernier
+                    ? `translate3d(0, ${stripOffset}px, 0)`
+                    : `translate3d(${stripOffset}px, 0, 0)`,
+                }}
               >
                 {goalMetrics &&
-                  goalMetrics.zoneLeft !== null &&
-                  goalMetrics.zoneWidth !== null && (
+                  goalMetrics.zoneStart !== null &&
+                  goalMetrics.zoneSpan !== null && (
                     <span
                       className={`t8k-vernier-goal-zone ${
                         goalMetrics.inRange ? "is-hit" : ""
                       }`}
-                      style={{
-                        left: goalMetrics.zoneLeft,
-                        width: goalMetrics.zoneWidth,
-                      }}
+                      style={
+                        isVerticalVernier
+                          ? { top: goalMetrics.zoneStart, height: goalMetrics.zoneSpan }
+                          : { left: goalMetrics.zoneStart, width: goalMetrics.zoneSpan }
+                      }
                     />
                   )}
                 {scale.ticks.map((tick) => (
                   <React.Fragment key={tick.val}>
                     <span
                       className={`t8k-vernier-tick is-${tick.tier}`}
-                      style={{ left: tick.pos }}
+                      style={isVerticalVernier ? { top: tick.pos } : { left: tick.pos }}
                     />
                     {tick.label !== undefined && (
-                      <span className="t8k-vernier-num" style={{ left: tick.pos }}>
+                      <span
+                        className="t8k-vernier-num"
+                        style={isVerticalVernier ? { top: tick.pos } : { left: tick.pos }}
+                      >
                         {tick.label}
                       </span>
                     )}
@@ -448,7 +519,11 @@ export const Knob: React.FC<KnobProps> = ({
                     className={`t8k-vernier-goal-dot ${
                       goalMetrics.inRange ? "is-hit" : ""
                     }`}
-                    style={{ left: goalMetrics.targetPos }}
+                    style={
+                      isVerticalVernier
+                        ? { top: goalMetrics.targetPos }
+                        : { left: goalMetrics.targetPos }
+                    }
                   />
                 )}
               </div>

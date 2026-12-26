@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
-import { Download, HelpCircle, RotateCcw, Save, SlidersHorizontal } from "lucide-react";
+import { Download, HelpCircle, RotateCcw, Save, Settings, SlidersHorizontal, Sparkles } from "lucide-react";
 import { Display7Seg } from "./components/Display7Seg";
 import { Knob } from "./components/Knob";
 import { DrawerTab, StudioMenuDrawer } from "./components/StudioMenuDrawer";
@@ -8,6 +8,9 @@ import { useViewportLayout } from "./hooks/useViewportLayout";
 import { HowItWorksId, isHowItWorksId } from "./howItWorks/catalog";
 import { HowItWorksHud, HowItWorksPanel } from "./howItWorks/HowItWorksUI";
 import { useHowItWorks } from "./howItWorks/useHowItWorks";
+import { LiveHelperHud } from "./liveHelper/LiveHelperUI";
+import { useLiveHelper } from "./liveHelper/useLiveHelper";
+import { useAppSettings } from "./settings/appSettings";
 import {
   bassStepNoteToEncoder,
   cycleBassStepField,
@@ -118,9 +121,13 @@ export default function App() {
   const [kybdEditStep, setKybdEditStep] = useState<number>(0);
   const [loopRange, setLoopRange] = useState<{ start: number; len: number } | null>(null);
   const loopAnchorRef = useRef<number | null>(null);
+  const { settings } = useAppSettings();
+  const swipeToPaintRef = useRef<boolean>(settings.swipeToPaint);
+  swipeToPaintRef.current = settings.swipeToPaint;
+
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
-  const [view3D, setView3D] = useState<boolean>(true);
+  const [view3D, setView3D] = useState<boolean>(() => settings.defaultView3D);
   const [viewTilting, setViewTilting] = useState<boolean>(false);
   const viewTiltTimerRef = useRef<number | null>(null);
   const stepPaintRef = useRef<{
@@ -188,19 +195,6 @@ export default function App() {
     },
   });
   const tutPlay = tutorial.isTarget({ play: true });
-  const tutTrack = (track: SelectedTrack) => tutorial.isTarget({ track });
-  const tutStep = (step: number) => tutorial.isTarget({ step });
-  const tutKnob = (knob: TutorialKnobId) => tutorial.isTarget({ knob });
-  const tutKnobGoal = (knob: TutorialKnobId) => {
-    if (!tutorial.active) return null;
-    const goal = tutorial.step?.knobGoals?.find((g) => g.knob === knob);
-    if (!goal) return null;
-    return {
-      target: goal.applyValue,
-      rangeMin: goal.rangeMin,
-      rangeMax: goal.rangeMax,
-    };
-  };
   const tutAttr = (on: boolean, arrow = false) => ({
     ...(on ? ({ "data-tutorial-active": "true" } as const) : {}),
     ...(arrow ? ({ "data-tutorial-arrow": "true" } as const) : {}),
@@ -453,6 +447,42 @@ export default function App() {
     sendCommand({ type: "set_fx_params", params: { ...activePattern.fx, ...patch } });
     if (patch.delay_level !== undefined) maybeRecordMotion("delay_level", patch.delay_level);
     if (patch.reverb_level !== undefined) maybeRecordMotion("reverb_level", patch.reverb_level);
+  };
+
+  const liveHelper = useLiveHelper({
+    pattern: activePattern,
+    patternIndex: bank.active_pattern,
+    playing: telemetry.playing,
+    currentStep: telemetry.current_step,
+    settings,
+    sendCommand,
+    replacePattern,
+    updateDrumVoice,
+    updateBass,
+    updateFx,
+    onSelectTrack: (track) => {
+      setSelectedTrack(track);
+      if (track === "HC" || track === "TOM") setCol4Track(track);
+      if (track === "CH" || track === "OH") setCol5Track(track);
+    },
+  });
+
+  const tutTrack = (track: SelectedTrack) =>
+    tutorial.isTarget({ track }) || liveHelper.isHighlightedTrack(track);
+  const tutStep = (step: number) => tutorial.isTarget({ step });
+  const tutKnob = (knob: TutorialKnobId) =>
+    tutorial.isTarget({ knob }) || liveHelper.isHighlightedKnob(knob);
+  const tutKnobGoal = (knob: TutorialKnobId) => {
+    if (tutorial.active) {
+      const goal = tutorial.step?.knobGoals?.find((g) => g.knob === knob);
+      if (!goal) return null;
+      return {
+        target: goal.applyValue,
+        rangeMin: goal.rangeMin,
+        rangeMax: goal.rangeMax,
+      };
+    }
+    return liveHelper.getKnobGoal(knob);
   };
 
   const getSendValue = (kind: "delay_send" | "reverb_send", target: SelectedTrack | "MIX_IN"): number => {
@@ -1236,6 +1266,7 @@ export default function App() {
 
   useEffect(() => {
     const onPointerMove = (e: PointerEvent) => {
+      if (!swipeToPaintRef.current) return;
       const drag = stepPaintRef.current;
       if (!drag || (drag.pointerId !== -1 && e.pointerId !== drag.pointerId)) return;
       const el = document
@@ -1731,7 +1762,7 @@ export default function App() {
       )}
       {/* SUBTLE DESK UTILITY BAR */}
       <div
-        className={`t8-top-status ${tutorial.hudVisible || tutorial.phase === "exit" ? "is-tutorial-hud" : ""} ${howItWorks.active ? "is-howitworks-hud" : ""}`}
+        className={`t8-top-status ${tutorial.hudVisible || tutorial.phase === "exit" ? "is-tutorial-hud" : ""} ${howItWorks.active ? "is-howitworks-hud" : ""} ${liveHelper.active ? "is-live-hud" : ""}`}
       >
         <div className="t8-top-status-left">
           {tutorial.hudVisible ? (
@@ -1747,6 +1778,15 @@ export default function App() {
             />
           ) : howItWorks.active ? (
             <HowItWorksHud controller={howItWorks} compact={compactLandscape} />
+          ) : liveHelper.active ? (
+            <LiveHelperHud
+              helper={liveHelper}
+              settings={settings}
+              compact={compactLandscape}
+              playing={telemetry.playing}
+              currentStep={telemetry.current_step}
+              lastStep={activePattern.last_step}
+            />
           ) : (
             <>
               <span>{statusMessage}</span>
@@ -1760,9 +1800,23 @@ export default function App() {
         </div>
         <div className="t8-top-status-right">
           <button
+            className={`t8-desk-pill t8-live-entry ${liveHelper.active ? "is-active" : ""}`}
+            onClick={() => {
+              if (howItWorks.active) howItWorks.exit();
+              if (tutorial.phase !== "idle") tutorial.keepWork();
+              liveHelper.toggle();
+            }}
+            title="Activar/desactivar copiloto de sesión en vivo: sugiere variaciones, breakdowns y drops adaptados a tu mezcla"
+          >
+            <Sparkles size={11} /> LIVE HELPER
+          </button>
+          <button
             className={`t8-desk-pill t8-hiw-entry ${howItWorks.active ? "is-active" : ""}`}
             data-howitworks-toggle="true"
-            onClick={howItWorks.toggle}
+            onClick={() => {
+              if (liveHelper.active) liveHelper.exit();
+              howItWorks.toggle();
+            }}
             title="Haz clic en cualquier botón o perilla para ver qué hace con un ejemplo Antes / Después"
           >
             <HelpCircle size={11} /> ¿CÓMO FUNCIONA?
@@ -1772,6 +1826,9 @@ export default function App() {
             onClick={() => {
               if (howItWorks.active) {
                 howItWorks.exit();
+              }
+              if (liveHelper.active) {
+                liveHelper.exit();
               }
               if (
                 tutorial.phase === "running" ||
@@ -1796,10 +1853,31 @@ export default function App() {
             {view3D ? "3D VIEW" : "TOP VIEW"}
           </button>
           <button
-            className={`t8-desk-pill ${menuOpen ? "is-active" : ""}`}
-            onClick={() => setMenuOpen((o) => !o)}
+            className={`t8-desk-pill ${menuOpen && drawerTab !== "CONFIG" ? "is-active" : ""}`}
+            onClick={() => {
+              if (menuOpen && drawerTab !== "CONFIG") {
+                setMenuOpen(false);
+              } else {
+                if (drawerTab === "CONFIG") setDrawerTab("MIXER");
+                setMenuOpen(true);
+              }
+            }}
           >
             <SlidersHorizontal size={11} /> MIXER / MENU
+          </button>
+          <button
+            className={`t8-desk-pill ${menuOpen && drawerTab === "CONFIG" ? "is-active" : ""}`}
+            onClick={() => {
+              if (menuOpen && drawerTab === "CONFIG") {
+                setMenuOpen(false);
+              } else {
+                setDrawerTab("CONFIG");
+                setMenuOpen(true);
+              }
+            }}
+            title="Configuración (barra de perillas, Live Helper, vista e interacción)"
+          >
+            <Settings size={11} /> CONFIG
           </button>
           <span className="t8-export-cluster">
             <select

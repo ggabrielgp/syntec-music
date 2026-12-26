@@ -24,10 +24,17 @@ import {
   trackIndex,
 } from "../types/t8";
 import { T8_PRESETS, T8Preset } from "../presets/t8Presets";
+import {
+  KnobSensitivity,
+  LiveHelperAssistMode,
+  LiveHelperPhraseBars,
+  useAppSettings,
+  VernierPosition,
+} from "../settings/appSettings";
 import { TutorialShaperId } from "../tutorial/lessons";
 import { BackupResetSection } from "./BackupResetSection";
 
-export type DrawerTab = "MIXER" | "STEP" | "SOUND" | "SONG" | "PRESETS";
+export type DrawerTab = "MIXER" | "STEP" | "SOUND" | "SONG" | "PRESETS" | "CONFIG";
 
 interface StudioMenuDrawerProps {
   tab: DrawerTab;
@@ -111,6 +118,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
   isShaperArrowTarget,
   onClose,
 }) => {
+  const { settings, updateSettings, resetSettings } = useAppSettings();
   const [presetFilter, setPresetFilter] = React.useState<
     "all" | "style" | "classic" | "modern"
   >("all");
@@ -139,7 +147,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
       {/* Studio Drawer Tab Header */}
       <div className="t8-drawer-tabs">
         <div className="t8-seg-switch">
-          {(["MIXER", "STEP", "SOUND", "SONG", "PRESETS"] as DrawerTab[]).map((t) => (
+          {(["MIXER", "STEP", "SOUND", "SONG", "PRESETS", "CONFIG"] as DrawerTab[]).map((t) => (
             <button key={t} className={tab === t ? "is-on" : ""} onClick={() => onChangeTab(t)}>
               {t === "MIXER"
                 ? "MIXER (7 TRACKS)"
@@ -149,7 +157,9 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                 ? "SOUND SHAPERS"
                 : t === "SONG"
                 ? "FILL · CHAIN · MIX IN"
-                : "PRESETS"}
+                : t === "PRESETS"
+                ? "PRESETS"
+                : "CONFIG"}
             </button>
           ))}
         </div>
@@ -162,7 +172,9 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
             ? "Parámetros oficiales del MENU T-8 v1.02 (AtK, SnPy, CoLr, r.ACC, O.tNp, Od, S.dG, d.Syn)"
             : tab === "SONG"
             ? "Dispara FILL TRG (o SHIFT+F#), encadena patrones y mezcla audio externo en MIX IN"
-            : "Carga un mix completo en el patrón activo · el resto del banco no se modifica"}
+            : tab === "PRESETS"
+            ? "Carga un mix completo en el patrón activo · el resto del banco no se modifica"
+            : "Personaliza la barra de perillas, el Live Session Helper y la interacción táctil"}
         </span>
         <button className="t8-desk-pill t8-drawer-close" onClick={onClose} title="Cerrar MIXER / MENU">
           CLOSE
@@ -1510,6 +1522,205 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
             </div>
           </div>
         </>
+      )}
+
+      {tab === "CONFIG" && (
+        <div className="t8-config-grid">
+          <div className="t8-config-card">
+            <div className="t8-config-card-head">
+              <span className="t8-drawer-tag">PERILLAS · BARRA DE MEDIDA (VERNIER)</span>
+              <span className="t8-config-desc">
+                Controla si aparece la regla de precisión al ajustar perillas y dónde se ubica.
+              </span>
+            </div>
+
+            <div className="t8-config-row">
+              <span className="t8-config-label">Mostrar barra de medida</span>
+              <div className="t8-seg-switch">
+                <button
+                  type="button"
+                  className={settings.vernierEnabled ? "is-on" : ""}
+                  onClick={() => updateSettings({ vernierEnabled: true })}
+                >
+                  Activada
+                </button>
+                <button
+                  type="button"
+                  className={!settings.vernierEnabled ? "is-on" : ""}
+                  onClick={() => updateSettings({ vernierEnabled: false })}
+                >
+                  Oculta
+                </button>
+              </div>
+            </div>
+
+            <div className="t8-config-row">
+              <span className="t8-config-label">Posición de la barra</span>
+              <div className="t8-seg-switch">
+                {(
+                  [
+                    { id: "top", label: "Arriba" },
+                    { id: "bottom", label: "Abajo" },
+                    { id: "left", label: "Izquierda" },
+                    { id: "right", label: "Derecha" },
+                  ] as { id: VernierPosition; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={settings.vernierPosition === opt.id ? "is-on" : ""}
+                    disabled={!settings.vernierEnabled}
+                    onClick={() => updateSettings({ vernierPosition: opt.id })}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="t8-config-row">
+              <span className="t8-config-label">Sensibilidad de arrastre</span>
+              <div className="t8-seg-switch">
+                {(
+                  [
+                    { id: "normal", label: "Normal" },
+                    { id: "fine", label: "Fina (precisión)" },
+                  ] as { id: KnobSensitivity; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={settings.knobSensitivity === opt.id ? "is-on" : ""}
+                    onClick={() => updateSettings({ knobSensitivity: opt.id })}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="t8-config-card">
+            <div className="t8-config-card-head">
+              <span className="t8-drawer-tag">LIVE SESSION HELPER (COPILOTO EN VIVO)</span>
+              <span className="t8-config-desc">
+                Sugiere variaciones, breakdowns y drops adaptados en tiempo real a lo que estás tocando.
+              </span>
+            </div>
+
+            <div className="t8-config-row">
+              <span className="t8-config-label">Modo de asistencia</span>
+              <div className="t8-seg-switch">
+                {(
+                  [
+                    { id: "hybrid", label: "Híbrido (Manual + Botón)" },
+                    { id: "manual", label: "Solo manual" },
+                  ] as { id: LiveHelperAssistMode; label: string }[]
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={settings.liveHelperAssistMode === opt.id ? "is-on" : ""}
+                    onClick={() => updateSettings({ liveHelperAssistMode: opt.id })}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="t8-config-row">
+              <span className="t8-config-label">Resaltado visual en el panel</span>
+              <div className="t8-seg-switch">
+                <button
+                  type="button"
+                  className={settings.liveHelperHighlight ? "is-on" : ""}
+                  onClick={() => updateSettings({ liveHelperHighlight: true })}
+                >
+                  Panel + Vernier
+                </button>
+                <button
+                  type="button"
+                  className={!settings.liveHelperHighlight ? "is-on" : ""}
+                  onClick={() => updateSettings({ liveHelperHighlight: false })}
+                >
+                  Solo texto
+                </button>
+              </div>
+            </div>
+
+            <div className="t8-config-row">
+              <span className="t8-config-label">Fraseo de sugerencias</span>
+              <div className="t8-seg-switch">
+                {([4, 8, 16] as LiveHelperPhraseBars[]).map((bars) => (
+                  <button
+                    key={bars}
+                    type="button"
+                    className={settings.liveHelperPhraseBars === bars ? "is-on" : ""}
+                    onClick={() => updateSettings({ liveHelperPhraseBars: bars })}
+                  >
+                    {bars} compases
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="t8-config-card">
+            <div className="t8-config-card-head">
+              <span className="t8-drawer-tag">INTERACCIÓN Y VISTA</span>
+              <span className="t8-config-desc">
+                Preferencias guardadas automáticamente en este navegador/dispositivo.
+              </span>
+            </div>
+
+            <div className="t8-config-row">
+              <span className="t8-config-label">Arrastrar para pintar pasos (1–16)</span>
+              <div className="t8-seg-switch">
+                <button
+                  type="button"
+                  className={settings.swipeToPaint ? "is-on" : ""}
+                  onClick={() => updateSettings({ swipeToPaint: true })}
+                >
+                  Activado
+                </button>
+                <button
+                  type="button"
+                  className={!settings.swipeToPaint ? "is-on" : ""}
+                  onClick={() => updateSettings({ swipeToPaint: false })}
+                >
+                  Solo clic
+                </button>
+              </div>
+            </div>
+
+            <div className="t8-config-row">
+              <span className="t8-config-label">Vista inicial al abrir</span>
+              <div className="t8-seg-switch">
+                <button
+                  type="button"
+                  className={settings.defaultView3D ? "is-on" : ""}
+                  onClick={() => updateSettings({ defaultView3D: true })}
+                >
+                  3D VIEW
+                </button>
+                <button
+                  type="button"
+                  className={!settings.defaultView3D ? "is-on" : ""}
+                  onClick={() => updateSettings({ defaultView3D: false })}
+                >
+                  TOP VIEW
+                </button>
+              </div>
+            </div>
+
+            <div className="t8-config-footer">
+              <button type="button" className="t8-desk-pill" onClick={resetSettings}>
+                Restaurar configuración por defecto
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );

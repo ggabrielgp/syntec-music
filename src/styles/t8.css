@@ -4582,3 +4582,327 @@ html.t8-compact-landscape .t8-hiw-hud-exit {
     gap: 7px;
   }
 }
+
+/* ================================================================
+   VERTICAL VERNIER ORIENTATIONS (LEFT / RIGHT CONFIG OPTIONS)
+   ================================================================ */
+.t8k-vernier.is-vertical {
+  width: 68px;
+  height: 164px;
+  cursor: ns-resize;
+  padding: 5px 0 4px;
+}
+
+.t8k-vernier.is-right {
+  transform: translate3d(-4px, -50%, 0);
+}
+
+.t8k-vernier.is-right.is-show {
+  opacity: 1;
+  transform: translate3d(0, -50%, 0);
+}
+
+.t8k-vernier.is-left {
+  transform: translate3d(calc(-100% + 4px), -50%, 0);
+}
+
+.t8k-vernier.is-left.is-show {
+  opacity: 1;
+  transform: translate3d(-100%, -50%, 0);
+}
+
+.t8k-vernier.is-vertical .t8k-vernier-head {
+  justify-content: center;
+  padding: 0 4px 4px;
+}
+
+.t8k-vernier.is-vertical .t8k-vernier-readout {
+  font-size: 10.5px;
+}
+
+.t8k-vernier.is-vertical .t8k-vernier-track {
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    #000 16%,
+    #000 84%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    transparent 0%,
+    #000 16%,
+    #000 84%,
+    transparent 100%
+  );
+}
+
+.t8k-vernier.is-vertical .t8k-vernier-strip {
+  top: 50%;
+  left: 0;
+  right: 0;
+  bottom: auto;
+}
+
+.t8k-vernier.is-vertical .t8k-vernier-tick {
+  bottom: auto;
+  left: 6px;
+  height: 1px;
+  transform: translateY(-0.5px);
+}
+
+.t8k-vernier.is-vertical .t8k-vernier-tick.is-minor {
+  width: 6px;
+  height: 1px;
+}
+
+.t8k-vernier.is-vertical .t8k-vernier-tick.is-mid {
+  width: 10px;
+  height: 1px;
+}
+
+.t8k-vernier.is-vertical .t8k-vernier-tick.is-major {
+  width: 15px;
+  height: 1px;
+}
+
+.t8k-vernier.is-vertical .t8k-vernier-num {
+  top: auto;
+  left: auto;
+  right: 7px;
+  transform: translateY(-50%);
+}
+
+.t8k-vernier.is-vertical .t8k-vernier-needle {
+  top: 50%;
+  left: 3px;
+  right: 3px;
+  bottom: auto;
+  width: auto;
+  height: 2px;
+  transform: translateY(-50%);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 122, 28, 0.98),
+    rgba(255, 122, 28, 0.25)
+  );
+}
+
+.t8k-vernier.is-vertical .t8k-vernier-goal-zone {
+  top: auto;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  border-left: none;
+  border-right: none;
+  border-top: 1px dashed rgba(56, 232, 255, 0.55);
+  border-bottom: 1px dashed rgba(56, 232, 255, 0.55);
+}
+
+.t8k-vernier.is-vertical .t8k-vernier-goal-dot {
+  bottom: auto;
+  left: 11px;
+  transform: translate(-50%, -50%);
+}
+
+.t8k-vernier.is-left .t8k-vernier-tick {
+  left: auto;
+  right: 6px;
+}
+
+.t8k-vernier.is-left .t8k-vernier-num {
+  right: auto;
+  left: 7px;
+}
+
+.t8k-vernier.is-left .t8k-vernier-goal-dot {
+  left: auto;
+  right: 11px;
+  transform: translate(50%, -50%);
+}
+
+/* ================================================================
+   LIVE SESSION HELPER (HYBRID DJ COPILOT HUD)
+   ================================================================ */
+.t8-top-status.is-live-hud {
+  max-width: none;
+}
+
+.t8-top-status.is-live-hud .t8-tutorial-entry,
+.t8-top-status.is-live-hud .t8-hiw-entry,
+.t8-top-status.is-live-hud .t8-export-cluster {
+  display: none;
+}
+
+.t8-top-status.is-tutorial-hud .t8-live-entry,
+.t8-top-status.is-howitworks-hud .t8-live-entry {
+  display: none;
+}
+
+.t8-top-status-left:has(.t8-live-hud) {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.t8-live-entry.is-active {
+  border-color: #34d399;
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+}
+
+.t8-live-hud {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  background: rgba(12, 18, 20, 0.94);
+  font-size: 14px;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.t8-live-hud.is-armed {
+  border-color: rgba(251, 191, 36, 0.85);
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.24);
+}
+
+.t8-live-hud.is-feedback {
+  border-color: rgba(52, 211, 153, 0.85);
+  box-shadow: 0 0 16px rgba(52, 211, 153, 0.24);
+}
+
+.t8-live-hud.is-phrase-end:not(.is-armed) {
+  border-color: rgba(56, 232, 255, 0.65);
+}
+
+.t8-live-phase-pill,
+.t8-live-bar-pill,
+.t8-live-badge {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.t8-live-phase-pill {
+  border: 1px solid rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.14);
+  color: #6ee7b7;
+}
+
+.t8-live-phase-pill.is-phase-peak {
+  border-color: rgba(255, 122, 61, 0.6);
+  background: rgba(255, 122, 61, 0.18);
+  color: #ffb287;
+}
+
+.t8-live-phase-pill.is-phase-breakdown {
+  border-color: rgba(192, 132, 252, 0.65);
+  background: rgba(168, 85, 247, 0.2);
+  color: #e9d5ff;
+}
+
+.t8-live-bar-pill {
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dbe4ef;
+  font-variant-numeric: tabular-nums;
+}
+
+.t8-live-badge {
+  border: 1px solid rgba(56, 232, 255, 0.5);
+  background: rgba(56, 232, 255, 0.14);
+  color: #6df3ff;
+}
+
+.t8-live-badge.is-tone-drop {
+  border-color: rgba(251, 191, 36, 0.65);
+  background: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+}
+
+.t8-live-badge.is-tone-variation {
+  border-color: rgba(192, 132, 252, 0.6);
+  background: rgba(168, 85, 247, 0.18);
+  color: #e9d5ff;
+}
+
+.t8-live-copy {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #f1f5f9;
+  white-space: normal;
+}
+
+.t8-tutorial-hud-btn.is-live-armed {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.18);
+  color: #fde68a;
+}
+
+/* ================================================================
+   STUDIO DRAWER CONFIG TAB
+   ================================================================ */
+.t8-config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.t8-config-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(16, 19, 25, 0.85);
+}
+
+.t8-config-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  padding-bottom: 8px;
+}
+
+.t8-config-desc {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #9ba6b5;
+}
+
+.t8-config-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.t8-config-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.t8-config-footer {
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  justify-content: flex-end;
+}
