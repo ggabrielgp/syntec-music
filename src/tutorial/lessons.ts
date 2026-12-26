@@ -14,6 +14,7 @@ import {
 } from "../types/t8";
 import { MODERN_SONG_RECIPES } from "./modernSongs";
 import { SONG_RECIPES, STYLE_RECIPES } from "./recipes";
+import { SESSION_RECIPES } from "./sessions";
 
 export type TutorialDifficulty = "facil" | "medio" | "alto" | "experto";
 
@@ -107,9 +108,11 @@ export type TutorialSongId =
   | "song-rufus-innerbloom"
   | "song-sara-legacy";
 
-export type TutorialLessonId = TutorialStyleId | TutorialSongId;
+export type TutorialSessionId = "session-atsuo-303-from-empty";
 
-export type TutorialLessonKind = "style" | "song";
+export type TutorialLessonId = TutorialStyleId | TutorialSongId | TutorialSessionId;
+
+export type TutorialLessonKind = "style" | "song" | "session";
 
 export type TutorialKnobId =
   | "cutoff"
@@ -264,8 +267,9 @@ export interface LessonRecipe {
     confirmLabel: string;
   };
   hats: {
-    tracks: DrumTrack[];
+    tracks: SelectedTrack[];
     hits: DrumHitSpec[];
+    bassHits?: BassHitSpec[];
     instruction: string;
     compactInstruction: string;
     confirmLabel: string;
@@ -548,7 +552,7 @@ export function buildLesson(
       },
       isComplete: (ctx) => drumsActive(ctx.pattern, recipe.backbeat.hits),
     },
-    // Paso 3: Hats / Percusión
+    // Paso 3: Hats / Percusión (o primera mitad de Bass en sesiones 303)
     {
       index: 2,
       title: label(3),
@@ -556,13 +560,22 @@ export function buildLesson(
       compactInstruction: recipe.hats.compactInstruction,
       confirmLabel: recipe.hats.confirmLabel,
       requireTracks: recipe.hats.tracks,
-      drumHits: recipe.hats.hits,
-      targets: stepTargets(recipe.hats.tracks, drumSteps(recipe.hats.hits)),
+      drumHits: recipe.hats.hits.length > 0 ? recipe.hats.hits : undefined,
+      bassHits: recipe.hats.bassHits,
+      targets: stepTargets(
+        recipe.hats.tracks,
+        recipe.hats.bassHits?.length
+          ? bassSteps(recipe.hats.bassHits)
+          : drumSteps(recipe.hats.hits)
+      ),
       apply: {
         selectTrack: recipe.hats.tracks[0],
-        drumHits: recipe.hats.hits,
+        drumHits: recipe.hats.hits.length > 0 ? recipe.hats.hits : undefined,
+        bassHits: recipe.hats.bassHits,
       },
-      isComplete: (ctx) => drumsActive(ctx.pattern, recipe.hats.hits),
+      isComplete: (ctx) =>
+        (recipe.hats.hits.length === 0 || drumsActive(ctx.pattern, recipe.hats.hits)) &&
+        (!recipe.hats.bassHits?.length || bassActive(ctx.pattern, recipe.hats.bassHits)),
     },
     // Paso 4: Línea de Bajo 303
     {
@@ -770,6 +783,7 @@ export function buildPatternFromRecipe(recipe: LessonRecipe, nameOverride?: stri
   applyDrums(recipe.bd.hits);
   applyDrums(recipe.backbeat.hits);
   applyDrums(recipe.hats.hits);
+  applyBass(recipe.hats.bassHits);
   applyBass(recipe.bass.hits);
 
   pattern.bass = { ...pattern.bass, ...recipe.medioSynth.bass };
@@ -842,6 +856,7 @@ export function buildPatternFromRecipe(recipe: LessonRecipe, nameOverride?: stri
 export const TUTORIAL_STYLE_RECIPES: readonly LessonRecipe[] = STYLE_RECIPES;
 export const TUTORIAL_CLASSIC_SONG_RECIPES: readonly LessonRecipe[] = SONG_RECIPES;
 export const TUTORIAL_MODERN_SONG_RECIPES: readonly LessonRecipe[] = MODERN_SONG_RECIPES;
+export const TUTORIAL_SESSION_RECIPES: readonly LessonRecipe[] = SESSION_RECIPES;
 export const TUTORIAL_SONG_RECIPES: readonly LessonRecipe[] = [
   ...TUTORIAL_CLASSIC_SONG_RECIPES,
   ...TUTORIAL_MODERN_SONG_RECIPES,
@@ -849,6 +864,7 @@ export const TUTORIAL_SONG_RECIPES: readonly LessonRecipe[] = [
 export const ALL_TUTORIAL_RECIPES: readonly LessonRecipe[] = [
   ...STYLE_RECIPES,
   ...TUTORIAL_SONG_RECIPES,
+  ...TUTORIAL_SESSION_RECIPES,
 ];
 
 export const TUTORIAL_LESSONS: TutorialLesson<TutorialStyleId>[] = STYLE_RECIPES.map(

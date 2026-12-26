@@ -6,6 +6,7 @@ import {
   TUTORIAL_CLASSIC_SONG_RECIPES,
   TUTORIAL_DIFFICULTIES,
   TUTORIAL_MODERN_SONG_RECIPES,
+  TUTORIAL_SESSION_RECIPES,
   TUTORIAL_STYLE_RECIPES,
   TutorialDifficulty,
   TutorialLessonId,
@@ -117,7 +118,7 @@ export const TutorialSelector: React.FC<TutorialSelectorProps> = ({
   onSelect,
   onClose,
 }) => {
-  const [category, setCategory] = useState<"styles" | "modern" | "classic">("styles");
+  const [category, setCategory] = useState<"styles" | "modern" | "classic" | "sessions">("styles");
 
   const styleNameById = useMemo(
     () =>
@@ -130,8 +131,12 @@ export const TutorialSelector: React.FC<TutorialSelectorProps> = ({
   if (!open) return null;
 
   const selectedDiffMeta = getDifficultyMeta(difficulty);
-  const activeSongs =
-    category === "modern" ? TUTORIAL_MODERN_SONG_RECIPES : TUTORIAL_CLASSIC_SONG_RECIPES;
+  const activeEntries =
+    category === "modern"
+      ? TUTORIAL_MODERN_SONG_RECIPES
+      : category === "sessions"
+        ? TUTORIAL_SESSION_RECIPES
+        : TUTORIAL_CLASSIC_SONG_RECIPES;
 
   return (
     <div className="t8-tutorial-modal-root" role="dialog" aria-modal="true" aria-labelledby="t8-tutorial-style-title">
@@ -139,7 +144,7 @@ export const TutorialSelector: React.FC<TutorialSelectorProps> = ({
         <div className="t8-tutorial-modal-head">
           <div className="t8-tutorial-modal-titles">
             <span className="t8-tutorial-modal-kicker">TUTORIAL · SYNTHESIS LAB</span>
-            <h2 id="t8-tutorial-style-title">¿Qué estilo o canción quieres crear?</h2>
+            <h2 id="t8-tutorial-style-title">¿Qué estilo, canción o sesión quieres crear?</h2>
           </div>
           <button type="button" className="t8-desk-pill t8-tutorial-modal-close" onClick={onClose}>
             CLOSE
@@ -204,6 +209,16 @@ export const TutorialSelector: React.FC<TutorialSelectorProps> = ({
           >
             Clásicos ({TUTORIAL_CLASSIC_SONG_RECIPES.length})
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={category === "sessions"}
+            className={`t8-tutorial-tab is-sessions ${category === "sessions" ? "is-active" : ""}`}
+            data-tutorial-tab="sessions"
+            onClick={() => setCategory("sessions")}
+          >
+            Sesiones ({TUTORIAL_SESSION_RECIPES.length})
+          </button>
         </div>
 
         {category === "styles" ? (
@@ -244,9 +259,14 @@ export const TutorialSelector: React.FC<TutorialSelectorProps> = ({
           </div>
         ) : (
           <div className="t8-tutorial-style-grid" role="tabpanel">
-            {activeSongs.map((recipe) => {
+            {activeEntries.map((recipe) => {
               const styleName = styleNameById.get(recipe.styleId) ?? recipe.styleId;
-              const eraClass = recipe.era === "modern" ? "is-era-modern" : "is-era-classic";
+              const eraClass =
+                recipe.kind === "session"
+                  ? "is-session"
+                  : recipe.era === "modern"
+                    ? "is-era-modern"
+                    : "is-era-classic";
               return (
                 <button
                   key={recipe.id}

@@ -2972,6 +2972,12 @@ html.t8-compact-landscape .t8-backup-confirm p {
   color: #fde68a;
 }
 
+.t8-tutorial-tab.is-sessions.is-active {
+  border-color: #34d399;
+  background: rgba(52, 211, 153, 0.15);
+  color: #6ee7b7;
+}
+
 .t8-tutorial-style-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -3003,6 +3009,10 @@ html.t8-compact-landscape .t8-backup-confirm p {
   border-color: rgba(251, 191, 36, 0.2);
 }
 
+.t8-tutorial-style-card.is-session {
+  border-color: rgba(52, 211, 153, 0.24);
+}
+
 .t8-tutorial-style-card:hover,
 .t8-tutorial-style-card:focus-visible,
 .t8-tutorial-style-card:active {
@@ -3018,6 +3028,11 @@ html.t8-compact-landscape .t8-backup-confirm p {
 .t8-tutorial-style-card.is-era-classic:hover,
 .t8-tutorial-style-card.is-era-classic:focus-visible {
   border-color: #fbbf24;
+}
+
+.t8-tutorial-style-card.is-session:hover,
+.t8-tutorial-style-card.is-session:focus-visible {
+  border-color: #34d399;
 }
 
 .t8-tutorial-style-top {
