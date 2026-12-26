@@ -69,15 +69,31 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({
   if (!tutorial.step || !tutorial.lesson) return null;
 
   const diffMeta = getDifficultyMeta(tutorial.lesson.difficulty);
+  const holdSecs = tutorial.holdRemaining ?? 0;
+  const holdSoon = tutorial.holding && holdSecs > 0 && holdSecs <= 3;
+
+  const holdLiveCopy = (() => {
+    const nextCue = tutorial.step.holdNextCue;
+    if (holdSoon && nextCue) {
+      return compact
+        ? `¡En ${holdSecs}s! Siguiente: ${nextCue}`
+        : `¡Prepárate! En ${holdSecs}s cambiamos · Siguiente: ${nextCue}`;
+    }
+    if (compact) {
+      return (
+        tutorial.step.holdCompactInstruction ??
+        tutorial.step.holdInstruction ??
+        `Te cuento ${holdSecs}s…`
+      );
+    }
+    const base = tutorial.step.holdInstruction ?? "Escucha el groove mientras te cuento el tiempo.";
+    return `Te cuento ${holdSecs}s · ${base}`;
+  })();
 
   const hudCopy = tutorial.confirming
     ? tutorial.step.confirmLabel
     : tutorial.holding
-      ? compact
-        ? tutorial.step.holdCompactInstruction ??
-          tutorial.step.holdInstruction ??
-          `Mantén el groove ${tutorial.holdRemaining ?? 0}s...`
-        : tutorial.step.holdInstruction ?? `Mantén este groove ${tutorial.holdRemaining ?? 0}s...`
+      ? holdLiveCopy
       : compact
         ? tutorial.focus?.compactInstruction ?? tutorial.step.compactInstruction
         : tutorial.focus?.instruction ?? tutorial.step.instruction;
@@ -85,12 +101,14 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({
   const hudTitle = tutorial.confirming
     ? tutorial.step.confirmLabel
     : tutorial.holding
-      ? tutorial.step.holdInstruction ?? hudCopy
+      ? holdLiveCopy
       : tutorial.focus?.instruction ?? tutorial.step.instruction;
 
   return (
     <div
-      className={`t8-tutorial-hud ${tutorial.confirming ? "is-confirm" : ""} ${tutorial.holding ? "is-hold" : ""}`}
+      className={`t8-tutorial-hud ${tutorial.confirming ? "is-confirm" : ""} ${
+        tutorial.holding ? "is-hold" : ""
+      } ${holdSoon ? "is-soon" : ""}`}
       role="status"
     >
       <span
@@ -103,8 +121,11 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({
         {compact ? tutorial.step.title : `${tutorial.lesson.name} · ${tutorial.step.title}`}
       </span>
       {tutorial.holding && tutorial.holdRemaining !== null && (
-        <span className="t8-tutorial-hold-pill" data-tutorial-hold-remaining={tutorial.holdRemaining}>
-          ⏱ {tutorial.holdRemaining}s
+        <span
+          className={`t8-tutorial-hold-pill ${holdSoon ? "is-soon" : ""}`}
+          data-tutorial-hold-remaining={tutorial.holdRemaining}
+        >
+          {holdSoon ? `⏱ ¡${tutorial.holdRemaining}s!` : `⏱ ${tutorial.holdRemaining}s`}
         </span>
       )}
       <span className="t8-tutorial-hud-copy" title={hudTitle}>
@@ -125,6 +146,14 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({
       <button type="button" className="t8-tutorial-hud-btn" onClick={tutorial.requestExit}>
         Salir
       </button>
+      {tutorial.holding && (
+        <div className="t8-tutorial-hold-bar" aria-hidden="true">
+          <div
+            className="t8-tutorial-hold-bar-fill"
+            style={{ width: `${Math.round(tutorial.holdProgress * 100)}%` }}
+          />
+        </div>
+      )}
     </div>
   );
 };

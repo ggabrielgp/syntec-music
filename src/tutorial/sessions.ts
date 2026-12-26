@@ -65,11 +65,14 @@ const ATSUO_BD_HITS: DrumHitSpec[] = [
   { track: "BD", step: 12, velocity: 0.94 },
 ];
 
+// Calibrated directly against crates/syntec-dsp/src/bass303.rs:
+// base_cutoff = 55 * 120^cutoff; unaccented stays dark & tight (cutoff 0.18, decay 0.22),
+// while the 4 offbeat accents (3, 7, 11, 15) jump +2.5 octaves with accent_amount 0.96.
 const ATSUO_SYNTH_GOALS: KnobGoal[] = [
-  { knob: "resonance", applyValue: 0.84, rangeMin: 0.72, rangeMax: 0.94 },
-  { knob: "env_mod", applyValue: 0.82, rangeMin: 0.70, rangeMax: 0.94 },
-  { knob: "decay", applyValue: 0.28, rangeMin: 0.16, rangeMax: 0.36 },
-  { knob: "cutoff", applyValue: 0.46, rangeMin: 0.36, rangeMax: 0.76 },
+  { knob: "cutoff", applyValue: 0.18, rangeMin: 0.10, rangeMax: 0.25 },
+  { knob: "resonance", applyValue: 0.80, rangeMin: 0.70, rangeMax: 0.92 },
+  { knob: "decay", applyValue: 0.22, rangeMin: 0.12, rangeMax: 0.30 },
+  { knob: "env_mod", applyValue: 0.58, rangeMin: 0.48, rangeMax: 0.70 },
 ];
 
 const ATSUO_FX_GOALS: KnobGoal[] = [
@@ -84,11 +87,11 @@ const ATSUO_KIT_GOALS: KnobGoal[] = [
 ];
 
 const ATSUO_CLIMAX_GOALS: KnobGoal[] = [
-  { knob: "cutoff", applyValue: 0.70, rangeMin: 0.60, rangeMax: 0.88 },
+  { knob: "cutoff", applyValue: 0.50, rangeMin: 0.42, rangeMax: 0.66 },
 ];
 
 const ATSUO_OUTRO_GOALS: KnobGoal[] = [
-  { knob: "cutoff", applyValue: 0.30, rangeMin: 0.16, rangeMax: 0.38 },
+  { knob: "cutoff", applyValue: 0.16, rangeMin: 0.08, rangeMax: 0.24 },
 ];
 
 function buildAtsuoPerformanceSteps(difficulty: TutorialDifficulty): TutorialStep[] {
@@ -118,8 +121,9 @@ function buildAtsuoPerformanceSteps(difficulty: TutorialDifficulty): TutorialSte
       confirmLabel: "✓ Riff 303 completo en Cm",
       holdSeconds: 5,
       holdInstruction:
-        "Deja correr el riff 303 solo durante 5s para fijar el groove antes de meter el Hi-Hat.",
-      holdCompactInstruction: "Escucha el 303 solo 5s · sigue OH",
+        "Deja correr el riff 303 solo en Cm para fijar el groove antes del Hi-Hat.",
+      holdCompactInstruction: "Escucha el 303 solo · sigue OH",
+      holdNextCue: "Entra Open Hi-Hat (OH) en contratiempos",
       requireTracks: ["BASS"],
       bassHits: ATSUO_BASS_PART2,
       targets: stepTargets(["BASS"], bassSteps(ATSUO_BASS_PART2)),
@@ -137,8 +141,9 @@ function buildAtsuoPerformanceSteps(difficulty: TutorialDifficulty): TutorialSte
       confirmLabel: "✓ Open Hi-Hat en contratiempo",
       holdSeconds: 6,
       holdInstruction:
-        "Mantén 303 + OH durante 6s creando tensión antes de soltar el bombo 4/4.",
-      holdCompactInstruction: "Mantén 303 + OH 6s · viene BD",
+        "Deja respirar el 303 + OH creando tensión antes de soltar el bombo 4/4.",
+      holdCompactInstruction: "Mantén 303 + OH · viene BD",
+      holdNextCue: "¡Drop del bombo 4/4 (BD)!",
       requireTracks: ["OH"],
       drumHits: ATSUO_OH_HITS,
       targets: stepTargets(["OH"], drumSteps(ATSUO_OH_HITS)),
@@ -158,8 +163,9 @@ function buildAtsuoPerformanceSteps(difficulty: TutorialDifficulty): TutorialSte
         ? {
             holdSeconds: 6,
             holdInstruction:
-              "Mantén el drop principal 6s: siente el bombo 4/4 con el 303 antes de moldear el filtro.",
-            holdCompactInstruction: "Mantén drop 6s · sigue filtro 303",
+              "¡Drop principal! Siente el bombo 4/4 con el 303 antes de moldear el filtro.",
+            holdCompactInstruction: "Mantén drop · sigue filtro 303",
+            holdNextCue: "Ajusta el filtro ácido 303",
           }
         : {}),
       requireTracks: ["BD"],
@@ -174,26 +180,27 @@ function buildAtsuoPerformanceSteps(difficulty: TutorialDifficulty): TutorialSte
   ];
 
   if (difficulty === "medio" || difficulty === "alto" || difficulty === "experto") {
-    // 5. Esculpe el 303 (RESO +, ENV MOD +, DECAY -, CUTOFF +) y mantén 6s
+    // 5. Esculpe el 303 (CUTOFF -, RESO +, DECAY -, ENV MOD +) y mantén 6s
     rawSteps.push({
       instruction:
-        "Sube (+) RESO y ENV MOD, baja (-) DECAY para tensar los pasos sin acento y abre (+) CUTOFF.",
-      compactInstruction: "RESO ↑+ · ENV MOD ↑+ · DECAY ↓- · CUTOFF ↑+",
+        "Baja (-) CUTOFF y DECAY para oscurecer los pasos sin acento y sube (+) RESO y ENV MOD para que salten los 4 acentos.",
+      compactInstruction: "CUTOFF ↓- · RESO ↑+ · DECAY ↓- · ENV MOD ↑+",
       confirmLabel: "✓ Filtro ácido 303 bombeando",
       holdSeconds: 6,
       holdInstruction:
-        "Mantén 6s: escucha cómo los 4 acentos en contratiempo bombean sobre los pasos cerrados.",
-      holdCompactInstruction: "Mantén 303 ácido 6s · sigue FX",
+        "Escucha cómo los 4 acentos en contratiempo explotan sobre los pasos oscuros.",
+      holdCompactInstruction: "Mantén 303 ácido · sigue FX",
+      holdNextCue: "Añade DELAY y REVERB",
       knobGoals: ATSUO_SYNTH_GOALS,
       targets: ATSUO_SYNTH_GOALS.map((goal) => ({ kind: "knob", knob: goal.knob })),
       apply: {
         selectTrack: "BASS",
         bass: {
-          cutoff: 0.46,
-          resonance: 0.84,
-          env_mod: 0.82,
-          decay: 0.28,
-          accent_amount: 0.92,
+          cutoff: 0.18,
+          resonance: 0.80,
+          env_mod: 0.58,
+          decay: 0.22,
+          accent_amount: 0.96,
         },
       },
       isComplete: (ctx) => knobMoved(ctx, ATSUO_SYNTH_GOALS),
@@ -209,8 +216,9 @@ function buildAtsuoPerformanceSteps(difficulty: TutorialDifficulty): TutorialSte
         ? {
             holdSeconds: 5,
             holdInstruction:
-              "Mantén 5s: siente el eco 16d del 303 antes de empujar el subgrave del bombo.",
-            holdCompactInstruction: "Mantén FX 5s · sigue kit BD",
+              "Siente el eco 16d del 303 antes de empujar el subgrave del bombo.",
+            holdCompactInstruction: "Mantén FX · sigue kit BD",
+            holdNextCue: "Profundiza el bombo (BD TUNE / DECAY)",
           }
         : {}),
       knobGoals: ATSUO_FX_GOALS,
@@ -238,8 +246,9 @@ function buildAtsuoPerformanceSteps(difficulty: TutorialDifficulty): TutorialSte
       confirmLabel: "✓ Bombo profundo 909 listo",
       holdSeconds: 5,
       holdInstruction:
-        "Mantén 5s el groove con el bombo profundo; prepárate para abrir el filtro al clímax.",
-      holdCompactInstruction: "Mantén 5s · viene el clímax",
+        "El groove ya tiene el bombo profundo; prepárate para abrir el filtro al clímax.",
+      holdCompactInstruction: "Mantén groove · viene clímax",
+      holdNextCue: "Sube (+) CUTOFF al clímax ácido",
       knobGoals: ATSUO_KIT_GOALS,
       targets: ATSUO_KIT_GOALS.map((goal) => ({ kind: "knob", knob: goal.knob })),
       apply: {
@@ -255,18 +264,19 @@ function buildAtsuoPerformanceSteps(difficulty: TutorialDifficulty): TutorialSte
     // 8. Variación Clímax (1:12-1:17): abre CUTOFF (+) y mantén 6s
     rawSteps.push({
       instruction:
-        "Variación Clímax: sube (+) CUTOFF del 303 hacia ~70% para desatar el grito ácido del final.",
-      compactInstruction: "Clímax: sube (+) CUTOFF ~70%",
+        "Variación Clímax: sube (+) CUTOFF del 303 hacia ~50% para desatar el grito ácido del final.",
+      compactInstruction: "Clímax: sube (+) CUTOFF ~50%",
       confirmLabel: "✓ Clímax ácido abierto",
       holdSeconds: 6,
       holdInstruction:
-        "Mantén el clímax 6s: deja gritar el 303 antes de bajar el filtro para cerrar el corto.",
-      holdCompactInstruction: "Mantén clímax 6s · sigue cierre",
+        "Deja gritar el filtro 303 en pleno clímax antes de bajar para cerrar el corto.",
+      holdCompactInstruction: "Mantén clímax · sigue cierre",
+      holdNextCue: "Baja (-) CUTOFF para el cierre",
       knobGoals: ATSUO_CLIMAX_GOALS,
       targets: ATSUO_CLIMAX_GOALS.map((goal) => ({ kind: "knob", knob: goal.knob })),
       apply: {
         selectTrack: "BASS",
-        bass: { cutoff: 0.70 },
+        bass: { cutoff: 0.50 },
       },
       isComplete: (ctx) => knobMoved(ctx, ATSUO_CLIMAX_GOALS),
     });
@@ -274,18 +284,19 @@ function buildAtsuoPerformanceSteps(difficulty: TutorialDifficulty): TutorialSte
     // 9. Variación Cierre / Outro (1:18-1:20): baja CUTOFF (-) y mantén 4s
     rawSteps.push({
       instruction:
-        "Variación Cierre: baja (-) CUTOFF del 303 hacia ~30% para cerrar el filtro como @atsuo_pineappledonkey.",
-      compactInstruction: "Cierre: baja (-) CUTOFF ~30%",
+        "Variación Cierre: baja (-) CUTOFF del 303 hacia ~16% para cerrar el filtro como @atsuo_pineappledonkey.",
+      compactInstruction: "Cierre: baja (-) CUTOFF ~16%",
       confirmLabel: "✓ Cierre oscuro del track",
       holdSeconds: 4,
       holdInstruction:
-        "Mantén el cierre 4s: filtro oscuro y tenso rematando el corto del track.",
-      holdCompactInstruction: "Mantén cierre 4s",
+        "Filtro oscuro y tenso cerrando el corto del track.",
+      holdCompactInstruction: "Cierre oscuro del track",
+      holdNextCue: difficulty === "experto" ? "Sound Shapers (TR-909 + SAW)" : "¡Track completado!",
       knobGoals: ATSUO_OUTRO_GOALS,
       targets: ATSUO_OUTRO_GOALS.map((goal) => ({ kind: "knob", knob: goal.knob })),
       apply: {
         selectTrack: "BASS",
-        bass: { cutoff: 0.30 },
+        bass: { cutoff: 0.16 },
       },
       isComplete: (ctx) => knobMoved(ctx, ATSUO_OUTRO_GOALS),
     });
@@ -299,8 +310,9 @@ function buildAtsuoPerformanceSteps(difficulty: TutorialDifficulty): TutorialSte
       compactInstruction: "Shapers: BD TR-909 + BASS SAW",
       confirmLabel: "✓ Carácter TR-909 + 303 SAW",
       holdSeconds: 4,
-      holdInstruction: "Escucha 4s el carácter TR-909 + SAW antes de activar Overdrive y Sidechain.",
-      holdCompactInstruction: "Escucha 4s · sigue Overdrive",
+      holdInstruction: "Escucha el carácter TR-909 + SAW antes de activar Overdrive y Sidechain.",
+      holdCompactInstruction: "Carácter TR-909 + SAW",
+      holdNextCue: "Activa Overdrive BASS + Sidechain",
       shaperTargets: ["bd_model_909", "bass_wave_saw"],
       shaperHint: {
         instruction:
@@ -382,7 +394,7 @@ export const SESSION_RECIPES: readonly LessonRecipe[] = [
       bass: {
         waveform: "saw",
         level: 0.84,
-        accent_amount: 0.92,
+        accent_amount: 0.96,
         delay_send: 0.38,
         reverb_send: 0.24,
         overdrive_send: 0.38,
@@ -429,18 +441,18 @@ export const SESSION_RECIPES: readonly LessonRecipe[] = [
     medioSynth: {
       knobGoals: ATSUO_SYNTH_GOALS,
       bass: {
-        cutoff: 0.46,
-        resonance: 0.84,
-        env_mod: 0.82,
-        decay: 0.28,
-        accent_amount: 0.92,
+        cutoff: 0.18,
+        resonance: 0.80,
+        env_mod: 0.58,
+        decay: 0.22,
+        accent_amount: 0.96,
       },
       instruction:
-        "Sube (+) RESO y ENV MOD, baja (-) DECAY y abre (+) CUTOFF para clavar el timbre ácido del video.",
-      compactInstruction: "RESO ↑+ · ENV MOD ↑+ · DECAY ↓- · CUTOFF ↑+",
+        "Baja (-) CUTOFF y DECAY y sube (+) RESO y ENV MOD para clavar el timbre ácido del video.",
+      compactInstruction: "CUTOFF ↓- · RESO ↑+ · DECAY ↓- · ENV MOD ↑+",
       knobHint: {
-        instruction: "Sube (+) RESO y ENV MOD, baja (-) DECAY y abre (+) CUTOFF.",
-        compactInstruction: "RESO ↑+ · ENV MOD ↑+ · DECAY ↓- · CUTOFF ↑+",
+        instruction: "Baja (-) CUTOFF y DECAY y sube (+) RESO y ENV MOD.",
+        compactInstruction: "CUTOFF ↓- · RESO ↑+ · DECAY ↓- · ENV MOD ↑+",
       },
       confirmLabel: "✓ Filtro ácido 303 ajustado",
     },
@@ -480,12 +492,12 @@ export const SESSION_RECIPES: readonly LessonRecipe[] = [
     altoVariants: {
       tracks: ["BASS"],
       knobGoals: ATSUO_CLIMAX_GOALS,
-      bass: { cutoff: 0.70 },
-      instruction: "Sube (+) CUTOFF del 303 hacia ~70% para el clímax ácido.",
-      compactInstruction: "Clímax: CUTOFF ↑+ ~70%",
+      bass: { cutoff: 0.50 },
+      instruction: "Sube (+) CUTOFF del 303 hacia ~50% para el clímax ácido.",
+      compactInstruction: "Clímax: CUTOFF ↑+ ~50%",
       knobHint: {
-        instruction: "Sube (+) CUTOFF del 303 hacia ~70%.",
-        compactInstruction: "CUTOFF ↑+ ~70%",
+        instruction: "Sube (+) CUTOFF del 303 hacia ~50%.",
+        compactInstruction: "CUTOFF ↑+ ~50%",
       },
       confirmLabel: "✓ Clímax ácido abierto",
     },

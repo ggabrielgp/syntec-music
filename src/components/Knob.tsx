@@ -38,7 +38,7 @@ interface VernierScale {
 interface VernierAnchor {
   top: number;
   left: number;
-  side: "right" | "left";
+  side: "top" | "bottom";
 }
 
 const COLLAR_HEX: Record<KnobCollar, string> = {
@@ -49,7 +49,8 @@ const COLLAR_HEX: Record<KnobCollar, string> = {
   none: "transparent",
 };
 
-const VERNIER_WIDTH = 54;
+const VERNIER_WIDTH = 116;
+const VERNIER_HEIGHT = 44;
 const VERNIER_GAP = 10;
 
 function computeVernierScale(min: number, max: number): VernierScale {
@@ -92,7 +93,7 @@ function computeVernierScale(min: number, max: number): VernierScale {
   for (let i = 0; i <= count; i += 1) {
     const rawVal = scaleMin + i * minor;
     const val = Math.round(rawVal * 1000) / 1000;
-    const pos = -(val - scaleMin) * pxPerUnit;
+    const pos = (val - scaleMin) * pxPerUnit;
     const remMajor = Math.abs(val % major);
     const isMajor = remMajor < 0.001 || Math.abs(remMajor - major) < 0.001;
     const remMid = Math.abs(val % mid);
@@ -117,11 +118,14 @@ function computeVernierScale(min: number, max: number): VernierScale {
 
 function measureAnchor(el: HTMLElement): VernierAnchor {
   const rect = el.getBoundingClientRect();
-  const fitsRight = rect.right + VERNIER_GAP + VERNIER_WIDTH + 8 <= window.innerWidth;
+  const fitsTop = rect.top - VERNIER_GAP - VERNIER_HEIGHT >= 8;
+  const centerX = rect.left + rect.width / 2;
+  const halfW = VERNIER_WIDTH / 2;
+  const clampedLeft = Math.max(halfW + 8, Math.min(window.innerWidth - halfW - 8, centerX));
   return {
-    top: rect.top + rect.height / 2,
-    left: fitsRight ? rect.right + VERNIER_GAP : rect.left - VERNIER_GAP,
-    side: fitsRight ? "right" : "left",
+    top: fitsTop ? rect.top - VERNIER_GAP : rect.bottom + VERNIER_GAP,
+    left: clampedLeft,
+    side: fitsTop ? "top" : "bottom",
   };
 }
 
@@ -154,7 +158,7 @@ export const Knob: React.FC<KnobProps> = ({
 
   const scale = useMemo(() => computeVernierScale(min, max), [min, max]);
   const displayValue = scale.normalizedPercent ? norm * 100 : clamped;
-  const stripOffsetY = (displayValue - scale.scaleMin) * scale.pxPerUnit;
+  const stripOffsetX = -(displayValue - scale.scaleMin) * scale.pxPerUnit;
 
   const fmt = (v: number) =>
     formatValue ? formatValue(v) : `${Math.round(((v - min) / (max - min || 1)) * 100)}`;
@@ -256,25 +260,26 @@ export const Knob: React.FC<KnobProps> = ({
     vernierMounted && anchor && typeof document !== "undefined"
       ? createPortal(
           <div
-            className={`t8k-vernier ${anchor.side === "left" ? "is-left" : "is-right"} ${
+            className={`t8k-vernier ${anchor.side === "bottom" ? "is-bottom" : "is-top"} ${
               vernierVisible ? "is-show" : ""
             }`}
             style={{ top: anchor.top, left: anchor.left }}
             aria-hidden="true"
           >
+            <div className="t8k-vernier-readout">{fmt(clamped)}</div>
             <div className="t8k-vernier-track">
               <div
                 className="t8k-vernier-strip"
-                style={{ transform: `translate3d(0, ${stripOffsetY}px, 0)` }}
+                style={{ transform: `translate3d(${stripOffsetX}px, 0, 0)` }}
               >
                 {scale.ticks.map((tick) => (
                   <React.Fragment key={tick.val}>
                     <span
                       className={`t8k-vernier-tick is-${tick.tier}`}
-                      style={{ top: tick.pos }}
+                      style={{ left: tick.pos }}
                     />
                     {tick.label !== undefined && (
-                      <span className="t8k-vernier-num" style={{ top: tick.pos }}>
+                      <span className="t8k-vernier-num" style={{ left: tick.pos }}>
                         {tick.label}
                       </span>
                     )}

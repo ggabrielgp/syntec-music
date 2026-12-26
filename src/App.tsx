@@ -32,7 +32,7 @@ import {
 } from "./panel/t8PanelCombos";
 import { TutorialArrow, TutorialExitDialog, TutorialHud, TutorialSelector } from "./tutorial/TutorialUI";
 import { useTutorial } from "./tutorial/useTutorial";
-import { TutorialKnobId } from "./tutorial/lessons";
+import { bassStepValue, drumStepValue, TutorialKnobId } from "./tutorial/lessons";
 import { clonePresetPattern, T8Preset } from "./presets/t8Presets";
 import {
   BassParams,
@@ -1155,18 +1155,40 @@ export default function App() {
 
       if (isBass) {
         const prev = activePattern.bass_steps[stepIdx];
+        const nextActive = !prev.active;
+        const tutHit =
+          nextActive && tutorial.active
+            ? tutorial.step?.bassHits?.find((hit) => hit.step === stepIdx)
+            : undefined;
+        const nextStep = tutHit
+          ? bassStepValue(tutHit)
+          : { ...prev, active: nextActive, tie: false };
         sendCommand({
           type: "set_bass_step",
           step: stepIdx,
-          value: { ...prev, active: !prev.active, tie: false },
+          value: nextStep,
         });
+        if (tutHit) {
+          flashDisplay(
+            tutHit.tie
+              ? "n.tIE"
+              : `${tutHit.accent ? "A." : "n."}${midiToNoteName(tutHit.note)}`
+          );
+        }
       } else {
         const prev = activePattern.drum_steps[trackIndex(selectedTrack)][stepIdx];
+        const nextActive = !prev.active;
+        const tutHit =
+          nextActive && tutorial.active
+            ? tutorial.step?.drumHits?.find(
+                (hit) => hit.track === selectedTrack && hit.step === stepIdx
+              )
+            : undefined;
         sendCommand({
           type: "set_drum_step",
           track: selectedTrack,
           step: stepIdx,
-          value: { ...prev, active: !prev.active },
+          value: tutHit ? drumStepValue(tutHit) : { ...prev, active: nextActive },
         });
       }
     }

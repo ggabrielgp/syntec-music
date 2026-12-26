@@ -229,6 +229,7 @@ export interface TutorialStep {
   holdSeconds?: number;
   holdInstruction?: string;
   holdCompactInstruction?: string;
+  holdNextCue?: string;
   apply: TutorialStepApply;
   isComplete: (ctx: TutorialCheckContext) => boolean;
 }
