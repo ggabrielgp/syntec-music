@@ -18,6 +18,8 @@ import {
   LiveBaseline,
   LiveKnobGoal,
   LiveSuggestion,
+  pickDiverseOrbs,
+  resolveLiveSuggestionHighlight,
 } from "./engine";
 
 interface UseLiveHelperArgs {
@@ -25,6 +27,8 @@ interface UseLiveHelperArgs {
   patternIndex: number;
   playing: boolean;
   currentStep: number;
+  selectedTrack: SelectedTrack;
+  shiftHeld: boolean;
   settings: AppSettings;
   sendCommand: (cmd: EngineCommand) => void;
   replacePattern: (index: number, pattern: Pattern) => void;
@@ -57,6 +61,8 @@ export function useLiveHelper({
   patternIndex,
   playing,
   currentStep,
+  selectedTrack,
+  shiftHeld,
   settings,
   sendCommand,
   replacePattern,
@@ -117,8 +123,12 @@ export function useLiveHelper({
     [analysis, pattern, recentIds, settings.liveHelperPhraseBars, staleBars]
   );
 
-  const currentSuggestion: LiveSuggestion | null =
-    suggestions.length > 0 ? suggestions[skipIndex % suggestions.length] : null;
+  const orbs: LiveSuggestion[] = useMemo(
+    () => pickDiverseOrbs(suggestions, skipIndex, 3),
+    [skipIndex, suggestions]
+  );
+
+  const currentSuggestion: LiveSuggestion | null = orbs[0] ?? null;
 
   const suggestionKey = currentSuggestion?.id ?? "";
 
@@ -234,6 +244,17 @@ export function useLiveHelper({
     setSkipIndex((i) => i + 1);
   }, []);
 
+  const selectSuggestion = useCallback(
+    (id: string) => {
+      const idx = suggestions.findIndex((s) => s.id === id);
+      if (idx >= 0) {
+        setArmedSuggestionId(null);
+        setSkipIndex(idx);
+      }
+    },
+    [suggestions]
+  );
+
   const triggerSuggestionAction = useCallback(() => {
     if (!currentSuggestion) return;
     if (armedSuggestionId === currentSuggestion.id) {
@@ -261,24 +282,44 @@ export function useLiveHelper({
 
   const highlightEnabled = active && settings.liveHelperHighlight && !feedback;
 
+  const liveHighlight = useMemo(
+    () =>
+      highlightEnabled
+        ? resolveLiveSuggestionHighlight(currentSuggestion, {
+            pattern,
+            selectedTrack,
+            shiftHeld,
+          })
+        : { shift: false, track: null, steps: [], knobGoal: null, microCue: null },
+    [currentSuggestion, highlightEnabled, pattern, selectedTrack, shiftHeld]
+  );
+
+  const isHighlightedShift = highlightEnabled && liveHighlight.shift;
+
   const isHighlightedKnob = useCallback(
     (knob: TutorialKnobId) =>
-      highlightEnabled && currentSuggestion?.knobGoal?.knob === knob,
-    [currentSuggestion, highlightEnabled]
+      highlightEnabled && liveHighlight.knobGoal?.knob === knob,
+    [highlightEnabled, liveHighlight]
   );
 
   const getKnobGoal = useCallback(
     (knob: TutorialKnobId): LiveKnobGoal | null => {
-      if (!highlightEnabled || currentSuggestion?.knobGoal?.knob !== knob) return null;
-      return currentSuggestion.knobGoal;
+      if (!highlightEnabled || liveHighlight.knobGoal?.knob !== knob) return null;
+      return liveHighlight.knobGoal;
     },
-    [currentSuggestion, highlightEnabled]
+    [highlightEnabled, liveHighlight]
   );
 
   const isHighlightedTrack = useCallback(
     (track: SelectedTrack) =>
-      highlightEnabled && currentSuggestion?.highlightTrack === track,
-    [currentSuggestion, highlightEnabled]
+      highlightEnabled && liveHighlight.track === track,
+    [highlightEnabled, liveHighlight]
+  );
+
+  const isHighlightedStep = useCallback(
+    (step: number) =>
+      highlightEnabled && liveHighlight.steps.includes(step),
+    [highlightEnabled, liveHighlight]
   );
 
   return useMemo(
@@ -291,6 +332,8 @@ export function useLiveHelper({
       barsToPhraseEnd,
       staleBars,
       suggestion: currentSuggestion,
+      orbs,
+      microCue: liveHighlight.microCue,
       suggestionCount: suggestions.length,
       isArmed,
       feedback,
@@ -298,11 +341,14 @@ export function useLiveHelper({
       toggle,
       exit,
       nextIdea,
+      selectSuggestion,
       triggerSuggestionAction,
       undoLastVariation,
+      isHighlightedShift,
       isHighlightedKnob,
       getKnobGoal,
       isHighlightedTrack,
+      isHighlightedStep,
     }),
     [
       active,
@@ -315,9 +361,14 @@ export function useLiveHelper({
       getKnobGoal,
       isArmed,
       isHighlightedKnob,
+      isHighlightedShift,
+      isHighlightedStep,
       isHighlightedTrack,
+      liveHighlight.microCue,
       nextIdea,
+      orbs,
       phraseBar,
+      selectSuggestion,
       settings.liveHelperPhraseBars,
       staleBars,
       suggestions.length,

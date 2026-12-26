@@ -48,9 +48,27 @@ export interface LiveActionHelpers {
   onSelectTrack: (track: SelectedTrack) => void;
 }
 
+export type LiveSuggestionCategory = "drop" | "tension" | "groove" | "bass" | "fx";
+
+export interface LiveHighlight {
+  shift: boolean;
+  track: SelectedTrack | null;
+  steps: number[];
+  knobGoal: LiveKnobGoal | null;
+  microCue: string | null;
+}
+
+export interface LiveHighlightContext {
+  pattern: Pattern;
+  selectedTrack: SelectedTrack;
+  shiftHeld: boolean;
+}
+
 export interface LiveSuggestion {
   id: string;
   label: string;
+  shortTitle: string;
+  category: LiveSuggestionCategory;
   instruction: string;
   compactInstruction: string;
   actionLabel: string;
@@ -58,6 +76,7 @@ export interface LiveSuggestion {
   supportsUndo?: boolean;
   knobGoal?: LiveKnobGoal;
   highlightTrack?: SelectedTrack;
+  resolveHighlight?: (ctx: LiveHighlightContext) => LiveHighlight;
   isFulfilled: (pattern: Pattern, baseline: LiveBaseline) => boolean;
   execute: (pattern: Pattern, helpers: LiveActionHelpers) => void;
 }
@@ -293,6 +312,162 @@ function setDrumHits(
   }
 }
 
+const EMPTY_HIGHLIGHT: LiveHighlight = {
+  shift: false,
+  track: null,
+  steps: [],
+  knobGoal: null,
+  microCue: null,
+};
+
+function shiftTrackComboHighlight(
+  shiftHeld: boolean,
+  track: SelectedTrack,
+  stepLabel: string,
+  actionDesc: string
+): LiveHighlight {
+  if (!shiftHeld) {
+    return {
+      shift: true,
+      track: null,
+      steps: [],
+      knobGoal: null,
+      microCue: `${stepLabel} · Pulsa SHIFT primero (${actionDesc})`,
+    };
+  }
+  return {
+    shift: false,
+    track,
+    steps: [],
+    knobGoal: null,
+    microCue: `${stepLabel} · Ahora pulsa ${track} (${actionDesc})`,
+  };
+}
+
+function shiftStepComboHighlight(
+  shiftHeld: boolean,
+  stepIndex: number,
+  stepName: string,
+  actionDesc: string
+): LiveHighlight {
+  if (!shiftHeld) {
+    return {
+      shift: true,
+      track: null,
+      steps: [],
+      knobGoal: null,
+      microCue: `1/2 · Pulsa SHIFT primero (${actionDesc})`,
+    };
+  }
+  return {
+    shift: false,
+    track: null,
+    steps: [stepIndex],
+    knobGoal: null,
+    microCue: `2/2 · Ahora pulsa tecla ${stepIndex + 1} (${stepName})`,
+  };
+}
+
+function trackStepsHighlight(
+  ctx: LiveHighlightContext,
+  track: DrumTrack,
+  targetSteps: number[]
+): LiveHighlight {
+  if (ctx.selectedTrack !== track) {
+    return {
+      shift: false,
+      track,
+      steps: [],
+      knobGoal: null,
+      microCue: `1/2 · Selecciona la pista ${track}`,
+    };
+  }
+  const row = ctx.pattern.drum_steps[trackIndex(track)] ?? [];
+  const pending = targetSteps.filter((s) => !row[s]?.active);
+  const stepsToShow = pending.length > 0 ? pending : targetSteps;
+  const nums = stepsToShow.map((s) => s + 1).join(", ");
+  return {
+    shift: false,
+    track: null,
+    steps: stepsToShow,
+    knobGoal: null,
+    microCue: `2/2 · Activa los pasos ${nums} en ${track}`,
+  };
+}
+
+export function resolveLiveSuggestionHighlight(
+  suggestion: LiveSuggestion | null,
+  ctx: LiveHighlightContext
+): LiveHighlight {
+  if (!suggestion) return EMPTY_HIGHLIGHT;
+  const resolved: LiveHighlight = suggestion.resolveHighlight
+    ? suggestion.resolveHighlight(ctx)
+    : suggestion.knobGoal
+      ? {
+          shift: false,
+          track: null,
+          steps: [],
+          knobGoal: suggestion.knobGoal,
+          microCue: null,
+        }
+      : suggestion.highlightTrack
+        ? {
+            shift: false,
+            track: suggestion.highlightTrack,
+            steps: [],
+            knobGoal: null,
+            microCue: null,
+          }
+        : EMPTY_HIGHLIGHT;
+
+  // DELAY and REVERB switch to DLY TM / REV DC while SHIFT is latched:
+  // prompt the user to turn SHIFT off first so the knob highlights and adjusts level.
+  if (
+    ctx.shiftHeld &&
+    !resolved.shift &&
+    resolved.knobGoal &&
+    (resolved.knobGoal.knob === "delay" || resolved.knobGoal.knob === "reverb")
+  ) {
+    return {
+      shift: true,
+      track: null,
+      steps: [],
+      knobGoal: null,
+      microCue: `Desactiva SHIFT primero para mover ${resolved.knobGoal.knob.toUpperCase()}`,
+    };
+  }
+
+  return resolved;
+}
+
+export function pickDiverseOrbs(
+  suggestions: readonly LiveSuggestion[],
+  offset: number,
+  maxCount = 3
+): LiveSuggestion[] {
+  if (suggestions.length <= maxCount) return [...suggestions];
+  const n = suggestions.length;
+  const start = ((offset % n) + n) % n;
+  const rotated = [...suggestions.slice(start), ...suggestions.slice(0, start)];
+
+  const picked: LiveSuggestion[] = [rotated[0]];
+  const usedCats = new Set<LiveSuggestionCategory>([rotated[0].category]);
+
+  // Prefer distinct musical categories for the satellite orbs so the user sees 3 real directions
+  for (let i = 1; i < rotated.length && picked.length < maxCount; i += 1) {
+    if (!usedCats.has(rotated[i].category)) {
+      picked.push(rotated[i]);
+      usedCats.add(rotated[i].category);
+    }
+  }
+  for (let i = 1; i < rotated.length && picked.length < maxCount; i += 1) {
+    if (!picked.includes(rotated[i])) {
+      picked.push(rotated[i]);
+    }
+  }
+  return picked;
+}
+
 export function buildLiveSuggestions(
   pattern: Pattern,
   analysis: LiveAnalysis,
@@ -311,6 +486,8 @@ export function buildLiveSuggestions(
     highPriority.push({
       id: "groove_starter",
       label: "Base 4/4 + 303",
+      shortTitle: "CREAR BASE",
+      category: "groove",
       instruction:
         "Empieza tu sesión: activa el bombo (BD) en 1, 5, 9, 13 y una línea de bajo 303.",
       compactInstruction: "Activa BD 4/4 + BASS base",
@@ -361,16 +538,73 @@ export function buildLiveSuggestions(
   //    Transpose -> Root, Polyrhythm -> 16 steps)
   // ============================================================================
   if (analysis.phase === "breakdown") {
+    const breakdownReverbGoal: LiveKnobGoal = {
+      knob: "reverb",
+      target: 0.46,
+      rangeMin: 0.36,
+      rangeMax: 0.72,
+    };
+    const needsBreakdownReverb = pattern.fx.reverb_level < 0.36;
+
+    if (needsBreakdownReverb) {
+      highPriority.push({
+        id: "breakdown_open_reverb",
+        label: "Abrir REVERB del Breakdown",
+        shortTitle: "REVERB ↑",
+        category: "fx",
+        instruction:
+          "BD muteado ✓ · Ahora sube (+) REVERB hacia ~46% para abrir el espacio del Breakdown antes del Drop.",
+        compactInstruction: "BD listo · Sube (+) REVERB ~46%",
+        actionLabel: "Subir REVERB",
+        quantizeToBar1: false,
+        knobGoal: breakdownReverbGoal,
+        resolveHighlight: () => ({
+          shift: false,
+          track: null,
+          steps: [],
+          knobGoal: breakdownReverbGoal,
+          microCue: "Paso 2/2 · Sube (+) la perilla REVERB hacia ~46%",
+        }),
+        isFulfilled: makeKnobFulfilled(breakdownReverbGoal),
+        execute: (p, h) => {
+          h.updateFx({
+            reverb_level: Math.max(p.fx.reverb_level, 0.46),
+            delay_level: Math.max(p.fx.delay_level, 0.34),
+          });
+        },
+      });
+    }
+
+    const dropReverbGoal: LiveKnobGoal = {
+      knob: "reverb",
+      target: 0.2,
+      rangeMin: 0.05,
+      rangeMax: 0.26,
+    };
     highPriority.push({
       id: "drop_impact",
       label: "Drop principal",
+      shortTitle: "¡DROP!",
+      category: "drop",
       instruction:
-        "¡Suelta el Drop! Quita el mute de BD en el compás 1 y baja REVERB para volver con fuerza.",
-      compactInstruction: "¡Drop en 1! Quita mute de BD",
+        "¡Suelta el Drop! Quita el mute de BD (SHIFT + BD) en compás 1 y baja (-) REVERB para volver con fuerza.",
+      compactInstruction: "¡Drop en 1! SHIFT + BD y baja REVERB",
       actionLabel: "Drop en 1",
       quantizeToBar1: true,
       supportsUndo: true,
       highlightTrack: "BD",
+      resolveHighlight: (ctx) => {
+        if (ctx.pattern.kit.voices[trackIndex("BD")].muted) {
+          return shiftTrackComboHighlight(ctx.shiftHeld, "BD", "1/2", "quitar mute BD");
+        }
+        return {
+          shift: false,
+          track: null,
+          steps: [],
+          knobGoal: dropReverbGoal,
+          microCue: "2/2 · Baja (-) REVERB hacia ~20% para el impacto",
+        };
+      },
       isFulfilled: (p) => !p.kit.voices[trackIndex("BD")].muted,
       execute: (p, h) => {
         h.updateDrumVoice("BD", { muted: false });
@@ -390,6 +624,8 @@ export function buildLiveSuggestions(
     highPriority.push({
       id: "breakdown_riser",
       label: "Tensión en breakdown",
+      shortTitle: "TENSIÓN ↑",
+      category: "tension",
       instruction: `Estira el suspenso: sube (+) CUTOFF hacia ~${Math.round(targetCutoff * 100)}% antes de soltar el bombo.`,
       compactInstruction: `CUTOFF ↑+ ~${Math.round(targetCutoff * 100)}%`,
       actionLabel: "Subir tensión",
@@ -408,13 +644,17 @@ export function buildLiveSuggestions(
     highPriority.push({
       id: "drop_bass_return",
       label: "Regreso del bajo 303",
+      shortTitle: "VUELVE 303",
+      category: "drop",
       instruction:
-        "Vuelve con el bajo: quita el mute de BASS en el compás 1 para aterrizar el groove completo.",
-      compactInstruction: "Vuelve BASS en compás 1",
+        "Vuelve con el bajo: pulsa SHIFT + BASS en el compás 1 para aterrizar el groove completo.",
+      compactInstruction: "SHIFT + BASS en compás 1",
       actionLabel: "Entrar BASS en 1",
       quantizeToBar1: true,
       supportsUndo: true,
       highlightTrack: "BASS",
+      resolveHighlight: (ctx) =>
+        shiftTrackComboHighlight(ctx.shiftHeld, "BASS", "1/1", "quitar mute BASS"),
       isFulfilled: (p) => !p.bass.muted,
       execute: (_p, h) => {
         h.updateBass({ muted: false });
@@ -427,6 +667,8 @@ export function buildLiveSuggestions(
     highPriority.push({
       id: "resolve_transpose",
       label: "Volver a nota raíz",
+      shortTitle: `RAÍZ ${analysis.rootName}m`,
+      category: "bass",
       instruction: `Resuelve la armonía: devuelve la transposición del 303 a 0 st (${analysis.rootName}m) en el compás 1.`,
       compactInstruction: "Volver 303 a tono raíz en 1",
       actionLabel: "Resolver en 1",
@@ -444,6 +686,8 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "restore_polyrhythm_16",
       label: "Alinear 303 a 16 pasos",
+      shortTitle: "16 PASOS",
+      category: "bass",
       instruction:
         "Vuelve a cuadrar el 303 en 16 pasos en el compás 1 para cerrar la polirritmia con precisión.",
       compactInstruction: "BASS de vuelta a 16 pasos",
@@ -466,6 +710,8 @@ export function buildLiveSuggestions(
     highPriority.push({
       id: "enter_kick",
       label: "Entrada de bombo",
+      shortTitle: "BOMBO 4/4",
+      category: "drop",
       instruction: syncopatedKick
         ? "Suelta un bombo electro sincopado (BD en 1, 7 y 11) en el próximo compás 1."
         : "Suelta el bombo 4/4 (BD en 1, 5, 9 y 13) en el próximo compás 1 para arrancar el groove.",
@@ -500,6 +746,8 @@ export function buildLiveSuggestions(
       highPriority.push({
         id: "add_oh_intro",
         label: "Open Hi-Hat de tensión",
+        shortTitle: "SUMAR OH",
+        category: "groove",
         instruction:
           "Antes del bombo, agrega OPEN HIHAT (OH) en contratiempos 3, 7, 11 y 15 para generar impulso.",
         compactInstruction: "OH en 3, 7, 11 y 15",
@@ -528,17 +776,37 @@ export function buildLiveSuggestions(
 
   // A. Structural transitions (Breakdown, Drum Break, Strip-back)
   if (analysis.bdAudible) {
+    const breakdownRevGoal: LiveKnobGoal = {
+      knob: "reverb",
+      target: 0.46,
+      rangeMin: 0.36,
+      rangeMax: 0.72,
+    };
     const breakdownSuggestion: LiveSuggestion = {
       id: "trigger_breakdown",
       label: "Breakdown",
+      shortTitle: "BREAKDOWN",
+      category: "drop",
       instruction: staleUrgent
-        ? "Buen momento para romper la monotonía: mutea BD en compás 1 y sube REVERB para preparar un Drop."
-        : "Arma un Breakdown: mutea BD (SHIFT+BD) en compás 1 y abre REVERB para crear suspenso.",
-      compactInstruction: "Breakdown en 1: mute BD + REVERB",
+        ? "Rompe la monotonía: pulsa SHIFT + BD en compás 1 para mutear el bombo y luego sube (+) REVERB."
+        : "Arma un Breakdown: pulsa SHIFT + BD en compás 1 para mutear el bombo y luego sube (+) REVERB.",
+      compactInstruction: "SHIFT + BD y luego REVERB ↑+",
       actionLabel: "Breakdown en 1",
       quantizeToBar1: true,
       supportsUndo: true,
       highlightTrack: "BD",
+      resolveHighlight: (ctx) => {
+        if (!ctx.pattern.kit.voices[trackIndex("BD")].muted) {
+          return shiftTrackComboHighlight(ctx.shiftHeld, "BD", "1/2", "mutear BD");
+        }
+        return {
+          shift: false,
+          track: null,
+          steps: [],
+          knobGoal: breakdownRevGoal,
+          microCue: "2/2 · Ahora sube (+) REVERB hacia ~46%",
+        };
+      },
       isFulfilled: (p) => p.kit.voices[trackIndex("BD")].muted,
       execute: (p, h) => {
         h.updateDrumVoice("BD", { muted: true });
@@ -559,13 +827,17 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "drum_break_mute_bass",
       label: "Solo batería (Drum Break)",
+      shortTitle: "DRUM BREAK",
+      category: "drop",
       instruction:
-        "Crea un corte de batería: mutea BASS en el compás 1 durante 2–4 compases y vuelve a soltarlo con impacto.",
-      compactInstruction: "Drum Break en 1: mutea BASS",
+        "Corte de batería: pulsa SHIFT + BASS en el compás 1 para mutear el bajo por 2–4 compases.",
+      compactInstruction: "SHIFT + BASS (solo batería)",
       actionLabel: "Solo batería en 1",
       quantizeToBar1: true,
       supportsUndo: true,
       highlightTrack: "BASS",
+      resolveHighlight: (ctx) =>
+        shiftTrackComboHighlight(ctx.shiftHeld, "BASS", "1/1", "mutear BASS"),
       isFulfilled: (p) => p.bass.muted,
       execute: (_p, h) => {
         h.updateBass({ muted: true });
@@ -574,16 +846,39 @@ export function buildLiveSuggestions(
   }
 
   if (analysis.bdAudible && analysis.bassAudible && (analysis.ohAudible || analysis.backbeatAudible)) {
+    const stripCutoffGoal: LiveKnobGoal = {
+      knob: "cutoff",
+      target: 0.24,
+      rangeMin: 0.12,
+      rangeMax: 0.3,
+    };
     contextual.push({
       id: "strip_back_minimal",
       label: "Strip-back hipnótico",
+      shortTitle: "MINIMAL",
+      category: "tension",
       instruction:
-        "Limpia la mezcla: silencia OH/HC en el compás 1 y deja solo BD + 303 oscuro para hipnotizar la pista.",
-      compactInstruction: "Quita OH/HC en 1 (solo BD + 303)",
+        "Limpia la mezcla: silencia OH/HC con SHIFT en el compás 1 y deja solo BD + 303 oscuro.",
+      compactInstruction: "SHIFT + OH/HC (solo BD + 303)",
       actionLabel: "Dejar BD+303 en 1",
       quantizeToBar1: true,
       supportsUndo: true,
       highlightTrack: "OH",
+      resolveHighlight: (ctx) => {
+        if (!ctx.pattern.kit.voices[trackIndex("OH")].muted && countActiveDrum(ctx.pattern, "OH") > 0) {
+          return shiftTrackComboHighlight(ctx.shiftHeld, "OH", "1/2", "mutear OH");
+        }
+        if (!ctx.pattern.kit.voices[trackIndex("HC")].muted && countActiveDrum(ctx.pattern, "HC") > 0) {
+          return shiftTrackComboHighlight(ctx.shiftHeld, "HC", "1/2", "mutear HC");
+        }
+        return {
+          shift: false,
+          track: null,
+          steps: [],
+          knobGoal: stripCutoffGoal,
+          microCue: "2/2 · Baja (-) CUTOFF hacia ~24%",
+        };
+      },
       isFulfilled: (p) =>
         p.kit.voices[trackIndex("OH")].muted && p.kit.voices[trackIndex("HC")].muted,
       execute: (p, h) => {
@@ -600,12 +895,16 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "polyrhythm_bass",
       label: `Polirritmia ${polyLen} pasos`,
-      instruction: `Cambia el largo del 303 a ${polyLen} pasos en el compás 1: tu mismo riff girará sobre el ritmo sin sonar repetitivo.`,
-      compactInstruction: `BASS a ${polyLen} pasos (polirritmia)`,
+      shortTitle: `${polyLen} PASOS`,
+      category: "bass",
+      instruction: `Cambia el largo del 303 a ${polyLen} pasos (SHIFT + LAST en tecla 4) en el compás 1 para crear polirritmia.`,
+      compactInstruction: `SHIFT + tecla 4 (LAST) → ${polyLen}p`,
       actionLabel: `BASS ${polyLen}p en 1`,
       quantizeToBar1: true,
       supportsUndo: true,
       highlightTrack: "BASS",
+      resolveHighlight: (ctx) =>
+        shiftStepComboHighlight(ctx.shiftHeld, 3, "LAST", `largo BASS ${polyLen} pasos`),
       isFulfilled: (p, base) => p.bass_last_step !== base.bassLastStep,
       execute: (_p, h) => {
         h.sendCommand({ type: "set_bass_last_step", last_step: polyLen });
@@ -619,6 +918,8 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "transpose_lift",
       label: `Subida armónica +${liftSemis} st`,
+      shortTitle: `+${liftSemis} ST`,
+      category: "bass",
       instruction: `Levanta la armonía: transpone el 303 +${liftSemis} semitonos en el compás 1 por 4 compases y luego regresa a ${analysis.rootName}m.`,
       compactInstruction: `Transponer 303 +${liftSemis} st en 1`,
       actionLabel: `+${liftSemis} st en 1`,
@@ -636,6 +937,8 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "bass_octave_jumps",
       label: "Saltos de octava 303",
+      shortTitle: "OCTAVA +12",
+      category: "bass",
       instruction: `Da energía al 303 en ${analysis.rootName}m: sube una octava (+12) dos pasos acentuados con slide para un toque más ácido.`,
       compactInstruction: `Octava + slide 303 (${analysis.rootName}m)`,
       actionLabel: "Saltos octava en 1",
@@ -668,6 +971,8 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "bass_scale_variation",
       label: `Variación 303 (${analysis.rootName}m)`,
+      shortTitle: `303 ${analysis.rootName}m`,
+      category: "bass",
       instruction: `Refresca la melodía del 303 dentro de ${analysis.rootName}m: cambia 2 notas de cierre a la 5ª/7ª con slide.`,
       compactInstruction: `Variar cierre 303 en ${analysis.rootName}m`,
       actionLabel: "Variar 303 en 1",
@@ -718,6 +1023,8 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "waveform_swap",
       label: `Cambiar 303 a ${nextWave.toUpperCase()}`,
+      shortTitle: nextWave.toUpperCase(),
+      category: "bass",
       instruction:
         nextWave === "square"
           ? "Cambia el carácter del bajo: pasa el 303 de SAW a SQUARE (más hueco y profundo) en el compás 1."
@@ -739,13 +1046,16 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "add_oh",
       label: "Open Hi-Hat",
+      shortTitle: "OPEN HAT",
+      category: "groove",
       instruction:
-        "Abre el ritmo: suma OPEN HIHAT (OH) en contratiempos 3, 7, 11 y 15 en el compás 1.",
-      compactInstruction: "Suma OH en 3, 7, 11 y 15",
+        "Abre el ritmo: selecciona OH y activa los contratiempos 3, 7, 11 y 15 en el compás 1.",
+      compactInstruction: "OH en pasos 3, 7, 11 y 15",
       actionLabel: "Sumar OH en 1",
       quantizeToBar1: true,
       supportsUndo: true,
       highlightTrack: "OH",
+      resolveHighlight: (ctx) => trackStepsHighlight(ctx, "OH", [2, 6, 10, 14]),
       isFulfilled: (p) => countActiveDrum(p, "OH") >= 4 && !p.kit.voices[trackIndex("OH")].muted,
       execute: (_p, h) => {
         setDrumHits(h, "OH", [
@@ -763,13 +1073,16 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "add_ch_drive",
       label: "Semicorcheas CH",
+      shortTitle: "HATS 1/16",
+      category: "groove",
       instruction:
-        "Acelera el pulso: mete CLOSED HIHAT (CH) suave en semicorcheas con dinámica para dar empuje y corte (choke) al OH.",
+        "Acelera el pulso: elige CH y activa pasos con dinámica para dar empuje y choke al OH.",
       compactInstruction: "CH con dinámica en compás 1",
       actionLabel: "Sumar CH en 1",
       quantizeToBar1: true,
       supportsUndo: true,
       highlightTrack: "CH",
+      resolveHighlight: (ctx) => trackStepsHighlight(ctx, "CH", [0, 3, 4, 7, 8, 11, 12, 15]),
       isFulfilled: (p, base) => countActiveDrum(p, "CH") > base.chCount,
       execute: (_p, h) => {
         setDrumHits(h, "CH", [
@@ -791,13 +1104,16 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "add_backbeat_hc",
       label: "Hand Clap 5 y 13",
+      shortTitle: "CLAP 5·13",
+      category: "groove",
       instruction:
-        "Refuerza el groove: añade HAND CLAP (HC) en los pasos 5 y 13 en el compás 1.",
-      compactInstruction: "Suma HC en 5 y 13",
+        "Refuerza el groove: elige HAND CLAP (HC) y activa los pasos 5 y 13 en el compás 1.",
+      compactInstruction: "HC en pasos 5 y 13",
       actionLabel: "Sumar HC en 1",
       quantizeToBar1: true,
       supportsUndo: true,
       highlightTrack: "HC",
+      resolveHighlight: (ctx) => trackStepsHighlight(ctx, "HC", [4, 12]),
       isFulfilled: (p, base) =>
         countActiveDrum(p, "HC") + countActiveDrum(p, "SD") > base.hcCount,
       execute: (_p, h) => {
@@ -819,12 +1135,15 @@ export function buildLiveSuggestions(
       contextual.push({
         id: "syncopated_toms",
         label: "Toms sincopados",
-        instruction: `Añade percusión tribal en los huecos de tu bombo: coloca TOM en los pasos ${displaySteps}.`,
+        shortTitle: "TOMS",
+        category: "groove",
+        instruction: `Añade percusión tribal en los huecos de tu bombo: elige TOM y activa los pasos ${displaySteps}.`,
         compactInstruction: `TOM en huecos ${displaySteps}`,
         actionLabel: "Sumar TOM en 1",
         quantizeToBar1: true,
         supportsUndo: true,
         highlightTrack: "TOM",
+        resolveHighlight: (ctx) => trackStepsHighlight(ctx, "TOM", pocketSteps),
         isFulfilled: (p, base) => countActiveDrum(p, "TOM") > base.tomCount,
         execute: (_p, h) => {
           setDrumHits(
@@ -846,6 +1165,8 @@ export function buildLiveSuggestions(
   contextual.push({
     id: "tr8s_snare_roll",
     label: "Redoble SD 2X/3X",
+    shortTitle: "REDOBLE",
+    category: "groove",
     instruction:
       "Mete un redoble estilo TR-8S al cierre del compás: SNARE con sub-steps 2X/3X en los pasos 15 y 16.",
     compactInstruction: "Redoble SD en pasos 15 y 16",
@@ -875,6 +1196,8 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "filter_open",
       label: "Abrir CUTOFF",
+      shortTitle: "CUTOFF ↑",
+      category: "tension",
       instruction: `Levanta energía progresivamente: sube (+) CUTOFF hacia ~${Math.round(openTarget * 100)}% para despertar el 303.`,
       compactInstruction: `CUTOFF ↑+ ~${Math.round(openTarget * 100)}%`,
       actionLabel: "Abrir filtro",
@@ -895,6 +1218,8 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "filter_close",
       label: "Cerrar CUTOFF",
+      shortTitle: "CUTOFF ↓",
+      category: "tension",
       instruction:
         "Baja (-) CUTOFF hacia ~20% para volver a un pulso oscuro y tenso antes de la próxima subida.",
       compactInstruction: "CUTOFF ↓- ~20%",
@@ -918,6 +1243,8 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "reso_bite",
       label: "Squelch RESO",
+      shortTitle: "RESO ↑",
+      category: "tension",
       instruction:
         "Sube (+) RESO hacia ~84% para sacar el filo líquido clásico del 303 sobre los acentos.",
       compactInstruction: "RESO ↑+ ~84%",
@@ -941,6 +1268,8 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "fx_delay_space",
       label: "Eco 16d DELAY",
+      shortTitle: "DELAY 16d",
+      category: "fx",
       instruction:
         "Sube (+) DELAY hacia ~32% para multiplicar el groove con rebotes sincronizados (16d).",
       compactInstruction: "DELAY ↑+ ~32%",
@@ -958,6 +1287,8 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "overdrive_grit",
       label: "Overdrive 303",
+      shortTitle: "DRIVE",
+      category: "fx",
       instruction:
         "Agrega suciedad de club: activa Overdrive en BASS para darle mordida cruda al 303.",
       compactInstruction: "Activa Overdrive en BASS",
@@ -977,6 +1308,8 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "sidechain_pump",
       label: "Bombeo Sidechain",
+      shortTitle: "PUMP",
+      category: "fx",
       instruction:
         "Haz respirar la mezcla: sube Sidechain (~42%) para que el 303 bombee alrededor del bombo.",
       compactInstruction: "Activar bombeo Sidechain",
@@ -994,12 +1327,16 @@ export function buildLiveSuggestions(
     contextual.push({
       id: "house_shuffle",
       label: "Swing / Shuffle",
+      shortTitle: "SWING",
+      category: "groove",
       instruction:
-        "Tu tempo pide groove humano: sube SHUFFLE a +18% para darle swing estilo House/Electro.",
-      compactInstruction: "Subir SHUFFLE +18%",
+        "Tu tempo pide groove humano: pulsa SHIFT + tecla 3 (SHUFFLE) y sube a +18% estilo House/Electro.",
+      compactInstruction: "SHIFT + tecla 3 (SHUFFLE +18%)",
       actionLabel: "Swing +18%",
       quantizeToBar1: false,
       supportsUndo: true,
+      resolveHighlight: (ctx) =>
+        shiftStepComboHighlight(ctx.shiftHeld, 2, "SHUFFLE", "ajustar swing"),
       isFulfilled: (p, base) => Math.abs(p.shuffle - base.shuffle) >= 0.08,
       execute: (_p, h) => {
         h.sendCommand({ type: "set_shuffle", shuffle: 0.18 });
@@ -1007,17 +1344,32 @@ export function buildLiveSuggestions(
     });
   }
 
-  // Elektron Control-All style snap-back wash
+  // Elektron Control-All style snap-back wash (step-by-step REVERB -> RESO -> DELAY)
+  const washRevGoal: LiveKnobGoal = { knob: "reverb", target: 0.62, rangeMin: 0.52, rangeMax: 0.85 };
+  const washResoGoal: LiveKnobGoal = { knob: "resonance", target: 0.88, rangeMin: 0.8, rangeMax: 0.96 };
+  const washDlyGoal: LiveKnobGoal = { knob: "delay", target: 0.44, rangeMin: 0.34, rangeMax: 0.65 };
   contextual.push({
     id: "snapback_wash",
     label: "Tensión extrema (Snap-back)",
+    shortTitle: "OLA FX",
+    category: "fx",
     instruction:
-      "Truco Elektron: dispara una ola de REVERB + RESO + DELAY por 2 compases y pulsa ↩ para volver de golpe al patrón limpio.",
-    compactInstruction: "Ola FX + RESO (vuelve con ↩)",
+      "Truco Elektron: sube (+) REVERB, RESO y DELAY por 2 compases y pulsa ↩ para volver de golpe al patrón limpio.",
+    compactInstruction: "REVERB ↑ · RESO ↑ · DELAY ↑ (vuelve con ↩)",
     actionLabel: "Ola tensión",
     quantizeToBar1: false,
     supportsUndo: true,
-    isFulfilled: (p, base) => p.fx.reverb_level >= Math.max(0.55, base.reverb + 0.2),
+    resolveHighlight: (ctx) => {
+      if (ctx.pattern.fx.reverb_level < 0.52) {
+        return { shift: false, track: null, steps: [], knobGoal: washRevGoal, microCue: "1/3 · Sube (+) REVERB hacia ~62%" };
+      }
+      if (ctx.pattern.bass.resonance < 0.8) {
+        return { shift: false, track: null, steps: [], knobGoal: washResoGoal, microCue: "2/3 · Sube (+) RESO hacia ~88%" };
+      }
+      return { shift: false, track: null, steps: [], knobGoal: washDlyGoal, microCue: "3/3 · Sube (+) DELAY hacia ~44%" };
+    },
+    isFulfilled: (p) =>
+      p.fx.reverb_level >= 0.52 && p.bass.resonance >= 0.8 && p.fx.delay_level >= 0.34,
     execute: (p, h) => {
       h.updateBass({ resonance: Math.max(p.bass.resonance, 0.88), cutoff: Math.max(p.bass.cutoff, 0.56) });
       h.updateFx({ reverb_level: 0.62, delay_level: 0.44, delay_feedback: 0.6 });
@@ -1027,11 +1379,15 @@ export function buildLiveSuggestions(
   contextual.push({
     id: "trigger_fill",
     label: "Fill nativo",
+    shortTitle: "FILL",
+    category: "groove",
     instruction:
-      "Cierra la frase con un redoble rápido usando FILL (SHIFT + F#).",
-    compactInstruction: "Dispara FILL al final del compás",
+      "Cierra la frase con un redoble rápido: pulsa SHIFT + tecla 7 (F# · FILL TRG).",
+    compactInstruction: "SHIFT + tecla 7 (FILL TRG)",
     actionLabel: "Disparar FILL",
     quantizeToBar1: false,
+    resolveHighlight: (ctx) =>
+      shiftStepComboHighlight(ctx.shiftHeld, 6, "FILL TRG", "disparar redoble"),
     isFulfilled: () => false,
     execute: (_p, h) => {
       h.sendCommand({ type: "trigger_fill" });

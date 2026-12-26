@@ -1602,7 +1602,28 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
+}
+
+.t8-key-num {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  color: rgba(206, 214, 226, 0.56);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  transition: color 90ms ease, text-shadow 90ms ease;
+}
+
+.t8-key-num.is-downbeat {
+  color: rgba(255, 166, 98, 0.86);
+}
+
+.t8-key-num.is-playhead {
+  color: #ffffff;
+  text-shadow: 0 0 6px rgba(255, 152, 62, 0.9);
 }
 
 .t8-silicone-key {
@@ -4739,7 +4760,8 @@ html.t8-compact-landscape .t8-hiw-hud-exit {
   display: none;
 }
 
-.t8-top-status-left:has(.t8-live-hud) {
+.t8-top-status-left:has(.t8-live-hud),
+.t8-top-status-left:has(.t8-live-orbs-deck) {
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -4750,19 +4772,272 @@ html.t8-compact-landscape .t8-hiw-hud-exit {
   color: #6ee7b7;
 }
 
-.t8-live-hud {
+/* ================================================================
+   LIVE SESSION HELPER — ORBITAL JAM BUBBLES (OPCIÓN 1)
+   ================================================================ */
+.t8-live-orbs-deck {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 10px;
+  gap: 14px;
   width: 100%;
-  min-height: 42px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(52, 211, 153, 0.36);
-  background: rgba(12, 18, 20, 0.94);
-  font-size: 14px;
+  padding: 6px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: radial-gradient(
+      circle at 18% 50%,
+      rgba(56, 232, 255, 0.09),
+      transparent 55%
+    ),
+    rgba(11, 14, 19, 0.92);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38);
   transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.t8-live-orbs-deck.is-armed {
+  border-color: rgba(251, 191, 36, 0.72);
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.22);
+}
+
+.t8-live-orbs-deck.is-feedback {
+  border-color: rgba(52, 211, 153, 0.78);
+  box-shadow: 0 0 18px rgba(52, 211, 153, 0.22);
+}
+
+.t8-live-orbs-cluster {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 0 0 auto;
+}
+
+.t8-orb {
+  position: relative;
+  border-radius: 50%;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px;
+  cursor: pointer;
+  color: #f1f5f9;
+  font-family: var(--font-mono);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: radial-gradient(
+    circle at 35% 28%,
+    rgba(255, 255, 255, 0.13),
+    rgba(15, 19, 26, 0.96) 72%
+  );
+  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  flex-shrink: 0;
+}
+
+.t8-orb:hover,
+.t8-orb:focus-visible {
+  transform: translateY(-2px) scale(1.05);
+  outline: none;
+}
+
+.t8-orb.is-primary {
+  width: 68px;
+  height: 68px;
+  border-color: rgba(56, 232, 255, 0.45);
+  box-shadow: 0 0 18px rgba(56, 232, 255, 0.2);
+}
+
+.t8-live-orbs-deck.is-playing .t8-orb.is-primary {
+  animation: t8-orb-pulse var(--orb-beat-ms, 460ms) ease-in-out infinite;
+}
+
+.t8-orb.is-satellite {
+  width: 50px;
+  height: 50px;
+  opacity: 0.86;
+}
+
+.t8-orb.is-satellite:hover,
+.t8-orb.is-satellite:focus-visible {
+  opacity: 1;
+}
+
+.t8-orb.is-cat-drop {
+  --orb-accent: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.52);
+  box-shadow: 0 0 16px rgba(251, 191, 36, 0.24);
+}
+
+.t8-orb.is-cat-tension {
+  --orb-accent: #38e8ff;
+  border-color: rgba(56, 232, 255, 0.5);
+  box-shadow: 0 0 16px rgba(56, 232, 255, 0.22);
+}
+
+.t8-orb.is-cat-groove {
+  --orb-accent: #34d399;
+  border-color: rgba(52, 211, 153, 0.5);
+  box-shadow: 0 0 16px rgba(52, 211, 153, 0.22);
+}
+
+.t8-orb.is-cat-bass {
+  --orb-accent: #c084fc;
+  border-color: rgba(192, 132, 252, 0.54);
+  box-shadow: 0 0 16px rgba(192, 132, 252, 0.24);
+}
+
+.t8-orb.is-cat-fx {
+  --orb-accent: #60a5fa;
+  border-color: rgba(96, 165, 250, 0.52);
+  box-shadow: 0 0 16px rgba(96, 165, 250, 0.22);
+}
+
+.t8-orb.is-primary.is-armed {
+  --orb-accent: #fbbf24;
+  border-color: #fbbf24;
+  box-shadow: 0 0 24px rgba(251, 191, 36, 0.52);
+}
+
+.t8-orb-ring {
+  position: absolute;
+  inset: -2px;
+  width: calc(100% + 4px);
+  height: calc(100% + 4px);
+  transform: rotate(-90deg);
+  pointer-events: none;
+}
+
+.t8-orb-ring-bg {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 2.6;
+}
+
+.t8-orb-ring-fill {
+  fill: none;
+  stroke: var(--orb-accent, #38e8ff);
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 140ms linear, stroke 160ms ease;
+}
+
+.t8-orb-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--orb-accent, #38e8ff);
+  line-height: 1;
+}
+
+.t8-orb-title {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.05;
+  text-align: center;
+  max-width: 92%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.t8-orb.is-satellite .t8-orb-title {
+  font-size: 7.5px;
+  color: #cbd5e1;
+}
+
+.t8-orb-meta {
+  font-size: 8.5px;
+  font-weight: 700;
+  color: rgba(226, 232, 240, 0.72);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.t8-live-orbs-detail {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.t8-live-orbs-caption {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #f1f5f9;
+  white-space: normal;
+}
+
+.t8-live-orbs-hint {
+  font-size: 11px;
+  color: #93a1b5;
+  line-height: 1.25;
+}
+
+.t8-live-orbs-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.t8-orb-tool-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(18, 22, 29, 0.95);
+  color: #dbe4ef;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.t8-orb-tool-btn:hover {
+  border-color: #38e8ff;
+  color: #38e8ff;
+  transform: scale(1.06);
+}
+
+.t8-orb-tool-btn.is-undo {
+  border-color: rgba(251, 191, 36, 0.55);
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.12);
+}
+
+@keyframes t8-orb-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  25% {
+    transform: scale(1.045);
+  }
+}
+
+html.t8-compact-landscape .t8-live-orbs-deck {
+  padding: 3px 8px;
+  gap: 8px;
+}
+
+html.t8-compact-landscape .t8-orb.is-primary {
+  width: 52px;
+  height: 52px;
+}
+
+html.t8-compact-landscape .t8-orb.is-satellite {
+  width: 40px;
+  height: 40px;
+}
+
+html.t8-compact-landscape .t8-live-orbs-caption {
+  font-size: 11px;
+}
+
+html.t8-compact-landscape .t8-live-orbs-hint {
+  display: none;
 }
 
 .t8-live-hud.is-armed {

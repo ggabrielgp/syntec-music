@@ -454,6 +454,8 @@ export default function App() {
     patternIndex: bank.active_pattern,
     playing: telemetry.playing,
     currentStep: telemetry.current_step,
+    selectedTrack,
+    shiftHeld,
     settings,
     sendCommand,
     replacePattern,
@@ -469,7 +471,8 @@ export default function App() {
 
   const tutTrack = (track: SelectedTrack) =>
     tutorial.isTarget({ track }) || liveHelper.isHighlightedTrack(track);
-  const tutStep = (step: number) => tutorial.isTarget({ step });
+  const tutStep = (step: number) =>
+    tutorial.isTarget({ step }) || liveHelper.isHighlightedStep(step);
   const tutKnob = (knob: TutorialKnobId) =>
     tutorial.isTarget({ knob }) || liveHelper.isHighlightedKnob(knob);
   const tutKnobGoal = (knob: TutorialKnobId) => {
@@ -1784,6 +1787,7 @@ export default function App() {
               settings={settings}
               compact={compactLandscape}
               playing={telemetry.playing}
+              bpm={activePattern.bpm}
               currentStep={telemetry.current_step}
               lastStep={activePattern.last_step}
             />
@@ -2022,6 +2026,7 @@ export default function App() {
                         className={`t8-rubber-btn ${shiftHeld ? "is-lit-orange" : ""}`}
                         onClick={() => setShiftHeld((s) => !s)}
                         title="SHIFT: funciones secundarias, FILL, RANDOM, CLEAR, MUTE"
+                        {...tutAttr(liveHelper.isHighlightedShift)}
                         {...hwAttr("shift")}
                       >
                         <span className="t8-btn-led" />
@@ -2776,6 +2781,14 @@ export default function App() {
 
                   return (
                     <div key={localIdx} className="t8-key-slot">
+                      <span
+                        className={`t8-key-num ${localIdx % 4 === 0 ? "is-downbeat" : ""} ${
+                          isPlayhead ? "is-playhead" : ""
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {stepIdx + 1}
+                      </span>
                       <button
                         data-step-local={localIdx}
                         className={[
