@@ -1,4 +1,5 @@
 pub mod bass303;
+pub mod dj_fx;
 pub mod drums;
 pub mod export;
 pub mod fx;
@@ -6,6 +7,7 @@ pub mod params;
 pub mod sequencer;
 
 pub use bass303::{Bass303, BassOutput};
+pub use dj_fx::MasterDjStage;
 pub use drums::{DrumBusOutput, DrumKit};
 pub use export::{export_pattern_to_wav, export_pattern_to_wav_bytes};
 pub use fx::{FxBus, FxInput, FxOutput};
@@ -180,6 +182,8 @@ pub struct SynthEngine {
     mix_in_pos: usize,
     mix_in_looping: bool,
     mix_in_playing: bool,
+    // Engine-level Master DJ performance state (persists across pattern switches & reloads)
+    master_dj: MasterDjParams,
     // Telemetry
     peak_l: f32,
     peak_r: f32,
@@ -216,6 +220,7 @@ impl SynthEngine {
             mix_in_pos: 0,
             mix_in_looping: true,
             mix_in_playing: false,
+            master_dj: MasterDjParams::default(),
             peak_l: 0.0,
             peak_r: 0.0,
             sidechain_gain: 1.0,
@@ -227,6 +232,10 @@ impl SynthEngine {
 
     pub fn sample_rate(&self) -> f32 {
         self.sample_rate
+    }
+
+    pub fn master_dj_params(&self) -> MasterDjParams {
+        self.master_dj
     }
 
     pub fn active_pattern(&self) -> &Pattern {
@@ -492,6 +501,25 @@ impl SynthEngine {
                 self.mix_in_pos = 0;
                 self.mix_in_playing = false;
             }
+            EngineCommand::SetMasterDjParams { params } => {
+                self.master_dj = params;
+                if !self.playing {
+                    self.fx_bus.snap_dj_params(&self.master_dj);
+                }
+            }
+            EngineCommand::SetPunchInFx { fx } => {
+                self.master_dj.punch_in = fx;
+            }
+            EngineCommand::TriggerReleaseFx { fx } => {
+                let bpm = self.rhythm_pattern().bpm;
+                self.fx_bus.trigger_release_fx(fx, bpm);
+            }
+            EngineCommand::ResetMasterDj => {
+                self.master_dj = MasterDjParams::default();
+                if !self.playing {
+                    self.fx_bus.snap_dj_params(&self.master_dj);
+                }
+            }
         }
     }
 
@@ -603,7 +631,7 @@ impl SynthEngine {
 
         let sc_key = drum_out.env_for(fx.sidechain_source);
 
-        let fx_out = self.fx_bus.process_frame(
+        let fx_out = self.fx_bus.process_frame_with_dj(
             FxInput {
                 drums_l: drum_out.dry_l,
                 drums_r: drum_out.dry_r,
@@ -619,6 +647,7 @@ impl SynthEngine {
                 drum_r: drum_out.track_r,
             },
             &fx,
+            &self.master_dj,
             bpm,
         );
 
@@ -657,6 +686,8 @@ impl SynthEngine {
             band_low: self.band_low,
             band_mid: self.band_mid,
             band_high: self.band_high,
+            punch_in_active: self.fx_bus.is_punch_in_active(),
+            release_fx_active: self.fx_bus.is_release_fx_active(),
         }
     }
 }
@@ -1454,5 +1485,128 @@ mod tests {
         assert!(max_low > 0.05, "expected non-trivial low-band energy, got {max_low}");
         assert!(max_mid > 0.01, "expected non-trivial mid-band energy, got {max_mid}");
         assert!(max_high > 0.005, "expected non-trivial high-band energy, got {max_high}");
+    }
+
+    #[test]
+    fn master_dj_params_survive_pattern_switches_fill_and_reload() {
+        let mut engine = SynthEngine::new(48_000.0);
+        let dj_cmd: EngineCommand = serde_json::from_str(
+            r#"{"type":"set_master_dj_params","params":{"iso_low":0.0,"iso_mid":1.0,"iso_high":1.3,"kill_low":true,"kill_mid":false,"kill_high":false,"filter":0.45,"filter_resonance":0.4,"punch_in":"off","release_fx":"echo_out"}}"#,
+        )
+        .expect("deserialize set_master_dj_params");
+        engine.apply_command(dj_cmd);
+
+        engine.apply_command(EngineCommand::SelectPattern { index: 1 });
+        engine.apply_command(EngineCommand::TriggerFill);
+        engine.apply_command(EngineCommand::ReloadPattern {
+            scope: PatternScope::All,
+        });
+
+        let dj = engine.master_dj_params();
+        assert!(dj.kill_low, "kill_low must survive pattern switch, fill, and reload");
+        assert!((dj.filter - 0.45).abs() < 1e-5);
+        assert_eq!(dj.release_fx, ReleaseFx::EchoOut);
+
+        let reset_cmd: EngineCommand =
+            serde_json::from_str(r#"{"type":"reset_master_dj"}"#).expect("deserialize reset_master_dj");
+        engine.apply_command(reset_cmd);
+        assert_eq!(engine.master_dj_params(), MasterDjParams::default());
+    }
+
+    #[test]
+    fn master_dj_isolator_kills_and_bipolar_filter_shape_output_cleanly() {
+        let mut dry_engine = SynthEngine::new(48_000.0);
+        let mut kill_low_engine = SynthEngine::new(48_000.0);
+        let mut lpf_engine = SynthEngine::new(48_000.0);
+
+        for eng in [&mut dry_engine, &mut kill_low_engine, &mut lpf_engine] {
+            eng.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        }
+
+        kill_low_engine.apply_command(EngineCommand::SetMasterDjParams {
+            params: MasterDjParams {
+                kill_low: true,
+                ..MasterDjParams::default()
+            },
+        });
+        lpf_engine.apply_command(EngineCommand::SetMasterDjParams {
+            params: MasterDjParams {
+                filter: -0.9,
+                filter_resonance: 0.2,
+                ..MasterDjParams::default()
+            },
+        });
+
+        for eng in [&mut dry_engine, &mut kill_low_engine, &mut lpf_engine] {
+            eng.apply_command(EngineCommand::SetPlaying { playing: true });
+        }
+
+        let mut dry_low_sum = 0.0_f64;
+        let mut kill_low_sum = 0.0_f64;
+        let mut dry_high_sum = 0.0_f64;
+        let mut lpf_high_sum = 0.0_f64;
+        for _ in 0..48_000 {
+            let _ = dry_engine.process_frame();
+            let _ = kill_low_engine.process_frame();
+            let _ = lpf_engine.process_frame();
+            dry_low_sum += dry_engine.telemetry().band_low as f64;
+            kill_low_sum += kill_low_engine.telemetry().band_low as f64;
+            dry_high_sum += dry_engine.telemetry().band_high as f64;
+            lpf_high_sum += lpf_engine.telemetry().band_high as f64;
+        }
+
+        assert!(
+            kill_low_sum < dry_low_sum * 0.25,
+            "kill_low must strongly attenuate low band (dry={dry_low_sum}, killed={kill_low_sum})"
+        );
+        assert!(
+            lpf_high_sum < dry_high_sum * 0.2,
+            "bipolar LPF at -0.9 must strongly attenuate high band (dry={dry_high_sum}, lpf={lpf_high_sum})"
+        );
+    }
+
+    #[test]
+    fn master_dj_punch_in_and_release_fx_produce_finite_non_silent_processing() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 128.0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        // Warm up ring buffer with 1 beat of audio
+        for _ in 0..24_000 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+        }
+
+        for fx in [
+            PunchInFx::BeatRepeatQuarter,
+            PunchInFx::BeatRepeatEighth,
+            PunchInFx::BeatRepeatSixteenth,
+            PunchInFx::TapeStop,
+            PunchInFx::FilterRoll,
+            PunchInFx::NoiseRiser,
+        ] {
+            engine.apply_command(EngineCommand::SetPunchInFx { fx });
+            let mut energy = 0.0_f32;
+            for _ in 0..4_800 {
+                let (l, r) = engine.process_frame();
+                assert!(l.is_finite() && r.is_finite(), "NaN/Inf in punch-in {fx:?}");
+                energy += l.abs() + r.abs();
+            }
+            assert!(energy > 1.0, "punch-in {fx:?} unexpectedly silent");
+        }
+
+        // Release into EchoOut and Backspin
+        for rel in [ReleaseFx::EchoOut, ReleaseFx::Backspin] {
+            engine.apply_command(EngineCommand::SetPunchInFx { fx: PunchInFx::Off });
+            engine.apply_command(EngineCommand::TriggerReleaseFx { fx: rel });
+            assert!(engine.telemetry().release_fx_active);
+            let mut energy = 0.0_f32;
+            for _ in 0..12_000 {
+                let (l, r) = engine.process_frame();
+                assert!(l.is_finite() && r.is_finite(), "NaN/Inf in release {rel:?}");
+                energy += l.abs() + r.abs();
+            }
+            assert!(energy > 0.5, "release fx {rel:?} unexpectedly silent");
+        }
     }
 }

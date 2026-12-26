@@ -29,6 +29,8 @@ pub struct AtomicTelemetry {
     band_low_bits: AtomicU32,
     band_mid_bits: AtomicU32,
     band_high_bits: AtomicU32,
+    punch_in_active: AtomicBool,
+    release_fx_active: AtomicBool,
 }
 
 impl AtomicTelemetry {
@@ -65,6 +67,10 @@ impl AtomicTelemetry {
             .store(snap.band_mid.to_bits(), Ordering::Relaxed);
         self.band_high_bits
             .store(snap.band_high.to_bits(), Ordering::Relaxed);
+        self.punch_in_active
+            .store(snap.punch_in_active, Ordering::Relaxed);
+        self.release_fx_active
+            .store(snap.release_fx_active, Ordering::Relaxed);
     }
 
     pub fn load(&self) -> TelemetrySnapshot {
@@ -89,6 +95,8 @@ impl AtomicTelemetry {
             band_low: f32::from_bits(self.band_low_bits.load(Ordering::Relaxed)),
             band_mid: f32::from_bits(self.band_mid_bits.load(Ordering::Relaxed)),
             band_high: f32::from_bits(self.band_high_bits.load(Ordering::Relaxed)),
+            punch_in_active: self.punch_in_active.load(Ordering::Relaxed),
+            release_fx_active: self.release_fx_active.load(Ordering::Relaxed),
         }
     }
 }

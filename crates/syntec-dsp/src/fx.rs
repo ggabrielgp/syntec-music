@@ -1,4 +1,5 @@
-use crate::params::FxParams;
+use crate::dj_fx::{Lr4Section, MasterDjStage};
+use crate::params::{FxParams, MasterDjParams, ReleaseFx};
 
 /// Inputs to the master and send FX bus for a single frame.
 #[derive(Debug, Clone, Copy, Default)]
@@ -151,11 +152,11 @@ pub struct FxBus {
     combs_r: [CombFilter; 4],
     allpasses_l: [AllpassFilter; 2],
     allpasses_r: [AllpassFilter; 2],
-    // 3-band output energy analyzer (one-pole crossovers at 250 Hz & 2.5 kHz)
-    meter_lp_low: f32,
-    meter_lp_mid: f32,
-    meter_coeff_low: f32,
-    meter_coeff_mid: f32,
+    // 3-band LR4 (24 dB/oct) output energy analyzer (Low <250 Hz, Mid, High >2.5 kHz)
+    meter_low: Lr4Section,
+    meter_mid: Lr4Section,
+    // Engine-level Master DJ Stage (Isolator, bipolar HPF/LPF, Punch-in & Release FX)
+    dj_stage: MasterDjStage,
 }
 
 impl FxBus {
@@ -168,8 +169,6 @@ impl FxBus {
         let comb_lens_r = [1116 + 23, 1188 + 23, 1277 + 23, 1356 + 23];
         let ap_lens_l = [556, 441];
         let ap_lens_r = [556 + 23, 441 + 23];
-        let meter_coeff_low = 1.0 - (-2.0 * std::f32::consts::PI * 250.0 / sr).exp();
-        let meter_coeff_mid = 1.0 - (-2.0 * std::f32::consts::PI * 2_500.0 / sr).exp();
 
         Self {
             sample_rate: sr,
@@ -186,10 +185,9 @@ impl FxBus {
             combs_r: comb_lens_r.map(|n| CombFilter::new((n as f32 * scale).round() as usize)),
             allpasses_l: ap_lens_l.map(|n| AllpassFilter::new((n as f32 * scale).round() as usize)),
             allpasses_r: ap_lens_r.map(|n| AllpassFilter::new((n as f32 * scale).round() as usize)),
-            meter_lp_low: 0.0,
-            meter_lp_mid: 0.0,
-            meter_coeff_low,
-            meter_coeff_mid,
+            meter_low: Lr4Section::default(),
+            meter_mid: Lr4Section::default(),
+            dj_stage: MasterDjStage::new(sr),
         }
     }
 
@@ -207,8 +205,25 @@ impl FxBus {
         for c in &mut self.combs_r { c.reset(); }
         for a in &mut self.allpasses_l { a.reset(); }
         for a in &mut self.allpasses_r { a.reset(); }
-        self.meter_lp_low = 0.0;
-        self.meter_lp_mid = 0.0;
+        self.meter_low.reset();
+        self.meter_mid.reset();
+        self.dj_stage.reset();
+    }
+
+    pub fn trigger_release_fx(&mut self, fx: ReleaseFx, bpm: f32) {
+        self.dj_stage.trigger_release(fx, bpm);
+    }
+
+    pub fn snap_dj_params(&mut self, params: &MasterDjParams) {
+        self.dj_stage.snap_to(params);
+    }
+
+    pub fn is_punch_in_active(&self) -> bool {
+        self.dj_stage.is_punch_in_active()
+    }
+
+    pub fn is_release_fx_active(&self) -> bool {
+        self.dj_stage.is_release_fx_active()
     }
 
     #[inline]
@@ -223,6 +238,16 @@ impl FxBus {
     }
 
     pub fn process_frame(&mut self, input: FxInput, fx: &FxParams, bpm: f32) -> FxOutput {
+        self.process_frame_with_dj(input, fx, &MasterDjParams::default(), bpm)
+    }
+
+    pub fn process_frame_with_dj(
+        &mut self,
+        input: FxInput,
+        fx: &FxParams,
+        dj: &MasterDjParams,
+        bpm: f32,
+    ) -> FxOutput {
         // 1. Sidechain envelope follower keyed from selected rhythm source (`SŹSr`)
         // Two-phase SC 1–100 curve: 0.0..=0.5 ramps depth 0..1; 0.5..=1.0 holds depth=1 & extends sustain/hold.
         let (sc_eff_depth, sc_sustain) = sidechain_curve(fx.sidechain_depth);
@@ -353,18 +378,24 @@ impl FxBus {
         let rev_out_l = apply_sdg(rev_l * rev_mix * 0.45, self.sc_env, fx.sidechain_dg_fx);
         let rev_out_r = apply_sdg(rev_r * rev_mix * 0.45, self.sc_env, fx.sidechain_dg_fx);
 
-        // 5. Master volume + soft headroom limiter
+        // 5. Master DJ Stage (Isolator, bipolar HPF/LPF, Punch-in & Release FX) + limiter
+        let (dj_l, dj_r) = self.dj_stage.process_frame(
+            dry_l + dly_out_l + rev_out_l,
+            dry_r + dly_out_r + rev_out_r,
+            dj,
+            bpm,
+        );
         let master = fx.master_volume.clamp(0.0, 1.5);
-        let left = ((dry_l + dly_out_l + rev_out_l) * master).tanh();
-        let right = ((dry_r + dly_out_r + rev_out_r) * master).tanh();
+        let left = (dj_l * master).tanh();
+        let right = (dj_r * master).tanh();
 
-        // 6. Lightweight 3-band energy split for live metering (Low <250 Hz, Mid, High >2.5 kHz)
+        // 6. 3-band LR4 (24 dB/oct) energy split for live DJ metering (Low <200 Hz, Mid, High >2.5 kHz)
         let mono = 0.5 * (left + right);
-        self.meter_lp_low += (mono - self.meter_lp_low) * self.meter_coeff_low;
-        self.meter_lp_mid += (mono - self.meter_lp_mid) * self.meter_coeff_mid;
-        let band_low = self.meter_lp_low.abs();
-        let band_mid = (self.meter_lp_mid - self.meter_lp_low).abs();
-        let band_high = (mono - self.meter_lp_mid).abs();
+        let (m_low, m_rest) = self.meter_low.split(mono, 200.0, self.sample_rate);
+        let (m_mid, m_high) = self.meter_mid.split(m_rest, 2_500.0, self.sample_rate);
+        let band_low = m_low.abs();
+        let band_mid = m_mid.abs();
+        let band_high = m_high.abs();
 
         FxOutput {
             left,

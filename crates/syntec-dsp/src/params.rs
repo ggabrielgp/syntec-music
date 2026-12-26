@@ -1053,6 +1053,86 @@ impl Default for PatternBank {
     }
 }
 
+/// Momentary Punch-in FX modes (hold = active, release = clean return or Release FX).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PunchInFx {
+    #[default]
+    Off,
+    BeatRepeatQuarter,
+    BeatRepeatEighth,
+    BeatRepeatSixteenth,
+    TapeStop,
+    FilterRoll,
+    NoiseRiser,
+}
+
+/// Transition Release FX triggered on Punch-in release or drop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseFx {
+    #[default]
+    Off,
+    EchoOut,
+    Backspin,
+}
+
+/// Engine-level Master DJ Stage parameters (persist across pattern switches, fills, and reloads).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct MasterDjParams {
+    /// Low band isolator gain (`0.0..=2.0`, unity `1.0`).
+    #[serde(default = "default_one")]
+    pub iso_low: f32,
+    /// Mid band isolator gain (`0.0..=2.0`, unity `1.0`).
+    #[serde(default = "default_one")]
+    pub iso_mid: f32,
+    /// High band isolator gain (`0.0..=2.0`, unity `1.0`).
+    #[serde(default = "default_one")]
+    pub iso_high: f32,
+    /// Instant Low band full kill switch.
+    #[serde(default)]
+    pub kill_low: bool,
+    /// Instant Mid band full kill switch.
+    #[serde(default)]
+    pub kill_mid: bool,
+    /// Instant High band full kill switch.
+    #[serde(default)]
+    pub kill_high: bool,
+    /// Master bipolar DJ filter (`-1.0` LPF <-> `0.0` bypass <-> `+1.0` HPF).
+    #[serde(default)]
+    pub filter: f32,
+    /// Master filter resonance (`0.0..=1.0`).
+    #[serde(default = "default_dj_reso")]
+    pub filter_resonance: f32,
+    /// Active momentary Punch-in FX.
+    #[serde(default)]
+    pub punch_in: PunchInFx,
+    /// Armed Release FX triggered when releasing a Punch-in FX (or via `TriggerReleaseFx`).
+    #[serde(default)]
+    pub release_fx: ReleaseFx,
+}
+
+fn default_dj_reso() -> f32 {
+    0.25
+}
+
+impl Default for MasterDjParams {
+    fn default() -> Self {
+        Self {
+            iso_low: 1.0,
+            iso_mid: 1.0,
+            iso_high: 1.0,
+            kill_low: false,
+            kill_mid: false,
+            kill_high: false,
+            filter: 0.0,
+            filter_resonance: 0.25,
+            punch_in: PunchInFx::Off,
+            release_fx: ReleaseFx::Off,
+        }
+    }
+}
+
 /// Commands pushed from UI/Tauri/WASM to the real-time audio engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1094,6 +1174,10 @@ pub enum EngineCommand {
     LoadMixIn { samples_l: Vec<f32>, samples_r: Vec<f32>, looping: bool },
     SetMixInPlaying { playing: bool },
     ClearMixIn,
+    SetMasterDjParams { params: MasterDjParams },
+    SetPunchInFx { fx: PunchInFx },
+    TriggerReleaseFx { fx: ReleaseFx },
+    ResetMasterDj,
 }
 
 fn default_phrase_step() -> u8 {
@@ -1133,6 +1217,12 @@ pub struct TelemetrySnapshot {
     /// Smoothed High-band (>2.5 kHz) output meter peak.
     #[serde(default)]
     pub band_high: f32,
+    /// True while a momentary Punch-in FX is active in Master DJ Stage.
+    #[serde(default)]
+    pub punch_in_active: bool,
+    /// True while a Release FX tail (EchoOut / Backspin) is sounding.
+    #[serde(default)]
+    pub release_fx_active: bool,
 }
 
 impl Default for TelemetrySnapshot {
@@ -1156,6 +1246,8 @@ impl Default for TelemetrySnapshot {
             band_low: 0.0,
             band_mid: 0.0,
             band_high: 0.0,
+            punch_in_active: false,
+            release_fx_active: false,
         }
     }
 }
