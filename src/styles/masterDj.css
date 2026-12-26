@@ -81,6 +81,26 @@
   box-shadow: 0 0 10px rgba(56, 232, 255, 0.28);
 }
 
+.dj-stage-badge.is-armed {
+  border-color: rgba(251, 191, 36, 0.85);
+  background: rgba(251, 191, 36, 0.22);
+  color: #fef08a;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.42);
+  animation: djPulse 0.85s ease-in-out infinite;
+}
+
+.dj-stage-badge.is-frozen {
+  border-color: rgba(96, 165, 250, 0.85);
+  background: rgba(59, 130, 246, 0.22);
+  color: #dbeafe;
+  box-shadow: 0 0 12px rgba(59, 130, 246, 0.4);
+}
+
+@keyframes djPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.72; transform: scale(0.985); }
+}
+
 .dj-stage-header-actions {
   display: flex;
   align-items: center;
@@ -496,6 +516,355 @@
   border-color: rgba(56, 232, 255, 0.85);
 }
 
+/* ================================================================
+   PHASE 2: SCENES A<->B, CONTROL ALL, DROP SNAPBACK, LOOPER
+   ================================================================ */
+
+.dj-phase2-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 1.65fr) minmax(215px, 1fr) minmax(175px, 0.82fr) minmax(220px, 1.05fr);
+  gap: 12px;
+}
+
+.dj-scene-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dj-slot-toggle {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.dj-mini-pill {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5e1;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+
+.dj-mini-pill:hover {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+.dj-mini-pill.is-active {
+  border-color: rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+}
+
+.dj-mini-pill.is-active-a {
+  border-color: rgba(255, 122, 28, 0.85);
+  background: rgba(255, 122, 28, 0.22);
+  color: #ffdfb8;
+}
+
+.dj-mini-pill.is-active-b {
+  border-color: rgba(56, 232, 255, 0.85);
+  background: rgba(56, 232, 255, 0.2);
+  color: #bff6ff;
+}
+
+.dj-scene-presets {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.dj-preset-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.045);
+  color: #d6dde8;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 6px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+
+.dj-preset-btn:hover {
+  border-color: rgba(56, 232, 255, 0.45);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.dj-preset-btn.is-active {
+  border-color: rgba(56, 232, 255, 0.82);
+  background: rgba(56, 232, 255, 0.18);
+  color: #c7f8ff;
+  box-shadow: 0 0 10px rgba(56, 232, 255, 0.24);
+}
+
+.dj-macro-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.dj-macro-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dj-macro-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.dj-macro-name {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #a3b1c4;
+}
+
+.dj-crossfader-block {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.dj-crossfader-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #7c8aa0;
+}
+
+.dj-crossfader-labels .is-focus-a {
+  color: #ffb070;
+}
+
+.dj-crossfader-labels .is-focus-b {
+  color: #8cf0ff;
+}
+
+.dj-crossfader {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 12px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 122, 28, 0.55) 0%, rgba(255, 255, 255, 0.14) 50%, rgba(56, 232, 255, 0.55) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.65);
+  outline: none;
+  cursor: pointer;
+}
+
+.dj-crossfader::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 22px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #f8fafc 0%, #cbd5e1 100%);
+  border: 1px solid #0f172a;
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.7),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.8),
+    inset 0 0 0 3px transparent;
+  cursor: ew-resize;
+}
+
+.dj-crossfader::-moz-range-thumb {
+  width: 24px;
+  height: 22px;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #f8fafc 0%, #cbd5e1 100%);
+  border: 1px solid #0f172a;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+  cursor: ew-resize;
+}
+
+/* Control All */
+.dj-safe-kick-badge {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.05);
+  color: #94a3b8;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.dj-safe-kick-badge.is-active {
+  border-color: rgba(34, 197, 94, 0.85);
+  background: rgba(34, 197, 94, 0.2);
+  color: #bbf7d0;
+  box-shadow: 0 0 12px rgba(34, 197, 94, 0.35);
+}
+
+.dj-ctrl-all-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dj-ctrl-all-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 6px;
+}
+
+.dj-ctrl-name {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #cbd5e1;
+}
+
+/* Drop Snapback */
+.dj-snapback-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dj-snap-btn {
+  appearance: none;
+  border-radius: 7px;
+  padding: 9px 10px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.dj-snap-btn.is-quantized {
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+  color: #fef08a;
+}
+
+.dj-snap-btn.is-quantized:hover {
+  background: rgba(251, 191, 36, 0.22);
+  border-color: rgba(251, 191, 36, 0.8);
+}
+
+.dj-snap-btn.is-quantized.is-armed {
+  border-color: #fef08a;
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.92), rgba(217, 119, 6, 0.95));
+  color: #1c1002;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.58);
+  animation: djPulse 0.8s ease-in-out infinite;
+}
+
+.dj-snap-btn.is-instant {
+  border: 1px solid rgba(255, 122, 28, 0.45);
+  background: rgba(255, 122, 28, 0.14);
+  color: #ffd7b3;
+}
+
+.dj-snap-btn.is-instant:hover {
+  background: rgba(255, 122, 28, 0.26);
+  border-color: rgba(255, 122, 28, 0.85);
+}
+
+/* Transition Looper */
+.dj-looper-freeze-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.dj-freeze-btn {
+  appearance: none;
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  background: rgba(59, 130, 246, 0.1);
+  color: #bfdbfe;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 7px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+
+.dj-freeze-btn:hover {
+  border-color: rgba(96, 165, 250, 0.72);
+  background: rgba(59, 130, 246, 0.2);
+}
+
+.dj-freeze-btn.is-active {
+  border-color: #dbeafe;
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.92), rgba(37, 99, 235, 0.95));
+  color: #eff6ff;
+  box-shadow: 0 0 16px rgba(59, 130, 246, 0.62);
+}
+
+.dj-looper-phase-track {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.dj-looper-phase-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #38bdf8, #818cf8);
+  transition: width 35ms linear;
+}
+
+.dj-looper-phase-fill.is-frozen {
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
+}
+
 @media (max-width: 1060px) {
   .dj-phrase-row {
     grid-template-columns: minmax(0, 1fr);
@@ -503,10 +872,26 @@
   .dj-controls-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .dj-phase2-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dj-card-scenes {
+    grid-column: span 2;
+  }
 }
 
 @media (max-width: 640px) {
-  .dj-controls-grid {
+  .dj-controls-grid,
+  .dj-phase2-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .dj-card-scenes {
+    grid-column: span 1;
+  }
+  .dj-scene-presets {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .dj-macro-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

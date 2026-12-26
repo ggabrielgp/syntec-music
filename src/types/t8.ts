@@ -221,6 +221,70 @@ export const DEFAULT_MASTER_DJ_PARAMS: MasterDjParams = {
   release_fx: "off",
 };
 
+export interface PerformanceScene {
+  bass_cutoff: number;
+  bass_resonance: number;
+  bass_env_mod: number;
+  bass_decay: number;
+  drum_decay: number;
+  drum_tune: number;
+  delay_send: number;
+  reverb_send: number;
+  overdrive_drive: number;
+  dj_filter: number;
+  iso_low: number;
+  iso_mid: number;
+  iso_high: number;
+}
+
+export const DEFAULT_PERFORMANCE_SCENE: PerformanceScene = {
+  bass_cutoff: 0,
+  bass_resonance: 0,
+  bass_env_mod: 0,
+  bass_decay: 0,
+  drum_decay: 0,
+  drum_tune: 0,
+  delay_send: 0,
+  reverb_send: 0,
+  overdrive_drive: 0,
+  dj_filter: 0,
+  iso_low: 0,
+  iso_mid: 0,
+  iso_high: 0,
+};
+
+export interface ControlAllParams {
+  decay: number;
+  tune: number;
+  filter: number;
+  drive: number;
+  send: number;
+  safe_kick: boolean;
+}
+
+export const DEFAULT_CONTROL_ALL_PARAMS: ControlAllParams = {
+  decay: 0,
+  tune: 0,
+  filter: 0,
+  drive: 0,
+  send: 0,
+  safe_kick: true,
+};
+
+export interface TransitionLooperParams {
+  frozen: boolean;
+  bars: 1 | 2;
+  mix: number;
+  filter: number;
+}
+
+export const DEFAULT_TRANSITION_LOOPER_PARAMS: TransitionLooperParams = {
+  frozen: false,
+  bars: 1,
+  mix: 1.0,
+  filter: 0.0,
+};
+
 export interface TelemetrySnapshot {
   playing: boolean;
   current_step: number;
@@ -242,6 +306,10 @@ export interface TelemetrySnapshot {
   band_high: number;
   punch_in_active: boolean;
   release_fx_active: boolean;
+  looper_frozen: boolean;
+  looper_phase: number;
+  snapback_armed: boolean;
+  crossfader: number;
 }
 
 export type EngineCommand =
@@ -285,7 +353,15 @@ export type EngineCommand =
   | { type: "set_master_dj_params"; params: MasterDjParams }
   | { type: "set_punch_in_fx"; fx: PunchInFx }
   | { type: "trigger_release_fx"; fx: ReleaseFx }
-  | { type: "reset_master_dj" };
+  | { type: "reset_master_dj" }
+  | { type: "set_scene_a"; scene: PerformanceScene }
+  | { type: "set_scene_b"; scene: PerformanceScene }
+  | { type: "set_crossfader"; position: number }
+  | { type: "set_control_all"; params: ControlAllParams }
+  | { type: "arm_drop_snapback"; quantized_to_bar: boolean; release_fx: ReleaseFx }
+  | { type: "cancel_drop_snapback" }
+  | { type: "set_transition_looper"; params: TransitionLooperParams }
+  | { type: "toggle_transition_freeze"; bars: number };
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 

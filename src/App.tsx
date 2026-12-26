@@ -94,6 +94,11 @@ export default function App() {
     activePattern,
     telemetry,
     masterDj,
+    sceneA,
+    sceneB,
+    crossfader,
+    controlAll,
+    looper,
     sampleRate,
     stepLoopLen,
     statusMessage,
@@ -111,6 +116,14 @@ export default function App() {
     setPunchInFx,
     triggerReleaseFx,
     resetMasterDj,
+    setSceneA,
+    setSceneB,
+    setCrossfader,
+    updateControlAll,
+    armDropSnapback,
+    cancelDropSnapback,
+    updateTransitionLooper,
+    toggleTransitionFreeze,
     isTauri,
   } = useT8Engine();
 
@@ -1937,10 +1950,23 @@ export default function App() {
         <MasterDjStagePanel
           masterDj={masterDj}
           telemetry={telemetry}
+          sceneA={sceneA}
+          sceneB={sceneB}
+          crossfader={crossfader}
+          controlAll={controlAll}
+          looper={looper}
           onUpdateMasterDj={updateMasterDj}
           onSetPunchInFx={setPunchInFx}
           onTriggerReleaseFx={triggerReleaseFx}
           onReset={resetMasterDj}
+          onSetSceneA={setSceneA}
+          onSetSceneB={setSceneB}
+          onSetCrossfader={setCrossfader}
+          onUpdateControlAll={updateControlAll}
+          onArmDropSnapback={armDropSnapback}
+          onCancelDropSnapback={cancelDropSnapback}
+          onUpdateTransitionLooper={updateTransitionLooper}
+          onToggleTransitionFreeze={toggleTransitionFreeze}
           onClose={() => setDjStageOpen(false)}
         />
       )}

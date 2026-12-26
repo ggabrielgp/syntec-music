@@ -1,20 +1,37 @@
 import { useEffect, useRef, useState } from "react";
-import { RotateCcw, X, Zap } from "lucide-react";
+import { RotateCcw, Shield, Snowflake, Target, X, Zap } from "lucide-react";
 import {
+  ControlAllParams,
+  DEFAULT_PERFORMANCE_SCENE,
   MasterDjParams,
+  PerformanceScene,
   PunchInFx,
   ReleaseFx,
   TelemetrySnapshot,
+  TransitionLooperParams,
 } from "../types/t8";
 import "../styles/masterDj.css";
 
 interface MasterDjStagePanelProps {
   masterDj: MasterDjParams;
   telemetry: TelemetrySnapshot;
+  sceneA: PerformanceScene;
+  sceneB: PerformanceScene;
+  crossfader: number;
+  controlAll: ControlAllParams;
+  looper: TransitionLooperParams;
   onUpdateMasterDj: (patch: Partial<MasterDjParams>) => void;
   onSetPunchInFx: (fx: PunchInFx) => void;
   onTriggerReleaseFx: (fx: ReleaseFx) => void;
   onReset: () => void;
+  onSetSceneA: (scene: PerformanceScene) => void;
+  onSetSceneB: (scene: PerformanceScene) => void;
+  onSetCrossfader: (position: number) => void;
+  onUpdateControlAll: (patch: Partial<ControlAllParams>) => void;
+  onArmDropSnapback: (quantizedToBar: boolean, releaseFx?: ReleaseFx) => void;
+  onCancelDropSnapback: () => void;
+  onUpdateTransitionLooper: (patch: Partial<TransitionLooperParams>) => void;
+  onToggleTransitionFreeze: (bars?: number) => void;
   onClose: () => void;
 }
 
@@ -33,6 +50,94 @@ const RELEASE_MODES: { id: ReleaseFx; label: string }[] = [
   { id: "backspin", label: "BACKSPIN" },
 ];
 
+interface ScenePreset {
+  id: string;
+  label: string;
+  scene: PerformanceScene;
+}
+
+const SCENE_PRESETS: ScenePreset[] = [
+  {
+    id: "clean",
+    label: "CLEAN",
+    scene: { ...DEFAULT_PERFORMANCE_SCENE },
+  },
+  {
+    id: "acid_wash",
+    label: "ACID WASH",
+    scene: {
+      ...DEFAULT_PERFORMANCE_SCENE,
+      bass_cutoff: 0.45,
+      bass_resonance: 0.35,
+      bass_env_mod: 0.3,
+      delay_send: 0.45,
+      reverb_send: 0.35,
+      overdrive_drive: 0.2,
+    },
+  },
+  {
+    id: "dub_tension",
+    label: "DUB TENSION",
+    scene: {
+      ...DEFAULT_PERFORMANCE_SCENE,
+      bass_cutoff: -0.35,
+      bass_decay: 0.35,
+      drum_decay: -0.2,
+      delay_send: 0.75,
+      reverb_send: 0.6,
+      dj_filter: 0.28,
+      iso_low: -0.45,
+    },
+  },
+  {
+    id: "peak_drive",
+    label: "PEAK DRIVE",
+    scene: {
+      ...DEFAULT_PERFORMANCE_SCENE,
+      bass_cutoff: 0.3,
+      bass_resonance: 0.25,
+      drum_decay: 0.15,
+      drum_tune: 0.12,
+      overdrive_drive: 0.65,
+      iso_low: 0.25,
+      iso_high: 0.25,
+    },
+  },
+  {
+    id: "breakdown",
+    label: "BREAKDOWN",
+    scene: {
+      ...DEFAULT_PERFORMANCE_SCENE,
+      bass_cutoff: -0.55,
+      drum_decay: -0.35,
+      reverb_send: 0.65,
+      delay_send: 0.4,
+      dj_filter: 0.55,
+      iso_low: -0.85,
+      iso_mid: 0.15,
+    },
+  },
+];
+
+const SCENE_MACRO_SLIDERS: { key: keyof PerformanceScene; label: string }[] = [
+  { key: "bass_cutoff", label: "CUTOFF" },
+  { key: "bass_resonance", label: "RESO" },
+  { key: "drum_decay", label: "D.DECAY" },
+  { key: "drum_tune", label: "D.TUNE" },
+  { key: "delay_send", label: "DELAY" },
+  { key: "reverb_send", label: "REVERB" },
+  { key: "overdrive_drive", label: "DRIVE" },
+  { key: "dj_filter", label: "FILTER" },
+];
+
+const CONTROL_ALL_SLIDERS: { key: "decay" | "tune" | "filter" | "drive" | "send"; label: string }[] = [
+  { key: "decay", label: "DECAY" },
+  { key: "tune", label: "TUNE" },
+  { key: "filter", label: "FILTER" },
+  { key: "drive", label: "DRIVE" },
+  { key: "send", label: "SEND" },
+];
+
 function meterPercent(value: number): number {
   return Math.max(0, Math.min(100, Math.round(value * 100)));
 }
@@ -43,16 +148,43 @@ function formatFilterReadout(filter: number): string {
   return filter < 0 ? `LPF ${pct}%` : `HPF ${pct}%`;
 }
 
+function formatSignedPct(value: number): string {
+  const pct = Math.round(value * 100);
+  if (pct === 0) return "0%";
+  return `${pct > 0 ? "+" : ""}${pct}%`;
+}
+
+function scenesEqual(a: PerformanceScene, b: PerformanceScene): boolean {
+  return (
+    Object.keys(DEFAULT_PERFORMANCE_SCENE) as (keyof PerformanceScene)[]
+  ).every((k) => Math.abs(a[k] - b[k]) < 0.005);
+}
+
 export function MasterDjStagePanel({
   masterDj,
   telemetry,
+  sceneA,
+  sceneB,
+  crossfader,
+  controlAll,
+  looper,
   onUpdateMasterDj,
   onSetPunchInFx,
   onTriggerReleaseFx,
   onReset,
+  onSetSceneA,
+  onSetSceneB,
+  onSetCrossfader,
+  onUpdateControlAll,
+  onArmDropSnapback,
+  onCancelDropSnapback,
+  onUpdateTransitionLooper,
+  onToggleTransitionFreeze,
   onClose,
 }: MasterDjStagePanelProps) {
   const [heldPad, setHeldPad] = useState<PunchInFx>("off");
+  const [editSlot, setEditSlot] = useState<"A" | "B">("B");
+  const [showSceneEditor, setShowSceneEditor] = useState<boolean>(false);
   const heldPadRef = useRef<PunchInFx>("off");
   const onSetPunchInFxRef = useRef(onSetPunchInFx);
   onSetPunchInFxRef.current = onSetPunchInFx;
@@ -127,6 +259,13 @@ export function MasterDjStagePanel({
 
   const activeReleaseLabel =
     RELEASE_MODES.find((m) => m.id === masterDj.release_fx)?.label ?? "OFF";
+  const editingScene = editSlot === "A" ? sceneA : sceneB;
+  const applyEditedScene = (next: PerformanceScene) => {
+    if (editSlot === "A") onSetSceneA(next);
+    else onSetSceneB(next);
+  };
+  const crossfaderPct = Math.round(crossfader * 100);
+  const looperPhasePct = Math.max(0, Math.min(100, Math.round((telemetry.looper_phase || 0) * 100)));
 
   return (
     <section className="dj-stage-panel" aria-label="Master DJ Stage">
@@ -143,6 +282,14 @@ export function MasterDjStagePanel({
           >
             {telemetry.release_fx_active ? "RELEASE TAIL" : "RELEASE IDLE"}
           </span>
+          {telemetry.snapback_armed && (
+            <span className="dj-stage-badge is-armed">DROP ARMED · BAR 1</span>
+          )}
+          {telemetry.looper_frozen && (
+            <span className="dj-stage-badge is-frozen">
+              LOOP FROZEN · {looper.bars}B
+            </span>
+          )}
         </div>
         <div className="dj-stage-header-actions">
           <button
@@ -238,7 +385,7 @@ export function MasterDjStagePanel({
         </div>
       </div>
 
-      {/* PERFORMANCE CONTROLS */}
+      {/* ROW 1: PHASE 1 MASTER DJ CONTROLS */}
       <div className="dj-controls-grid">
         {/* 3-Band Isolator */}
         <div className="dj-card">
@@ -390,6 +537,266 @@ export function MasterDjStagePanel({
           <p className="dj-hint">
             Selected mode auto-fires when you release a Punch-in pad.
           </p>
+        </div>
+      </div>
+
+      {/* ROW 2: PHASE 2 PERFORMANCE CONTROLS */}
+      <div className="dj-phase2-grid">
+        {/* Scenes A <-> B & Crossfader */}
+        <div className="dj-card dj-card-scenes">
+          <div className="dj-card-head">
+            <span className="dj-card-label">Scenes A ↔ B &amp; Crossfader</span>
+            <div className="dj-scene-head-actions">
+              <div className="dj-slot-toggle" role="group" aria-label="Scene edit slot">
+                <button
+                  type="button"
+                  aria-pressed={editSlot === "A"}
+                  className={`dj-mini-pill ${editSlot === "A" ? "is-active-a" : ""}`}
+                  onClick={() => setEditSlot("A")}
+                >
+                  SCENE A
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={editSlot === "B"}
+                  className={`dj-mini-pill ${editSlot === "B" ? "is-active-b" : ""}`}
+                  onClick={() => setEditSlot("B")}
+                >
+                  SCENE B
+                </button>
+              </div>
+              <button
+                type="button"
+                aria-expanded={showSceneEditor}
+                className={`dj-mini-pill ${showSceneEditor ? "is-active" : ""}`}
+                onClick={() => setShowSceneEditor((open) => !open)}
+              >
+                {showSceneEditor ? "HIDE MACROS" : "EDIT MACROS"}
+              </button>
+            </div>
+          </div>
+
+          <div className="dj-scene-presets" role="group" aria-label={`Scene ${editSlot} presets`}>
+            {SCENE_PRESETS.map((preset) => {
+              const isSelected = scenesEqual(editingScene, preset.scene);
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  className={`dj-preset-btn ${isSelected ? "is-active" : ""}`}
+                  onClick={() => applyEditedScene({ ...preset.scene })}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {showSceneEditor && (
+            <div className="dj-macro-grid">
+              {SCENE_MACRO_SLIDERS.map((macro) => (
+                <div className="dj-macro-cell" key={macro.key}>
+                  <div className="dj-macro-label-row">
+                    <span className="dj-macro-name">{macro.label}</span>
+                    <span className="dj-band-val">
+                      {formatSignedPct(editingScene[macro.key])}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-1}
+                    max={1}
+                    step={0.01}
+                    value={editingScene[macro.key]}
+                    aria-label={`Scene ${editSlot} ${macro.label}`}
+                    className="dj-slider is-bipolar"
+                    onChange={(e) =>
+                      applyEditedScene({
+                        ...editingScene,
+                        [macro.key]: Number(e.target.value),
+                      })
+                    }
+                    onDoubleClick={() =>
+                      applyEditedScene({ ...editingScene, [macro.key]: 0 })
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="dj-crossfader-block">
+            <div className="dj-crossfader-labels">
+              <span className={crossfader < 0.05 ? "is-focus-a" : ""}>SCENE A</span>
+              <span className="dj-card-readout">MORPH {crossfaderPct}%</span>
+              <span className={crossfader > 0.95 ? "is-focus-b" : ""}>SCENE B</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={crossfader}
+              aria-label="Scene A to B crossfader"
+              className="dj-crossfader"
+              onChange={(e) => onSetCrossfader(Number(e.target.value))}
+              onDoubleClick={() => onSetCrossfader(0)}
+              title="Double-click to snap back to Scene A"
+            />
+          </div>
+        </div>
+
+        {/* Control All + Safe Kick */}
+        <div className="dj-card">
+          <div className="dj-card-head">
+            <span className="dj-card-label">Control All</span>
+            <button
+              type="button"
+              aria-pressed={controlAll.safe_kick}
+              className={`dj-safe-kick-badge ${controlAll.safe_kick ? "is-active" : ""}`}
+              onClick={() => onUpdateControlAll({ safe_kick: !controlAll.safe_kick })}
+              title="Protect Bass Drum (BD) tune, decay, overdrive, and sends"
+            >
+              <Shield size={10} /> SAFE KICK
+            </button>
+          </div>
+          <div className="dj-ctrl-all-list">
+            {CONTROL_ALL_SLIDERS.map((item) => (
+              <div className="dj-ctrl-all-row" key={item.key}>
+                <span className="dj-ctrl-name">{item.label}</span>
+                <input
+                  type="range"
+                  min={-1}
+                  max={1}
+                  step={0.01}
+                  value={controlAll[item.key]}
+                  aria-label={`Control all ${item.label}`}
+                  className="dj-slider is-bipolar"
+                  onChange={(e) =>
+                    onUpdateControlAll({ [item.key]: Number(e.target.value) })
+                  }
+                  onDoubleClick={() => onUpdateControlAll({ [item.key]: 0 })}
+                />
+                <span className="dj-band-val">
+                  {formatSignedPct(controlAll[item.key])}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Drop Snapback */}
+        <div className="dj-card">
+          <div className="dj-card-head">
+            <span className="dj-card-label">Drop Snapback</span>
+            <span className="dj-card-readout">
+              {telemetry.snapback_armed ? "ARMED" : "READY"}
+            </span>
+          </div>
+          <div className="dj-snapback-actions">
+            <button
+              type="button"
+              aria-pressed={telemetry.snapback_armed}
+              className={`dj-snap-btn is-quantized ${telemetry.snapback_armed ? "is-armed" : ""}`}
+              onClick={() => {
+                if (telemetry.snapback_armed) {
+                  onCancelDropSnapback();
+                } else {
+                  onArmDropSnapback(true, masterDj.release_fx);
+                }
+              }}
+            >
+              <Target size={12} />
+              {telemetry.snapback_armed ? "CANCEL BAR 1" : "DROP BAR 1"}
+            </button>
+            <button
+              type="button"
+              className="dj-snap-btn is-instant"
+              onClick={() => {
+                heldPadRef.current = "off";
+                setHeldPad("off");
+                onArmDropSnapback(false, masterDj.release_fx);
+              }}
+              title="Reset Scenes, Control All, Master DJ Stage, and Looper immediately"
+            >
+              <Zap size={12} /> SNAP NOW
+            </button>
+          </div>
+          <p className="dj-hint">
+            Resets Scenes, Control All (keeps Safe Kick), Master DJ, and unfreezes loop
+            {masterDj.release_fx !== "off" ? ` with ${activeReleaseLabel}.` : "."}
+          </p>
+        </div>
+
+        {/* Transition Looper / Freeze */}
+        <div className="dj-card">
+          <div className="dj-card-head">
+            <span className="dj-card-label">Transition Looper</span>
+            <span className="dj-card-readout">
+              {telemetry.looper_frozen ? `FROZEN ${looper.bars}B` : "CAPTURE"}
+            </span>
+          </div>
+          <div className="dj-looper-freeze-row">
+            <button
+              type="button"
+              aria-pressed={telemetry.looper_frozen && looper.bars === 1}
+              className={`dj-freeze-btn ${
+                telemetry.looper_frozen && looper.bars === 1 ? "is-active" : ""
+              }`}
+              onClick={() => onToggleTransitionFreeze(1)}
+            >
+              <Snowflake size={11} /> FREEZE 1B
+            </button>
+            <button
+              type="button"
+              aria-pressed={telemetry.looper_frozen && looper.bars === 2}
+              className={`dj-freeze-btn ${
+                telemetry.looper_frozen && looper.bars === 2 ? "is-active" : ""
+              }`}
+              onClick={() => onToggleTransitionFreeze(2)}
+            >
+              <Snowflake size={11} /> FREEZE 2B
+            </button>
+          </div>
+          <div className="dj-looper-phase-track" aria-label="Frozen loop phase">
+            <div
+              className={`dj-looper-phase-fill ${telemetry.looper_frozen ? "is-frozen" : ""}`}
+              style={{ width: `${telemetry.looper_frozen ? looperPhasePct : 0}%` }}
+            />
+          </div>
+          <div className="dj-ctrl-all-row">
+            <span className="dj-ctrl-name">MIX</span>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={looper.mix}
+              aria-label="Transition looper live to loop mix"
+              className="dj-slider"
+              onChange={(e) => onUpdateTransitionLooper({ mix: Number(e.target.value) })}
+              onDoubleClick={() => onUpdateTransitionLooper({ mix: 1 })}
+            />
+            <span className="dj-band-val">{Math.round(looper.mix * 100)}%</span>
+          </div>
+          <div className="dj-ctrl-all-row">
+            <span className="dj-ctrl-name">FILTER</span>
+            <input
+              type="range"
+              min={-1}
+              max={1}
+              step={0.01}
+              value={looper.filter}
+              aria-label="Transition looper filter"
+              className="dj-slider is-bipolar"
+              onChange={(e) =>
+                onUpdateTransitionLooper({ filter: Number(e.target.value) })
+              }
+              onDoubleClick={() => onUpdateTransitionLooper({ filter: 0 })}
+            />
+            <span className="dj-band-val">{formatFilterReadout(looper.filter)}</span>
+          </div>
         </div>
       </div>
     </section>
