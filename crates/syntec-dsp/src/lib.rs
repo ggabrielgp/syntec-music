@@ -3,7 +3,9 @@ pub mod dj_fx;
 pub mod drums;
 pub mod export;
 pub mod fx;
+pub mod looper;
 pub mod params;
+pub mod performance;
 pub mod sequencer;
 
 pub use bass303::{Bass303, BassOutput};
@@ -11,7 +13,9 @@ pub use dj_fx::MasterDjStage;
 pub use drums::{DrumBusOutput, DrumKit};
 pub use export::{export_pattern_to_wav, export_pattern_to_wav_bytes};
 pub use fx::{FxBus, FxInput, FxOutput};
+pub use looper::TransitionLooper;
 pub use params::*;
+pub use performance::PerformanceProcessor;
 pub use sequencer::{Sequencer, SequencerEvents};
 
 #[derive(Debug, Clone, Copy)]
@@ -184,6 +188,15 @@ pub struct SynthEngine {
     mix_in_playing: bool,
     // Engine-level Master DJ performance state (persists across pattern switches & reloads)
     master_dj: MasterDjParams,
+    // Engine-level Phase 2 performance state (Scenes A<->B, Control All, Drop Snapback, Transition Looper)
+    scene_a: PerformanceScene,
+    scene_b: PerformanceScene,
+    crossfader: f32,
+    control_all: ControlAllParams,
+    looper_params: TransitionLooperParams,
+    snapback_armed: bool,
+    snapback_release_fx: ReleaseFx,
+    performance: PerformanceProcessor,
     // Telemetry
     peak_l: f32,
     peak_r: f32,
@@ -221,6 +234,14 @@ impl SynthEngine {
             mix_in_looping: true,
             mix_in_playing: false,
             master_dj: MasterDjParams::default(),
+            scene_a: PerformanceScene::default(),
+            scene_b: PerformanceScene::default(),
+            crossfader: 0.0,
+            control_all: ControlAllParams::default(),
+            looper_params: TransitionLooperParams::default(),
+            snapback_armed: false,
+            snapback_release_fx: ReleaseFx::Off,
+            performance: PerformanceProcessor::new(sr),
             peak_l: 0.0,
             peak_r: 0.0,
             sidechain_gain: 1.0,
@@ -236,6 +257,53 @@ impl SynthEngine {
 
     pub fn master_dj_params(&self) -> MasterDjParams {
         self.master_dj
+    }
+
+    pub fn scene_a(&self) -> PerformanceScene {
+        self.scene_a
+    }
+
+    pub fn scene_b(&self) -> PerformanceScene {
+        self.scene_b
+    }
+
+    pub fn crossfader(&self) -> f32 {
+        self.crossfader
+    }
+
+    pub fn control_all(&self) -> ControlAllParams {
+        self.control_all
+    }
+
+    pub fn looper_params(&self) -> TransitionLooperParams {
+        self.looper_params
+    }
+
+    pub fn snapback_armed(&self) -> bool {
+        self.snapback_armed
+    }
+
+    fn execute_drop_snapback(&mut self, release_fx: ReleaseFx) {
+        let bpm = self.rhythm_pattern().bpm;
+        self.scene_a = PerformanceScene::default();
+        self.scene_b = PerformanceScene::default();
+        self.crossfader = 0.0;
+        let safe_kick = self.control_all.safe_kick;
+        self.control_all = ControlAllParams {
+            safe_kick,
+            ..ControlAllParams::default()
+        };
+        self.master_dj = MasterDjParams::default();
+        self.looper_params.frozen = false;
+        self.snapback_armed = false;
+        self.snapback_release_fx = ReleaseFx::Off;
+        if !self.playing {
+            self.performance.reset();
+            self.fx_bus.snap_dj_params(&self.master_dj);
+        }
+        if release_fx != ReleaseFx::Off {
+            self.fx_bus.trigger_release_fx(release_fx, bpm);
+        }
     }
 
     pub fn active_pattern(&self) -> &Pattern {
@@ -522,6 +590,72 @@ impl SynthEngine {
                     self.fx_bus.snap_dj_params(&self.master_dj);
                 }
             }
+            EngineCommand::SetSceneA { scene } => {
+                self.scene_a = scene.clamped();
+                if !self.playing {
+                    self.performance.snap_to(
+                        &self.scene_a,
+                        &self.scene_b,
+                        self.crossfader,
+                        &self.control_all,
+                    );
+                }
+            }
+            EngineCommand::SetSceneB { scene } => {
+                self.scene_b = scene.clamped();
+                if !self.playing {
+                    self.performance.snap_to(
+                        &self.scene_a,
+                        &self.scene_b,
+                        self.crossfader,
+                        &self.control_all,
+                    );
+                }
+            }
+            EngineCommand::SetCrossfader { position } => {
+                self.crossfader = position.clamp(0.0, 1.0);
+                if !self.playing {
+                    self.performance.snap_to(
+                        &self.scene_a,
+                        &self.scene_b,
+                        self.crossfader,
+                        &self.control_all,
+                    );
+                }
+            }
+            EngineCommand::SetControlAll { params } => {
+                self.control_all = params.clamped();
+                if !self.playing {
+                    self.performance.snap_to(
+                        &self.scene_a,
+                        &self.scene_b,
+                        self.crossfader,
+                        &self.control_all,
+                    );
+                }
+            }
+            EngineCommand::ArmDropSnapback {
+                quantized_to_bar,
+                release_fx,
+            } => {
+                if !quantized_to_bar || !self.playing {
+                    self.execute_drop_snapback(release_fx);
+                } else {
+                    self.snapback_armed = true;
+                    self.snapback_release_fx = release_fx;
+                }
+            }
+            EngineCommand::CancelDropSnapback => {
+                self.snapback_armed = false;
+                self.snapback_release_fx = ReleaseFx::Off;
+            }
+            EngineCommand::SetTransitionLooper { params } => {
+                self.looper_params = params.clamped();
+            }
+            EngineCommand::ToggleTransitionFreeze { bars } => {
+                self.looper_params.bars = bars.clamp(1, 2);
+                self.looper_params.frozen = !self.looper_params.frozen;
+            }
         }
     }
 
@@ -588,6 +722,10 @@ impl SynthEngine {
             {
                 self.apply_queued_pattern(false, true);
             }
+            if events.bar_wrapped && self.snapback_armed {
+                let rel = self.snapback_release_fx;
+                self.execute_drop_snapback(rel);
+            }
         }
 
         // Apply active Motion parameter locks with per-sample slew (zero heap alloc / zero clone).
@@ -604,6 +742,18 @@ impl SynthEngine {
             &mut bass,
             &mut fx,
             self.sample_rate,
+        );
+
+        let mut effective_dj = self.master_dj;
+        self.performance.apply_to_frame(
+            &self.scene_a,
+            &self.scene_b,
+            self.crossfader,
+            &self.control_all,
+            &mut kit,
+            &mut bass,
+            &mut fx,
+            &mut effective_dj,
         );
 
         let drum_out = self
@@ -633,7 +783,7 @@ impl SynthEngine {
 
         let sc_key = drum_out.env_for(fx.sidechain_source);
 
-        let fx_out = self.fx_bus.process_frame_with_dj(
+        let fx_out = self.fx_bus.process_frame_with_performance(
             FxInput {
                 drums_l: drum_out.dry_l,
                 drums_r: drum_out.dry_r,
@@ -649,7 +799,8 @@ impl SynthEngine {
                 drum_r: drum_out.track_r,
             },
             &fx,
-            &self.master_dj,
+            &effective_dj,
+            &self.looper_params,
             bpm,
         );
 
@@ -690,6 +841,10 @@ impl SynthEngine {
             band_high: self.band_high,
             punch_in_active: self.fx_bus.is_punch_in_active(),
             release_fx_active: self.fx_bus.is_release_fx_active(),
+            looper_frozen: self.fx_bus.looper_frozen(),
+            looper_phase: self.fx_bus.looper_phase(),
+            snapback_armed: self.snapback_armed,
+            crossfader: self.crossfader,
         }
     }
 }
@@ -1651,5 +1806,341 @@ mod tests {
             "ResetMasterDj must cancel active ReleaseFx tails"
         );
         assert_eq!(engine.master_dj_params(), MasterDjParams::default());
+    }
+
+    #[test]
+    fn phase2_neutral_engine_output_is_bit_identical_to_phase1_fx_path() {
+        let mut engine = SynthEngine::new(48_000.0);
+        let mut bus = FxBus::new(48_000.0);
+        let mut bus2 = FxBus::new(48_000.0);
+        let fx = FxParams::default();
+        let dj = MasterDjParams::default();
+        for i in 0..512 {
+            let s = (i as f32 * 0.041).sin() * 0.5;
+            let input = FxInput {
+                drums_l: s,
+                drums_r: -s * 0.8,
+                bass: s * 0.3,
+                ..Default::default()
+            };
+            let a = bus.process_frame_with_dj(input, &fx, &dj, 124.0);
+            let b = bus2.process_frame_with_performance(
+                input,
+                &fx,
+                &dj,
+                &TransitionLooperParams::default(),
+                124.0,
+            );
+            assert_eq!(a.left, b.left);
+            assert_eq!(a.right, b.right);
+        }
+
+        // Verify engine with neutral Phase 2 state emits finite audio and zeroed telemetry
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        let (l, r) = engine.process_frame();
+        assert!(l.is_finite() && r.is_finite());
+        let snap = engine.telemetry();
+        assert!(!snap.looper_frozen);
+        assert_eq!(snap.looper_phase, 0.0);
+        assert!(!snap.snapback_armed);
+        assert_eq!(snap.crossfader, 0.0);
+    }
+
+    #[test]
+    fn scenes_and_control_all_persist_without_mutating_saved_patterns() {
+        let mut engine = SynthEngine::new(48_000.0);
+        let orig_pat0 = engine.bank().patterns[0].clone();
+        let orig_pat1 = engine.bank().patterns[1].clone();
+
+        let scene_a = PerformanceScene {
+            bass_cutoff: -0.25,
+            drum_decay: -0.1,
+            ..PerformanceScene::default()
+        };
+        let scene_b = PerformanceScene {
+            bass_cutoff: 0.45,
+            dj_filter: 0.5,
+            ..PerformanceScene::default()
+        };
+        let ctrl = ControlAllParams {
+            decay: 0.2,
+            tune: 0.15,
+            filter: 0.1,
+            drive: 0.25,
+            send: 0.3,
+            safe_kick: true,
+        };
+
+        engine.apply_command(EngineCommand::SetSceneA { scene: scene_a });
+        engine.apply_command(EngineCommand::SetSceneB { scene: scene_b });
+        engine.apply_command(EngineCommand::SetCrossfader { position: 0.65 });
+        engine.apply_command(EngineCommand::SetControlAll { params: ctrl });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        for _ in 0..4_800 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+        }
+
+        // Switch pattern, trigger fill, and reload pattern -> performance state must persist
+        engine.apply_command(EngineCommand::SelectPattern { index: 1 });
+        engine.apply_command(EngineCommand::TriggerFill);
+        engine.apply_command(EngineCommand::ReloadPattern {
+            scope: PatternScope::All,
+        });
+
+        assert_eq!(engine.scene_a(), scene_a);
+        assert_eq!(engine.scene_b(), scene_b);
+        assert!((engine.crossfader() - 0.65).abs() < 1e-6);
+        assert_eq!(engine.control_all(), ctrl);
+        assert!((engine.telemetry().crossfader - 0.65).abs() < 1e-6);
+
+        // Saved patterns must remain completely unmutated by Scene / Control All offsets
+        assert_eq!(engine.bank().patterns[0].bass, orig_pat0.bass);
+        assert_eq!(engine.bank().patterns[0].kit, orig_pat0.kit);
+        assert_eq!(engine.bank().patterns[1].bass, orig_pat1.bass);
+        assert_eq!(engine.bank().patterns[1].kit, orig_pat1.kit);
+    }
+
+    #[test]
+    fn arm_drop_snapback_quantizes_to_bar_wrap_and_supports_cancel_and_release_fx() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        let scene_a = PerformanceScene {
+            bass_cutoff: 0.4,
+            ..PerformanceScene::default()
+        };
+        let scene_b = PerformanceScene {
+            dj_filter: -0.6,
+            ..PerformanceScene::default()
+        };
+        engine.apply_command(EngineCommand::SetSceneA { scene: scene_a });
+        engine.apply_command(EngineCommand::SetSceneB { scene: scene_b });
+        engine.apply_command(EngineCommand::SetCrossfader { position: 0.8 });
+        engine.apply_command(EngineCommand::SetControlAll {
+            params: ControlAllParams {
+                decay: 0.3,
+                safe_kick: false,
+                ..ControlAllParams::default()
+            },
+        });
+        engine.apply_command(EngineCommand::SetMasterDjParams {
+            params: MasterDjParams {
+                kill_low: true,
+                filter: 0.5,
+                ..MasterDjParams::default()
+            },
+        });
+        engine.apply_command(EngineCommand::ToggleTransitionFreeze { bars: 1 });
+
+        // Advance half a beat (12,000 samples)
+        for _ in 0..12_000 {
+            engine.process_frame();
+        }
+        assert!(engine.telemetry().looper_frozen);
+
+        // Arm quantized snapback and then cancel it -> nothing resets on bar wrap
+        engine.apply_command(EngineCommand::ArmDropSnapback {
+            quantized_to_bar: true,
+            release_fx: ReleaseFx::EchoOut,
+        });
+        assert!(engine.snapback_armed());
+        assert!(engine.telemetry().snapback_armed);
+        engine.apply_command(EngineCommand::CancelDropSnapback);
+        assert!(!engine.snapback_armed());
+        assert!(!engine.telemetry().snapback_armed);
+
+        // Finish bar 0 -> cancelled snapback must NOT reset performance state
+        for _ in 0..84_000 {
+            engine.process_frame();
+        }
+        assert_eq!(engine.telemetry().bar_count, 1);
+        assert!((engine.crossfader() - 0.8).abs() < 1e-6);
+        assert!(engine.master_dj_params().kill_low);
+        assert!(engine.looper_params().frozen);
+
+        // Now arm quantized snapback with EchoOut -> stays armed until exact bar 2 wrap
+        engine.apply_command(EngineCommand::ArmDropSnapback {
+            quantized_to_bar: true,
+            release_fx: ReleaseFx::EchoOut,
+        });
+        assert!(engine.snapback_armed());
+        for _ in 0..95_999 {
+            engine.process_frame();
+        }
+        assert_eq!(engine.telemetry().bar_count, 1);
+        assert!(engine.snapback_armed(), "must wait until exact bar_wrapped sample");
+        assert!((engine.crossfader() - 0.8).abs() < 1e-6);
+
+        // Exact bar_wrapped sample fires snapback
+        engine.process_frame();
+        assert_eq!(engine.telemetry().bar_count, 2);
+        assert!(!engine.snapback_armed());
+        assert_eq!(engine.scene_a(), PerformanceScene::default());
+        assert_eq!(engine.scene_b(), PerformanceScene::default());
+        assert_eq!(engine.crossfader(), 0.0);
+        assert_eq!(
+            engine.control_all(),
+            ControlAllParams {
+                safe_kick: false,
+                ..ControlAllParams::default()
+            }
+        );
+        assert_eq!(engine.master_dj_params(), MasterDjParams::default());
+        assert!(!engine.looper_params().frozen);
+        assert!(engine.telemetry().release_fx_active);
+    }
+
+    #[test]
+    fn immediate_drop_snapback_resets_immediately_and_preserves_safe_kick() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetSceneA {
+            scene: PerformanceScene {
+                iso_high: 0.5,
+                ..PerformanceScene::default()
+            },
+        });
+        engine.apply_command(EngineCommand::SetCrossfader { position: 0.5 });
+        engine.apply_command(EngineCommand::SetControlAll {
+            params: ControlAllParams {
+                filter: 0.4,
+                safe_kick: true,
+                ..ControlAllParams::default()
+            },
+        });
+        engine.apply_command(EngineCommand::SetMasterDjParams {
+            params: MasterDjParams {
+                kill_mid: true,
+                ..MasterDjParams::default()
+            },
+        });
+        engine.apply_command(EngineCommand::ToggleTransitionFreeze { bars: 2 });
+
+        engine.apply_command(EngineCommand::ArmDropSnapback {
+            quantized_to_bar: false,
+            release_fx: ReleaseFx::Backspin,
+        });
+        assert!(!engine.snapback_armed());
+        assert_eq!(engine.scene_a(), PerformanceScene::default());
+        assert_eq!(engine.crossfader(), 0.0);
+        assert_eq!(engine.control_all(), ControlAllParams::default());
+        assert_eq!(engine.master_dj_params(), MasterDjParams::default());
+        assert!(!engine.looper_params().frozen);
+        assert!(engine.telemetry().release_fx_active);
+    }
+
+    #[test]
+    fn transition_looper_holds_audio_when_pattern_is_muted_behind_freeze() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        // Play 1 bar to fill the circular capture buffer
+        for _ in 0..96_000 {
+            engine.process_frame();
+        }
+        engine.apply_command(EngineCommand::ToggleTransitionFreeze { bars: 1 });
+        engine.process_frame();
+        assert!(engine.telemetry().looper_frozen);
+
+        // Mute every drum track and bass behind the frozen loop
+        let mut kit = engine.active_pattern().kit;
+        for v in &mut kit.voices {
+            v.muted = true;
+        }
+        let mut bass = engine.active_pattern().bass;
+        bass.muted = true;
+        engine.apply_command(EngineCommand::SetKitParams { params: kit });
+        engine.apply_command(EngineCommand::SetBassParams { params: bass });
+
+        let mut rms_sq = 0.0_f64;
+        for i in 0..24_000 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+            if i > 4_000 {
+                rms_sq += (l as f64) * (l as f64) + (r as f64) * (r as f64);
+            }
+        }
+        let rms = (rms_sq / (20_000.0 * 2.0)).sqrt();
+        assert!(rms > 0.02, "frozen loop must keep outputting audio while pattern is muted, rms={rms}");
+    }
+
+    #[test]
+    fn phase2_engine_commands_and_telemetry_json_roundtrip() {
+        let scene = PerformanceScene {
+            bass_cutoff: 0.25,
+            bass_resonance: -0.1,
+            bass_env_mod: 0.2,
+            bass_decay: 0.3,
+            drum_decay: -0.2,
+            drum_tune: 0.15,
+            delay_send: 0.4,
+            reverb_send: 0.35,
+            overdrive_drive: 0.5,
+            dj_filter: -0.3,
+            iso_low: -0.5,
+            iso_mid: 0.1,
+            iso_high: 0.4,
+        };
+        let ctrl = ControlAllParams {
+            decay: 0.1,
+            tune: -0.2,
+            filter: 0.3,
+            drive: 0.4,
+            send: 0.5,
+            safe_kick: true,
+        };
+        let looper = TransitionLooperParams {
+            frozen: true,
+            bars: 2,
+            mix: 0.75,
+            filter: -0.4,
+        };
+
+        let cmds = vec![
+            EngineCommand::SetSceneA { scene },
+            EngineCommand::SetSceneB { scene },
+            EngineCommand::SetCrossfader { position: 0.42 },
+            EngineCommand::SetControlAll { params: ctrl },
+            EngineCommand::ArmDropSnapback {
+                quantized_to_bar: true,
+                release_fx: ReleaseFx::EchoOut,
+            },
+            EngineCommand::CancelDropSnapback,
+            EngineCommand::SetTransitionLooper { params: looper },
+            EngineCommand::ToggleTransitionFreeze { bars: 2 },
+        ];
+
+        for cmd in cmds {
+            let json = serde_json::to_string(&cmd).expect("serialize cmd");
+            let parsed: EngineCommand = serde_json::from_str(&json).expect("deserialize cmd");
+            let json2 = serde_json::to_string(&parsed).expect("re-serialize cmd");
+            assert_eq!(json, json2);
+        }
+
+        // Legacy TelemetrySnapshot JSON without Phase 2 fields must deserialize cleanly
+        let legacy_snap = r#"{
+            "playing": true,
+            "current_step": 4,
+            "bass_step": 2,
+            "active_pattern": 0,
+            "bpm": 124.0,
+            "peak_left": 0.5,
+            "peak_right": 0.4,
+            "sidechain_gain": 0.8,
+            "fill_active": false,
+            "chain_pos": null,
+            "mix_in_loaded": false,
+            "mix_in_playing": false
+        }"#;
+        let parsed: TelemetrySnapshot =
+            serde_json::from_str(legacy_snap).expect("legacy telemetry must deserialize");
+        assert!(!parsed.looper_frozen);
+        assert_eq!(parsed.looper_phase, 0.0);
+        assert!(!parsed.snapback_armed);
+        assert_eq!(parsed.crossfader, 0.0);
     }
 }

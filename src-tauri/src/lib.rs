@@ -138,7 +138,15 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         | EngineCommand::SetMasterDjParams { .. }
         | EngineCommand::SetPunchInFx { .. }
         | EngineCommand::TriggerReleaseFx { .. }
-        | EngineCommand::ResetMasterDj => {}
+        | EngineCommand::ResetMasterDj
+        | EngineCommand::SetSceneA { .. }
+        | EngineCommand::SetSceneB { .. }
+        | EngineCommand::SetCrossfader { .. }
+        | EngineCommand::SetControlAll { .. }
+        | EngineCommand::ArmDropSnapback { .. }
+        | EngineCommand::CancelDropSnapback
+        | EngineCommand::SetTransitionLooper { .. }
+        | EngineCommand::ToggleTransitionFreeze { .. } => {}
     }
 }
 

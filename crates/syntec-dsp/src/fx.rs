@@ -1,5 +1,6 @@
 use crate::dj_fx::{Lr4Section, MasterDjStage};
-use crate::params::{FxParams, MasterDjParams, ReleaseFx};
+use crate::looper::TransitionLooper;
+use crate::params::{FxParams, MasterDjParams, ReleaseFx, TransitionLooperParams};
 
 /// Inputs to the master and send FX bus for a single frame.
 #[derive(Debug, Clone, Copy, Default)]
@@ -155,6 +156,8 @@ pub struct FxBus {
     // 3-band LR4 (24 dB/oct) output energy analyzer (Low <200 Hz, Mid, High >2.5 kHz)
     meter_low: Lr4Section,
     meter_mid: Lr4Section,
+    // Pre-allocated stereo Transition Looper / Freeze Buffer (post-sends, pre-Master DJ Stage)
+    looper: TransitionLooper,
     // Engine-level Master DJ Stage (Isolator, bipolar HPF/LPF, Punch-in & Release FX)
     dj_stage: MasterDjStage,
 }
@@ -187,6 +190,7 @@ impl FxBus {
             allpasses_r: ap_lens_r.map(|n| AllpassFilter::new((n as f32 * scale).round() as usize)),
             meter_low: Lr4Section::default(),
             meter_mid: Lr4Section::default(),
+            looper: TransitionLooper::new(sr),
             dj_stage: MasterDjStage::new(sr),
         }
     }
@@ -207,7 +211,16 @@ impl FxBus {
         for a in &mut self.allpasses_r { a.reset(); }
         self.meter_low.reset();
         self.meter_mid.reset();
+        self.looper.reset();
         self.dj_stage.reset();
+    }
+
+    pub fn looper_frozen(&self) -> bool {
+        self.looper.is_frozen()
+    }
+
+    pub fn looper_phase(&self) -> f32 {
+        self.looper.phase()
     }
 
     pub fn trigger_release_fx(&mut self, fx: ReleaseFx, bpm: f32) {
@@ -246,6 +259,23 @@ impl FxBus {
         input: FxInput,
         fx: &FxParams,
         dj: &MasterDjParams,
+        bpm: f32,
+    ) -> FxOutput {
+        self.process_frame_with_performance(
+            input,
+            fx,
+            dj,
+            &TransitionLooperParams::default(),
+            bpm,
+        )
+    }
+
+    pub fn process_frame_with_performance(
+        &mut self,
+        input: FxInput,
+        fx: &FxParams,
+        dj: &MasterDjParams,
+        looper_params: &TransitionLooperParams,
         bpm: f32,
     ) -> FxOutput {
         // 1. Sidechain envelope follower keyed from selected rhythm source (`SŹSr`)
@@ -378,10 +408,18 @@ impl FxBus {
         let rev_out_l = apply_sdg(rev_l * rev_mix * 0.45, self.sc_env, fx.sidechain_dg_fx);
         let rev_out_r = apply_sdg(rev_r * rev_mix * 0.45, self.sc_env, fx.sidechain_dg_fx);
 
-        // 5. Master DJ Stage (Isolator, bipolar HPF/LPF, Punch-in & Release FX) + limiter
-        let (dj_l, dj_r) = self.dj_stage.process_frame(
+        // 4.5. Pre-allocated Transition Looper / Freeze Buffer (post-sends, pre-Master DJ Stage)
+        let (loop_l, loop_r) = self.looper.process_frame(
             dry_l + dly_out_l + rev_out_l,
             dry_r + dly_out_r + rev_out_r,
+            looper_params,
+            bpm,
+        );
+
+        // 5. Master DJ Stage (Isolator, bipolar HPF/LPF, Punch-in & Release FX) + limiter
+        let (dj_l, dj_r) = self.dj_stage.process_frame(
+            loop_l,
+            loop_r,
             dj,
             bpm,
         );

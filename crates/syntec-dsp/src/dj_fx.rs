@@ -34,20 +34,20 @@ impl Lr4Section {
 
 /// Zero-delay-feedback (TPT) 2-pole State Variable Filter for smooth, stable DJ sweeps.
 #[derive(Debug, Clone, Copy, Default)]
-struct SvfFilter {
+pub(crate) struct SvfFilter {
     ic1eq: f32,
     ic2eq: f32,
 }
 
 impl SvfFilter {
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.ic1eq = 0.0;
         self.ic2eq = 0.0;
     }
 
     /// Returns `(lowpass, bandpass, highpass)`.
     #[inline]
-    fn process(&mut self, v0: f32, cutoff_hz: f32, q: f32, sample_rate: f32) -> (f32, f32, f32) {
+    pub(crate) fn process(&mut self, v0: f32, cutoff_hz: f32, q: f32, sample_rate: f32) -> (f32, f32, f32) {
         let nyquist_safe = (sample_rate * 0.45).max(1_000.0);
         let fc = cutoff_hz.clamp(20.0, nyquist_safe);
         let g = (PI * fc / sample_rate).tan();

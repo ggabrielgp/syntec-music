@@ -46,6 +46,9 @@ fn default_delay_division() -> u8 {
 fn default_overdrive_on_bass() -> bool {
     true
 }
+fn default_looper_bars() -> u8 {
+    1
+}
 /// Quantize tempo to the official T-8 v1.02 0.1 BPM grid.
 pub fn quantize_bpm(bpm: f32) -> f32 {
     ((bpm.clamp(40.0, 300.0) * 10.0).round()) / 10.0
@@ -1133,6 +1136,159 @@ impl Default for MasterDjParams {
     }
 }
 
+/// Engine-level A/B Performance Scene parameter offsets (all in `-1.0..=1.0`, `0.0` = neutral).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub struct PerformanceScene {
+    #[serde(default)]
+    pub bass_cutoff: f32,
+    #[serde(default)]
+    pub bass_resonance: f32,
+    #[serde(default)]
+    pub bass_env_mod: f32,
+    #[serde(default)]
+    pub bass_decay: f32,
+    #[serde(default)]
+    pub drum_decay: f32,
+    #[serde(default)]
+    pub drum_tune: f32,
+    #[serde(default)]
+    pub delay_send: f32,
+    #[serde(default)]
+    pub reverb_send: f32,
+    #[serde(default)]
+    pub overdrive_drive: f32,
+    #[serde(default)]
+    pub dj_filter: f32,
+    #[serde(default)]
+    pub iso_low: f32,
+    #[serde(default)]
+    pub iso_mid: f32,
+    #[serde(default)]
+    pub iso_high: f32,
+}
+
+impl PerformanceScene {
+    pub fn clamped(self) -> Self {
+        Self {
+            bass_cutoff: self.bass_cutoff.clamp(-1.0, 1.0),
+            bass_resonance: self.bass_resonance.clamp(-1.0, 1.0),
+            bass_env_mod: self.bass_env_mod.clamp(-1.0, 1.0),
+            bass_decay: self.bass_decay.clamp(-1.0, 1.0),
+            drum_decay: self.drum_decay.clamp(-1.0, 1.0),
+            drum_tune: self.drum_tune.clamp(-1.0, 1.0),
+            delay_send: self.delay_send.clamp(-1.0, 1.0),
+            reverb_send: self.reverb_send.clamp(-1.0, 1.0),
+            overdrive_drive: self.overdrive_drive.clamp(-1.0, 1.0),
+            dj_filter: self.dj_filter.clamp(-1.0, 1.0),
+            iso_low: self.iso_low.clamp(-1.0, 1.0),
+            iso_mid: self.iso_mid.clamp(-1.0, 1.0),
+            iso_high: self.iso_high.clamp(-1.0, 1.0),
+        }
+    }
+
+    pub fn is_neutral(&self) -> bool {
+        self.bass_cutoff == 0.0
+            && self.bass_resonance == 0.0
+            && self.bass_env_mod == 0.0
+            && self.bass_decay == 0.0
+            && self.drum_decay == 0.0
+            && self.drum_tune == 0.0
+            && self.delay_send == 0.0
+            && self.reverb_send == 0.0
+            && self.overdrive_drive == 0.0
+            && self.dj_filter == 0.0
+            && self.iso_low == 0.0
+            && self.iso_mid == 0.0
+            && self.iso_high == 0.0
+    }
+}
+
+/// Engine-level Control All global live offsets (`-1.0..=1.0`, default `0.0`) with Safe Kick protection.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ControlAllParams {
+    #[serde(default)]
+    pub decay: f32,
+    #[serde(default)]
+    pub tune: f32,
+    #[serde(default)]
+    pub filter: f32,
+    #[serde(default)]
+    pub drive: f32,
+    #[serde(default)]
+    pub send: f32,
+    #[serde(default = "default_true")]
+    pub safe_kick: bool,
+}
+
+impl Default for ControlAllParams {
+    fn default() -> Self {
+        Self {
+            decay: 0.0,
+            tune: 0.0,
+            filter: 0.0,
+            drive: 0.0,
+            send: 0.0,
+            safe_kick: true,
+        }
+    }
+}
+
+impl ControlAllParams {
+    pub fn clamped(self) -> Self {
+        Self {
+            decay: self.decay.clamp(-1.0, 1.0),
+            tune: self.tune.clamp(-1.0, 1.0),
+            filter: self.filter.clamp(-1.0, 1.0),
+            drive: self.drive.clamp(-1.0, 1.0),
+            send: self.send.clamp(-1.0, 1.0),
+            safe_kick: self.safe_kick,
+        }
+    }
+
+    pub fn offsets_neutral(&self) -> bool {
+        self.decay == 0.0
+            && self.tune == 0.0
+            && self.filter == 0.0
+            && self.drive == 0.0
+            && self.send == 0.0
+    }
+}
+
+/// Engine-level Transition Looper / Freeze Buffer parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct TransitionLooperParams {
+    #[serde(default)]
+    pub frozen: bool,
+    #[serde(default = "default_looper_bars")]
+    pub bars: u8,
+    #[serde(default = "default_one")]
+    pub mix: f32,
+    #[serde(default)]
+    pub filter: f32,
+}
+
+impl Default for TransitionLooperParams {
+    fn default() -> Self {
+        Self {
+            frozen: false,
+            bars: default_looper_bars(),
+            mix: default_one(),
+            filter: 0.0,
+        }
+    }
+}
+
+impl TransitionLooperParams {
+    pub fn clamped(self) -> Self {
+        Self {
+            frozen: self.frozen,
+            bars: self.bars.clamp(1, 2),
+            mix: self.mix.clamp(0.0, 1.0),
+            filter: self.filter.clamp(-1.0, 1.0),
+        }
+    }
+}
+
 /// Commands pushed from UI/Tauri/WASM to the real-time audio engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1178,6 +1334,14 @@ pub enum EngineCommand {
     SetPunchInFx { fx: PunchInFx },
     TriggerReleaseFx { fx: ReleaseFx },
     ResetMasterDj,
+    SetSceneA { scene: PerformanceScene },
+    SetSceneB { scene: PerformanceScene },
+    SetCrossfader { position: f32 },
+    SetControlAll { params: ControlAllParams },
+    ArmDropSnapback { quantized_to_bar: bool, release_fx: ReleaseFx },
+    CancelDropSnapback,
+    SetTransitionLooper { params: TransitionLooperParams },
+    ToggleTransitionFreeze { bars: u8 },
 }
 
 fn default_phrase_step() -> u8 {
@@ -1223,6 +1387,18 @@ pub struct TelemetrySnapshot {
     /// True while a Release FX tail (EchoOut / Backspin) is sounding.
     #[serde(default)]
     pub release_fx_active: bool,
+    /// True while the Transition Looper is actively frozen.
+    #[serde(default)]
+    pub looper_frozen: bool,
+    /// Normalized playback phase (0.0..1.0) inside the frozen loop slice.
+    #[serde(default)]
+    pub looper_phase: f32,
+    /// True while a quantized bar-1 drop snapback is armed.
+    #[serde(default)]
+    pub snapback_armed: bool,
+    /// Active Scene A↔B crossfader position (0.0..=1.0).
+    #[serde(default)]
+    pub crossfader: f32,
 }
 
 impl Default for TelemetrySnapshot {
@@ -1248,6 +1424,10 @@ impl Default for TelemetrySnapshot {
             band_high: 0.0,
             punch_in_active: false,
             release_fx_active: false,
+            looper_frozen: false,
+            looper_phase: 0.0,
+            snapback_armed: false,
+            crossfader: 0.0,
         }
     }
 }

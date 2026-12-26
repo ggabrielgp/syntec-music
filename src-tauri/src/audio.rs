@@ -31,6 +31,10 @@ pub struct AtomicTelemetry {
     band_high_bits: AtomicU32,
     punch_in_active: AtomicBool,
     release_fx_active: AtomicBool,
+    looper_frozen: AtomicBool,
+    looper_phase_bits: AtomicU32,
+    snapback_armed: AtomicBool,
+    crossfader_bits: AtomicU32,
 }
 
 impl AtomicTelemetry {
@@ -71,6 +75,14 @@ impl AtomicTelemetry {
             .store(snap.punch_in_active, Ordering::Relaxed);
         self.release_fx_active
             .store(snap.release_fx_active, Ordering::Relaxed);
+        self.looper_frozen
+            .store(snap.looper_frozen, Ordering::Relaxed);
+        self.looper_phase_bits
+            .store(snap.looper_phase.to_bits(), Ordering::Relaxed);
+        self.snapback_armed
+            .store(snap.snapback_armed, Ordering::Relaxed);
+        self.crossfader_bits
+            .store(snap.crossfader.to_bits(), Ordering::Relaxed);
     }
 
     pub fn load(&self) -> TelemetrySnapshot {
@@ -97,6 +109,10 @@ impl AtomicTelemetry {
             band_high: f32::from_bits(self.band_high_bits.load(Ordering::Relaxed)),
             punch_in_active: self.punch_in_active.load(Ordering::Relaxed),
             release_fx_active: self.release_fx_active.load(Ordering::Relaxed),
+            looper_frozen: self.looper_frozen.load(Ordering::Relaxed),
+            looper_phase: f32::from_bits(self.looper_phase_bits.load(Ordering::Relaxed)),
+            snapback_armed: self.snapback_armed.load(Ordering::Relaxed),
+            crossfader: f32::from_bits(self.crossfader_bits.load(Ordering::Relaxed)),
         }
     }
 }
