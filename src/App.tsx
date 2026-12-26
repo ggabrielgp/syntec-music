@@ -99,6 +99,9 @@ export default function App() {
     crossfader,
     controlAll,
     looper,
+    scaleLock,
+    loopSlots,
+    loopSlotLabels,
     sampleRate,
     stepLoopLen,
     statusMessage,
@@ -124,6 +127,13 @@ export default function App() {
     cancelDropSnapback,
     updateTransitionLooper,
     toggleTransitionFreeze,
+    updateScaleLock,
+    loadBuiltinLoopSlot,
+    loadLoopSlotFile,
+    updateLoopSlotParams,
+    triggerLoopSlot,
+    stopLoopSlot,
+    clearLoopSlot,
     isTauri,
   } = useT8Engine();
 
@@ -1955,6 +1965,9 @@ export default function App() {
           crossfader={crossfader}
           controlAll={controlAll}
           looper={looper}
+          scaleLock={scaleLock}
+          loopSlots={loopSlots}
+          loopSlotLabels={loopSlotLabels}
           onUpdateMasterDj={updateMasterDj}
           onSetPunchInFx={setPunchInFx}
           onTriggerReleaseFx={triggerReleaseFx}
@@ -1967,6 +1980,13 @@ export default function App() {
           onCancelDropSnapback={cancelDropSnapback}
           onUpdateTransitionLooper={updateTransitionLooper}
           onToggleTransitionFreeze={toggleTransitionFreeze}
+          onUpdateScaleLock={updateScaleLock}
+          onLoadBuiltinLoopSlot={loadBuiltinLoopSlot}
+          onLoadLoopSlotFile={loadLoopSlotFile}
+          onUpdateLoopSlotParams={updateLoopSlotParams}
+          onTriggerLoopSlot={triggerLoopSlot}
+          onStopLoopSlot={stopLoopSlot}
+          onClearLoopSlot={clearLoopSlot}
           onClose={() => setDjStageOpen(false)}
         />
       )}

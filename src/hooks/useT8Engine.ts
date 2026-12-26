@@ -3,22 +3,29 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { WebT8AudioBridge } from "../audio/webAudioBridge";
 import {
+  BuiltinLoopPreset,
   clonePatternScope,
   ControlAllParams,
   createFallbackBank,
   DEFAULT_CONTROL_ALL_PARAMS,
+  DEFAULT_LOOP_SLOT_PARAMS,
   DEFAULT_MASTER_DJ_PARAMS,
   DEFAULT_PERFORMANCE_SCENE,
+  DEFAULT_SCALE_LOCK_PARAMS,
   DEFAULT_TRANSITION_LOOPER_PARAMS,
   EngineCommand,
+  LoopSlotParams,
   MasterDjParams,
   maybeAutocopySecondPage,
+  MusicalScale,
+  NUM_LOOP_SLOTS,
   Pattern,
   PatternBank,
   PerformanceScene,
   PunchInFx,
   quantizeBpm,
   ReleaseFx,
+  ScaleLockParams,
   shiftPatternScope,
   shiftTrackSteps,
   TelemetrySnapshot,
@@ -59,7 +66,116 @@ const DEFAULT_TELEMETRY: TelemetrySnapshot = {
   looper_phase: 0,
   snapback_armed: false,
   crossfader: 0,
+  scale_lock_enabled: false,
+  scale_root: 0,
+  loop_slot_loaded: [false, false, false, false],
+  loop_slot_playing: [false, false, false, false],
+  loop_slot_queued: [false, false, false, false],
+  loop_slot_phase: [0, 0, 0, 0],
 };
+
+const VALID_MUSICAL_SCALES: readonly MusicalScale[] = [
+  "minor",
+  "phrygian",
+  "dorian",
+  "harmonic_minor",
+  "minor_pentatonic",
+  "major",
+  "mixolydian",
+  "chromatic",
+];
+
+const BUILTIN_LOOP_PRESET_LABELS: Record<BuiltinLoopPreset, string> = {
+  warm_pad: "Warm Pad",
+  dub_chord: "Dub Chord",
+  vocal_chop: "Vocal Chop",
+  club_riser: "Club Riser",
+};
+
+const MAX_LOOP_SLOT_SECONDS = 12;
+
+type AudioContextCtor = typeof AudioContext;
+
+function getAudioContextCtor(): AudioContextCtor {
+  const w = window as unknown as {
+    AudioContext?: AudioContextCtor;
+    webkitAudioContext?: AudioContextCtor;
+  };
+  const Ctor = w.AudioContext || w.webkitAudioContext;
+  if (!Ctor) {
+    throw new Error("Web Audio API is not available in this browser");
+  }
+  return Ctor;
+}
+
+function normalizeBoolTuple4(raw: unknown): [boolean, boolean, boolean, boolean] {
+  if (!Array.isArray(raw)) return [false, false, false, false];
+  return [Boolean(raw[0]), Boolean(raw[1]), Boolean(raw[2]), Boolean(raw[3])];
+}
+
+function normalizePhaseTuple4(raw: unknown): [number, number, number, number] {
+  if (!Array.isArray(raw)) return [0, 0, 0, 0];
+  return [
+    clamp(finiteOr(raw[0], 0), 0, 1),
+    clamp(finiteOr(raw[1], 0), 0, 1),
+    clamp(finiteOr(raw[2], 0), 0, 1),
+    clamp(finiteOr(raw[3], 0), 0, 1),
+  ];
+}
+
+function boolTuple4Equal(
+  a: [boolean, boolean, boolean, boolean],
+  b: [boolean, boolean, boolean, boolean]
+): boolean {
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3];
+}
+
+function phaseTuple4UiEqual(
+  a: [number, number, number, number],
+  b: [number, number, number, number]
+): boolean {
+  return (
+    Math.round(a[0] * 60) === Math.round(b[0] * 60) &&
+    Math.round(a[1] * 60) === Math.round(b[1] * 60) &&
+    Math.round(a[2] * 60) === Math.round(b[2] * 60) &&
+    Math.round(a[3] * 60) === Math.round(b[3] * 60)
+  );
+}
+
+function clampSlotIndex(slot: number): number {
+  return Math.max(0, Math.min(NUM_LOOP_SLOTS - 1, Math.floor(finiteOr(slot, 0))));
+}
+
+function clampScaleLockParams(params: ScaleLockParams): ScaleLockParams {
+  const root = ((Math.round(finiteOr(params.root, 0)) % 12) + 12) % 12;
+  const scale: MusicalScale = VALID_MUSICAL_SCALES.includes(params.scale)
+    ? params.scale
+    : "minor";
+  return {
+    enabled: Boolean(params.enabled),
+    root,
+    scale,
+  };
+}
+
+function clampLoopSlotParams(params: LoopSlotParams): LoopSlotParams {
+  return {
+    level: clamp(finiteOr(params.level, DEFAULT_LOOP_SLOT_PARAMS.level), 0, 1.5),
+    pan: clamp(finiteOr(params.pan, DEFAULT_LOOP_SLOT_PARAMS.pan), -1, 1),
+    one_shot: Boolean(params.one_shot),
+    sidechain: clamp(finiteOr(params.sidechain, DEFAULT_LOOP_SLOT_PARAMS.sidechain), 0, 1),
+    muted: Boolean(params.muted),
+    quantized_launch: Boolean(params.quantized_launch),
+  };
+}
+
+function createDefaultLoopSlots(): LoopSlotParams[] {
+  return Array.from({ length: NUM_LOOP_SLOTS }, () => ({ ...DEFAULT_LOOP_SLOT_PARAMS }));
+}
+
+function createDefaultLoopSlotLabels(): (string | null)[] {
+  return Array.from({ length: NUM_LOOP_SLOTS }, () => null);
+}
 
 function finiteOr(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
@@ -88,6 +204,12 @@ function normalizeTelemetry(
     looper_phase: clamp(finiteOr(raw.looper_phase ?? 0, 0), 0, 1),
     snapback_armed: Boolean(raw.snapback_armed ?? false),
     crossfader: clamp(finiteOr(raw.crossfader ?? 0, 0), 0, 1),
+    scale_lock_enabled: Boolean(raw.scale_lock_enabled ?? false),
+    scale_root: ((Math.round(finiteOr(raw.scale_root ?? 0, 0)) % 12) + 12) % 12,
+    loop_slot_loaded: normalizeBoolTuple4(raw.loop_slot_loaded),
+    loop_slot_playing: normalizeBoolTuple4(raw.loop_slot_playing),
+    loop_slot_queued: normalizeBoolTuple4(raw.loop_slot_queued),
+    loop_slot_phase: normalizePhaseTuple4(raw.loop_slot_phase),
   };
 }
 
@@ -117,7 +239,13 @@ function telemetryUiEqual(a: TelemetrySnapshot, b: TelemetrySnapshot): boolean {
     a.looper_frozen === b.looper_frozen &&
     Math.round(a.looper_phase * 60) === Math.round(b.looper_phase * 60) &&
     a.snapback_armed === b.snapback_armed &&
-    Math.round(a.crossfader * 100) === Math.round(b.crossfader * 100)
+    Math.round(a.crossfader * 100) === Math.round(b.crossfader * 100) &&
+    a.scale_lock_enabled === b.scale_lock_enabled &&
+    a.scale_root === b.scale_root &&
+    boolTuple4Equal(a.loop_slot_loaded, b.loop_slot_loaded) &&
+    boolTuple4Equal(a.loop_slot_playing, b.loop_slot_playing) &&
+    boolTuple4Equal(a.loop_slot_queued, b.loop_slot_queued) &&
+    phaseTuple4UiEqual(a.loop_slot_phase, b.loop_slot_phase)
   );
 }
 
@@ -326,6 +454,15 @@ export function useT8Engine() {
   const [looper, setLooperState] = useState<TransitionLooperParams>(() => ({
     ...DEFAULT_TRANSITION_LOOPER_PARAMS,
   }));
+  const [scaleLock, setScaleLockState] = useState<ScaleLockParams>(() => ({
+    ...DEFAULT_SCALE_LOCK_PARAMS,
+  }));
+  const [loopSlots, setLoopSlotsState] = useState<LoopSlotParams[]>(() =>
+    createDefaultLoopSlots()
+  );
+  const [loopSlotLabels, setLoopSlotLabelsState] = useState<(string | null)[]>(() =>
+    createDefaultLoopSlotLabels()
+  );
   const [statusMessage, setStatusMessage] = useState<string>(
     isTauriRuntime() ? "Rust DSP Audio Ready" : "Web WASM DSP — Click PLAY or any pad to start audio"
   );
@@ -350,7 +487,16 @@ export function useT8Engine() {
   controlAllRef.current = controlAll;
   const looperRef = useRef<TransitionLooperParams>(looper);
   looperRef.current = looper;
+  const scaleLockRef = useRef<ScaleLockParams>(scaleLock);
+  scaleLockRef.current = scaleLock;
+  const loopSlotsRef = useRef<LoopSlotParams[]>(loopSlots);
+  loopSlotsRef.current = loopSlots;
+  const loopSlotLabelsRef = useRef<(string | null)[]>(loopSlotLabels);
+  loopSlotLabelsRef.current = loopSlotLabels;
+  const sampleRateRef = useRef<number>(sampleRate);
+  sampleRateRef.current = sampleRate;
   const prevSnapbackArmedRef = useRef<boolean>(false);
+  const snapbackArmedBarRef = useRef<number | null>(null);
   const snapbackCancelPendingRef = useRef<boolean>(false);
   const committedBankRef = useRef<PatternBank>(createFallbackBank());
 
@@ -385,9 +531,16 @@ export function useT8Engine() {
     (raw: Partial<TelemetrySnapshot> | null | undefined) => {
       const normalized = normalizeTelemetry(raw);
       const wasArmed = prevSnapbackArmedRef.current;
+      const armedBar = snapbackArmedBarRef.current;
       prevSnapbackArmedRef.current = normalized.snapback_armed;
 
-      if (wasArmed && !normalized.snapback_armed) {
+      const wrappedAfterArm =
+        !normalized.snapback_armed &&
+        armedBar !== null &&
+        normalized.bar_count > armedBar;
+
+      if ((wasArmed && !normalized.snapback_armed) || wrappedAfterArm) {
+        snapbackArmedBarRef.current = null;
         if (snapbackCancelPendingRef.current) {
           snapbackCancelPendingRef.current = false;
         } else {
@@ -745,6 +898,11 @@ export function useT8Engine() {
     (quantizedToBar: boolean, releaseFx?: ReleaseFx) => {
       const fx = releaseFx ?? masterDjRef.current.release_fx;
       snapbackCancelPendingRef.current = false;
+      if (quantizedToBar && telemetryRef.current.playing) {
+        snapbackArmedBarRef.current = telemetryRef.current.bar_count;
+      } else {
+        snapbackArmedBarRef.current = null;
+      }
       sendCommand({
         type: "arm_drop_snapback",
         quantized_to_bar: quantizedToBar,
@@ -761,6 +919,7 @@ export function useT8Engine() {
     if (prevSnapbackArmedRef.current || telemetryRef.current.snapback_armed) {
       snapbackCancelPendingRef.current = true;
     }
+    snapbackArmedBarRef.current = null;
     sendCommand({ type: "cancel_drop_snapback" });
   }, [sendCommand]);
 
@@ -789,6 +948,133 @@ export function useT8Engine() {
     [sendCommand]
   );
 
+  const updateScaleLock = useCallback(
+    (patch: Partial<ScaleLockParams>) => {
+      const next = clampScaleLockParams({ ...scaleLockRef.current, ...patch });
+      scaleLockRef.current = next;
+      setScaleLockState(next);
+      sendCommand({ type: "set_scale_lock", params: next });
+    },
+    [sendCommand]
+  );
+
+  const loadBuiltinLoopSlot = useCallback(
+    (slot: number, preset: BuiltinLoopPreset) => {
+      const idx = clampSlotIndex(slot);
+      const nextLabels = loopSlotLabelsRef.current.slice();
+      nextLabels[idx] = BUILTIN_LOOP_PRESET_LABELS[preset];
+      loopSlotLabelsRef.current = nextLabels;
+      setLoopSlotLabelsState(nextLabels);
+      sendCommand({ type: "load_builtin_loop_slot", slot: idx, preset });
+      setStatusMessage(`Slot ${idx + 1}: loaded ${BUILTIN_LOOP_PRESET_LABELS[preset]}`);
+    },
+    [sendCommand]
+  );
+
+  const loadLoopSlotFile = useCallback(
+    async (slot: number, file: File) => {
+      const idx = clampSlotIndex(slot);
+      let ctx: AudioContext | null = null;
+      try {
+        setStatusMessage(`Slot ${idx + 1}: decoding ${file.name}...`);
+        const arr = await file.arrayBuffer();
+        const AudioCtx = getAudioContextCtor();
+        ctx = new AudioCtx();
+        const decoded = await ctx.decodeAudioData(arr);
+        if (decoded.length === 0 || decoded.duration <= 0) {
+          throw new Error("Audio file is empty");
+        }
+
+        const targetSr = sampleRateRef.current || decoded.sampleRate || 48000;
+        const durationSec = Math.min(decoded.duration, MAX_LOOP_SLOT_SECONDS);
+        const frameCount = Math.max(1, Math.floor(durationSec * targetSr));
+
+        let stereoBuf: AudioBuffer;
+        if (decoded.sampleRate === targetSr) {
+          stereoBuf = decoded;
+        } else {
+          const offline = new OfflineAudioContext(2, frameCount, targetSr);
+          const source = offline.createBufferSource();
+          source.buffer = decoded;
+          source.connect(offline.destination);
+          source.start(0);
+          stereoBuf = await offline.startRendering();
+        }
+
+        const maxSamples = Math.min(stereoBuf.length, frameCount);
+        const ch0 = stereoBuf.getChannelData(0).subarray(0, maxSamples);
+        const ch1 =
+          stereoBuf.numberOfChannels > 1
+            ? stereoBuf.getChannelData(1).subarray(0, maxSamples)
+            : ch0;
+
+        const nextLabels = loopSlotLabelsRef.current.slice();
+        nextLabels[idx] = file.name;
+        loopSlotLabelsRef.current = nextLabels;
+        setLoopSlotLabelsState(nextLabels);
+
+        sendCommand({
+          type: "load_loop_slot",
+          slot: idx,
+          samples_l: Array.from(ch0),
+          samples_r: Array.from(ch1),
+          params: loopSlotsRef.current[idx],
+        });
+        setStatusMessage(
+          `Slot ${idx + 1}: loaded ${file.name} (${(maxSamples / stereoBuf.sampleRate).toFixed(1)}s)`
+        );
+      } catch (err) {
+        setStatusMessage(`Slot ${idx + 1} audio error: ${String(err)}`);
+      } finally {
+        if (ctx && ctx.state !== "closed") {
+          void ctx.close().catch(() => {});
+        }
+      }
+    },
+    [sendCommand]
+  );
+
+  const updateLoopSlotParams = useCallback(
+    (slot: number, patch: Partial<LoopSlotParams>) => {
+      const idx = clampSlotIndex(slot);
+      const nextParams = clampLoopSlotParams({ ...loopSlotsRef.current[idx], ...patch });
+      const nextSlots = loopSlotsRef.current.slice();
+      nextSlots[idx] = nextParams;
+      loopSlotsRef.current = nextSlots;
+      setLoopSlotsState(nextSlots);
+      sendCommand({ type: "set_loop_slot_params", slot: idx, params: nextParams });
+    },
+    [sendCommand]
+  );
+
+  const triggerLoopSlot = useCallback(
+    (slot: number) => {
+      const idx = clampSlotIndex(slot);
+      sendCommand({ type: "trigger_loop_slot", slot: idx });
+    },
+    [sendCommand]
+  );
+
+  const stopLoopSlot = useCallback(
+    (slot: number, immediate = false) => {
+      const idx = clampSlotIndex(slot);
+      sendCommand({ type: "stop_loop_slot", slot: idx, immediate: Boolean(immediate) });
+    },
+    [sendCommand]
+  );
+
+  const clearLoopSlot = useCallback(
+    (slot: number) => {
+      const idx = clampSlotIndex(slot);
+      const nextLabels = loopSlotLabelsRef.current.slice();
+      nextLabels[idx] = null;
+      loopSlotLabelsRef.current = nextLabels;
+      setLoopSlotLabelsState(nextLabels);
+      sendCommand({ type: "clear_loop_slot", slot: idx });
+    },
+    [sendCommand]
+  );
+
   const activePattern = bank.patterns[bank.active_pattern] ?? bank.patterns[0];
 
   return {
@@ -801,6 +1087,9 @@ export function useT8Engine() {
     crossfader,
     controlAll,
     looper,
+    scaleLock,
+    loopSlots,
+    loopSlotLabels,
     sampleRate,
     loaded,
     stepLoopLen,
@@ -827,6 +1116,13 @@ export function useT8Engine() {
     cancelDropSnapback,
     updateTransitionLooper,
     toggleTransitionFreeze,
+    updateScaleLock,
+    loadBuiltinLoopSlot,
+    loadLoopSlotFile,
+    updateLoopSlotParams,
+    triggerLoopSlot,
+    stopLoopSlot,
+    clearLoopSlot,
     isTauri: isTauriRuntime(),
   };
 }

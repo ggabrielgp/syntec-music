@@ -285,6 +285,50 @@ export const DEFAULT_TRANSITION_LOOPER_PARAMS: TransitionLooperParams = {
   filter: 0.0,
 };
 
+export const NUM_LOOP_SLOTS = 4;
+
+export type MusicalScale =
+  | "minor"
+  | "phrygian"
+  | "dorian"
+  | "harmonic_minor"
+  | "minor_pentatonic"
+  | "major"
+  | "mixolydian"
+  | "chromatic";
+
+export interface ScaleLockParams {
+  enabled: boolean;
+  root: number;
+  scale: MusicalScale;
+}
+
+export const DEFAULT_SCALE_LOCK_PARAMS: ScaleLockParams = {
+  enabled: false,
+  root: 0,
+  scale: "minor",
+};
+
+export type BuiltinLoopPreset = "warm_pad" | "dub_chord" | "vocal_chop" | "club_riser";
+
+export interface LoopSlotParams {
+  level: number;
+  pan: number;
+  one_shot: boolean;
+  sidechain: number;
+  muted: boolean;
+  quantized_launch: boolean;
+}
+
+export const DEFAULT_LOOP_SLOT_PARAMS: LoopSlotParams = {
+  level: 0.85,
+  pan: 0.0,
+  one_shot: false,
+  sidechain: 0.5,
+  muted: false,
+  quantized_launch: true,
+};
+
 export interface TelemetrySnapshot {
   playing: boolean;
   current_step: number;
@@ -310,6 +354,12 @@ export interface TelemetrySnapshot {
   looper_phase: number;
   snapback_armed: boolean;
   crossfader: number;
+  scale_lock_enabled: boolean;
+  scale_root: number;
+  loop_slot_loaded: [boolean, boolean, boolean, boolean];
+  loop_slot_playing: [boolean, boolean, boolean, boolean];
+  loop_slot_queued: [boolean, boolean, boolean, boolean];
+  loop_slot_phase: [number, number, number, number];
 }
 
 export type EngineCommand =
@@ -361,7 +411,20 @@ export type EngineCommand =
   | { type: "arm_drop_snapback"; quantized_to_bar: boolean; release_fx: ReleaseFx }
   | { type: "cancel_drop_snapback" }
   | { type: "set_transition_looper"; params: TransitionLooperParams }
-  | { type: "toggle_transition_freeze"; bars: number };
+  | { type: "toggle_transition_freeze"; bars: number }
+  | { type: "set_scale_lock"; params: ScaleLockParams }
+  | {
+      type: "load_loop_slot";
+      slot: number;
+      samples_l: number[];
+      samples_r: number[];
+      params: LoopSlotParams;
+    }
+  | { type: "load_builtin_loop_slot"; slot: number; preset: BuiltinLoopPreset }
+  | { type: "set_loop_slot_params"; slot: number; params: LoopSlotParams }
+  | { type: "trigger_loop_slot"; slot: number }
+  | { type: "stop_loop_slot"; slot: number; immediate: boolean }
+  | { type: "clear_loop_slot"; slot: number };
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 

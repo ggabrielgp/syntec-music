@@ -1,12 +1,31 @@
 import { useEffect, useRef, useState } from "react";
-import { RotateCcw, Shield, Snowflake, Target, X, Zap } from "lucide-react";
 import {
+  Lock,
+  Play,
+  RotateCcw,
+  Shield,
+  Snowflake,
+  Square,
+  Target,
+  Trash2,
+  Upload,
+  VolumeX,
+  X,
+  Zap,
+} from "lucide-react";
+import {
+  BuiltinLoopPreset,
   ControlAllParams,
+  DEFAULT_LOOP_SLOT_PARAMS,
   DEFAULT_PERFORMANCE_SCENE,
+  LoopSlotParams,
   MasterDjParams,
+  MusicalScale,
+  NUM_LOOP_SLOTS,
   PerformanceScene,
   PunchInFx,
   ReleaseFx,
+  ScaleLockParams,
   TelemetrySnapshot,
   TransitionLooperParams,
 } from "../types/t8";
@@ -20,6 +39,9 @@ interface MasterDjStagePanelProps {
   crossfader: number;
   controlAll: ControlAllParams;
   looper: TransitionLooperParams;
+  scaleLock: ScaleLockParams;
+  loopSlots: LoopSlotParams[];
+  loopSlotLabels: (string | null)[];
   onUpdateMasterDj: (patch: Partial<MasterDjParams>) => void;
   onSetPunchInFx: (fx: PunchInFx) => void;
   onTriggerReleaseFx: (fx: ReleaseFx) => void;
@@ -32,6 +54,13 @@ interface MasterDjStagePanelProps {
   onCancelDropSnapback: () => void;
   onUpdateTransitionLooper: (patch: Partial<TransitionLooperParams>) => void;
   onToggleTransitionFreeze: (bars?: number) => void;
+  onUpdateScaleLock: (patch: Partial<ScaleLockParams>) => void;
+  onLoadBuiltinLoopSlot: (slot: number, preset: BuiltinLoopPreset) => void;
+  onLoadLoopSlotFile: (slot: number, file: File) => void | Promise<void>;
+  onUpdateLoopSlotParams: (slot: number, patch: Partial<LoopSlotParams>) => void;
+  onTriggerLoopSlot: (slot: number) => void;
+  onStopLoopSlot: (slot: number, immediate?: boolean) => void;
+  onClearLoopSlot: (slot: number) => void;
   onClose: () => void;
 }
 
@@ -138,6 +167,26 @@ const CONTROL_ALL_SLIDERS: { key: "decay" | "tune" | "filter" | "drive" | "send"
   { key: "send", label: "SEND" },
 ];
 
+const SCALE_ROOT_NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] as const;
+
+const SCALE_OPTIONS: { id: MusicalScale; label: string }[] = [
+  { id: "minor", label: "Minor" },
+  { id: "phrygian", label: "Phrygian" },
+  { id: "dorian", label: "Dorian" },
+  { id: "harmonic_minor", label: "Harm. Minor" },
+  { id: "minor_pentatonic", label: "Pentatonic" },
+  { id: "major", label: "Major" },
+  { id: "mixolydian", label: "Mixolydian" },
+  { id: "chromatic", label: "Chromatic" },
+];
+
+const LOOP_PRESET_CHIPS: { id: BuiltinLoopPreset; shortLabel: string; fullLabel: string }[] = [
+  { id: "warm_pad", shortLabel: "PAD", fullLabel: "Warm Pad" },
+  { id: "dub_chord", shortLabel: "DUB", fullLabel: "Dub Chord" },
+  { id: "vocal_chop", shortLabel: "VOX", fullLabel: "Vocal Chop" },
+  { id: "club_riser", shortLabel: "RISER", fullLabel: "Club Riser" },
+];
+
 function meterPercent(value: number): number {
   return Math.max(0, Math.min(100, Math.round(value * 100)));
 }
@@ -168,6 +217,9 @@ export function MasterDjStagePanel({
   crossfader,
   controlAll,
   looper,
+  scaleLock,
+  loopSlots,
+  loopSlotLabels,
   onUpdateMasterDj,
   onSetPunchInFx,
   onTriggerReleaseFx,
@@ -180,12 +232,20 @@ export function MasterDjStagePanel({
   onCancelDropSnapback,
   onUpdateTransitionLooper,
   onToggleTransitionFreeze,
+  onUpdateScaleLock,
+  onLoadBuiltinLoopSlot,
+  onLoadLoopSlotFile,
+  onUpdateLoopSlotParams,
+  onTriggerLoopSlot,
+  onStopLoopSlot,
+  onClearLoopSlot,
   onClose,
 }: MasterDjStagePanelProps) {
   const [heldPad, setHeldPad] = useState<PunchInFx>("off");
   const [editSlot, setEditSlot] = useState<"A" | "B">("B");
   const [showSceneEditor, setShowSceneEditor] = useState<boolean>(false);
   const heldPadRef = useRef<PunchInFx>("off");
+  const fileInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const onSetPunchInFxRef = useRef(onSetPunchInFx);
   onSetPunchInFxRef.current = onSetPunchInFx;
 
@@ -266,6 +326,9 @@ export function MasterDjStagePanel({
   };
   const crossfaderPct = Math.round(crossfader * 100);
   const looperPhasePct = Math.max(0, Math.min(100, Math.round((telemetry.looper_phase || 0) * 100)));
+  const activeScaleLabel =
+    SCALE_OPTIONS.find((opt) => opt.id === scaleLock.scale)?.label ?? "Minor";
+  const activeRootLabel = SCALE_ROOT_NOTES[scaleLock.root % 12] ?? "C";
 
   return (
     <section className="dj-stage-panel" aria-label="Master DJ Stage">
@@ -798,6 +861,276 @@ export function MasterDjStagePanel({
             <span className="dj-band-val">{formatFilterReadout(looper.filter)}</span>
           </div>
         </div>
+      </div>
+
+      {/* ROW 3: PHASE 3 HARMONIC SCALE LOCK */}
+      <div className="dj-scale-bar" role="region" aria-label="Harmonic Scale Lock">
+        <div className="dj-scale-left">
+          <button
+            type="button"
+            aria-pressed={scaleLock.enabled}
+            className={`dj-scale-toggle ${scaleLock.enabled ? "is-active" : ""}`}
+            onClick={() => onUpdateScaleLock({ enabled: !scaleLock.enabled })}
+          >
+            <Lock size={11} /> SCALE LOCK
+          </button>
+          <span className="dj-card-readout dj-scale-readout">
+            {scaleLock.enabled ? `${activeRootLabel} ${activeScaleLabel}` : "BYPASSED"}
+          </span>
+        </div>
+
+        <div className="dj-scale-controls">
+          <label className="dj-scale-field">
+            <span className="dj-scale-field-label">ROOT</span>
+            <select
+              aria-label="Scale lock root note"
+              className="dj-select"
+              value={scaleLock.root}
+              onChange={(e) => onUpdateScaleLock({ root: Number(e.target.value) })}
+            >
+              {SCALE_ROOT_NOTES.map((note, idx) => (
+                <option key={note} value={idx}>
+                  {note}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="dj-scale-field">
+            <span className="dj-scale-field-label">SCALE</span>
+            <select
+              aria-label="Scale lock scale"
+              className="dj-select"
+              value={scaleLock.scale}
+              onChange={(e) => onUpdateScaleLock({ scale: e.target.value as MusicalScale })}
+            >
+              {SCALE_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </div>
+
+      {/* ROW 4: PHASE 3 4-SLOT LOOP / STEM DECK */}
+      <div className="dj-loop-deck-grid" role="region" aria-label="4-Slot Loop and Stem Deck">
+        {Array.from({ length: NUM_LOOP_SLOTS }, (_, i) => {
+          const slotParams = loopSlots[i] ?? DEFAULT_LOOP_SLOT_PARAMS;
+          const loaded = Boolean(telemetry.loop_slot_loaded?.[i]);
+          const playing = Boolean(telemetry.loop_slot_playing?.[i]);
+          const queued = Boolean(telemetry.loop_slot_queued?.[i]);
+          const phasePct = Math.max(
+            0,
+            Math.min(100, Math.round((telemetry.loop_slot_phase?.[i] || 0) * 100))
+          );
+          const label = loopSlotLabels[i] ?? null;
+
+          const statusText = playing
+            ? "PLAYING"
+            : queued
+              ? "QUEUED BAR 1"
+              : loaded
+                ? "READY"
+                : "EMPTY";
+          const statusClass = playing
+            ? "is-playing"
+            : queued
+              ? "is-queued"
+              : loaded
+                ? "is-ready"
+                : "is-empty";
+
+          const handlePadClick = () => {
+            if (!loaded) return;
+            if (playing || queued) {
+              onStopLoopSlot(i, !slotParams.quantized_launch);
+            } else {
+              onTriggerLoopSlot(i);
+            }
+          };
+
+          return (
+            <div className={`dj-card dj-slot-card ${statusClass}`} key={i}>
+              <div className="dj-card-head">
+                <span className="dj-card-label">SLOT {i + 1}</span>
+                <span className={`dj-slot-status ${statusClass}`}>{statusText}</span>
+              </div>
+
+              <div className="dj-slot-label" title={label ?? "No stem loaded"}>
+                {label ?? "No stem loaded"}
+              </div>
+
+              <button
+                type="button"
+                disabled={!loaded}
+                aria-pressed={playing}
+                className={`dj-slot-pad ${statusClass}`}
+                onClick={handlePadClick}
+              >
+                <span className="dj-slot-pad-main">
+                  {playing ? (
+                    <Square size={12} fill="currentColor" />
+                  ) : (
+                    <Play size={12} fill="currentColor" />
+                  )}
+                  <span>{statusText}</span>
+                </span>
+                <span className="dj-slot-pad-sub">
+                  {playing
+                    ? slotParams.quantized_launch
+                      ? "STOP BAR 1"
+                      : "STOP NOW"
+                    : queued
+                      ? "CANCEL QUEUE"
+                      : loaded
+                        ? slotParams.quantized_launch
+                          ? "LAUNCH BAR 1"
+                          : "LAUNCH NOW"
+                        : "LOAD STEM"}
+                </span>
+                <span className="dj-slot-phase-track" aria-hidden="true">
+                  <span
+                    className={`dj-slot-phase-fill ${playing ? "is-playing" : ""}`}
+                    style={{ width: `${playing ? phasePct : 0}%` }}
+                  />
+                </span>
+              </button>
+
+              <div className="dj-slot-presets" role="group" aria-label={`Slot ${i + 1} starter presets`}>
+                {LOOP_PRESET_CHIPS.map((preset) => {
+                  const isActive = loaded && label === preset.fullLabel;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      aria-pressed={isActive}
+                      className={`dj-slot-chip ${isActive ? "is-active" : ""}`}
+                      onClick={() => onLoadBuiltinLoopSlot(i, preset.id)}
+                      title={`Load ${preset.fullLabel} synced to BPM and Scale Lock`}
+                    >
+                      {preset.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="dj-slot-file-row">
+                <input
+                  ref={(el) => {
+                    fileInputRefs.current[i] = el;
+                  }}
+                  type="file"
+                  accept="audio/*"
+                  className="dj-slot-file-input"
+                  tabIndex={-1}
+                  aria-label={`Upload audio file to slot ${i + 1}`}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) {
+                      void onLoadLoopSlotFile(i, file);
+                    }
+                    e.target.value = "";
+                  }}
+                />
+                <button
+                  type="button"
+                  className="dj-slot-action-btn"
+                  onClick={() => fileInputRefs.current[i]?.click()}
+                  title="Load WAV, MP3, or OGG audio into this slot"
+                >
+                  <Upload size={10} /> LOAD
+                </button>
+                <button
+                  type="button"
+                  className="dj-slot-action-btn is-clear"
+                  disabled={!loaded && !label}
+                  onClick={() => onClearLoopSlot(i)}
+                  title="Clear slot"
+                >
+                  <Trash2 size={10} /> CLR
+                </button>
+              </div>
+
+              <div className="dj-slot-sliders">
+                <div className="dj-slot-slider-row">
+                  <span className="dj-ctrl-name">LVL</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1.5}
+                    step={0.01}
+                    value={slotParams.level}
+                    aria-label={`Slot ${i + 1} level`}
+                    className="dj-slider"
+                    onChange={(e) =>
+                      onUpdateLoopSlotParams(i, { level: Number(e.target.value) })
+                    }
+                    onDoubleClick={() =>
+                      onUpdateLoopSlotParams(i, { level: DEFAULT_LOOP_SLOT_PARAMS.level })
+                    }
+                  />
+                  <span className="dj-band-val">{Math.round(slotParams.level * 100)}%</span>
+                </div>
+                <div className="dj-slot-slider-row">
+                  <span className="dj-ctrl-name">SC</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={slotParams.sidechain}
+                    aria-label={`Slot ${i + 1} sidechain ducking`}
+                    className="dj-slider"
+                    onChange={(e) =>
+                      onUpdateLoopSlotParams(i, { sidechain: Number(e.target.value) })
+                    }
+                    onDoubleClick={() =>
+                      onUpdateLoopSlotParams(i, { sidechain: DEFAULT_LOOP_SLOT_PARAMS.sidechain })
+                    }
+                  />
+                  <span className="dj-band-val">{Math.round(slotParams.sidechain * 100)}%</span>
+                </div>
+              </div>
+
+              <div className="dj-slot-toggles">
+                <button
+                  type="button"
+                  aria-pressed={slotParams.one_shot}
+                  className={`dj-slot-toggle ${slotParams.one_shot ? "is-alt" : ""}`}
+                  onClick={() =>
+                    onUpdateLoopSlotParams(i, { one_shot: !slotParams.one_shot })
+                  }
+                >
+                  {slotParams.one_shot ? "1-SHOT" : "LOOP"}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={slotParams.quantized_launch}
+                  className={`dj-slot-toggle ${slotParams.quantized_launch ? "is-quant" : "is-now"}`}
+                  onClick={() =>
+                    onUpdateLoopSlotParams(i, {
+                      quantized_launch: !slotParams.quantized_launch,
+                    })
+                  }
+                >
+                  {slotParams.quantized_launch ? "QUANT" : "NOW"}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={slotParams.muted}
+                  className={`dj-slot-toggle ${slotParams.muted ? "is-muted" : ""}`}
+                  onClick={() =>
+                    onUpdateLoopSlotParams(i, { muted: !slotParams.muted })
+                  }
+                  title="Mute slot"
+                >
+                  <VolumeX size={10} /> MUTE
+                </button>
+              </div>
+            </div>
+          );
+        })}
       </div>
     </section>
   );
