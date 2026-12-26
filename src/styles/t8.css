@@ -132,6 +132,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   font-family: var(--font-mono);
   font-size: 11px;
   color: #939aa6;
@@ -4746,7 +4747,14 @@ html.t8-compact-landscape .t8-hiw-hud-exit {
    LIVE SESSION HELPER (HYBRID DJ COPILOT HUD)
    ================================================================ */
 .t8-top-status.is-live-hud {
-  max-width: none;
+  max-width: 1120px;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.t8-top-status.is-live-hud .t8-top-status-right {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 .t8-top-status.is-live-hud .t8-tutorial-entry,
@@ -4762,8 +4770,9 @@ html.t8-compact-landscape .t8-hiw-hud-exit {
 
 .t8-top-status-left:has(.t8-live-hud),
 .t8-top-status-left:has(.t8-live-orbs-deck) {
-  flex: 1 1 auto;
+  flex: 1 1 560px;
   min-width: 0;
+  max-width: 100%;
 }
 
 .t8-live-entry.is-active {
@@ -4780,7 +4789,9 @@ html.t8-compact-landscape .t8-hiw-hud-exit {
   align-items: center;
   gap: 14px;
   width: 100%;
-  padding: 6px 12px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px 14px;
   border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: radial-gradient(
