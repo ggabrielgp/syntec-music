@@ -936,10 +936,14 @@ export function useT8Engine() {
   const toggleTransitionFreeze = useCallback(
     (bars?: number) => {
       const clampedBars = clampLooperBars(bars ?? looperRef.current.bars);
+      const nextFrozen =
+        looperRef.current.frozen && looperRef.current.bars !== clampedBars
+          ? true
+          : !looperRef.current.frozen;
       const next: TransitionLooperParams = {
         ...looperRef.current,
         bars: clampedBars,
-        frozen: !looperRef.current.frozen,
+        frozen: nextFrozen,
       };
       looperRef.current = next;
       setLooperState(next);
@@ -961,6 +965,45 @@ export function useT8Engine() {
   const loadBuiltinLoopSlot = useCallback(
     (slot: number, preset: BuiltinLoopPreset) => {
       const idx = clampSlotIndex(slot);
+      const presetDefaults: Record<BuiltinLoopPreset, LoopSlotParams> = {
+        warm_pad: {
+          level: 0.72,
+          pan: 0.0,
+          one_shot: false,
+          sidechain: 0.6,
+          muted: false,
+          quantized_launch: true,
+        },
+        dub_chord: {
+          level: 0.8,
+          pan: 0.0,
+          one_shot: false,
+          sidechain: 0.45,
+          muted: false,
+          quantized_launch: true,
+        },
+        vocal_chop: {
+          level: 0.78,
+          pan: 0.0,
+          one_shot: false,
+          sidechain: 0.35,
+          muted: false,
+          quantized_launch: true,
+        },
+        club_riser: {
+          level: 0.75,
+          pan: 0.0,
+          one_shot: true,
+          sidechain: 0.2,
+          muted: false,
+          quantized_launch: true,
+        },
+      };
+      const nextSlots = loopSlotsRef.current.slice();
+      nextSlots[idx] = { ...presetDefaults[preset] };
+      loopSlotsRef.current = nextSlots;
+      setLoopSlotsState(nextSlots);
+
       const nextLabels = loopSlotLabelsRef.current.slice();
       nextLabels[idx] = BUILTIN_LOOP_PRESET_LABELS[preset];
       loopSlotLabelsRef.current = nextLabels;
@@ -1066,6 +1109,11 @@ export function useT8Engine() {
   const clearLoopSlot = useCallback(
     (slot: number) => {
       const idx = clampSlotIndex(slot);
+      const nextSlots = loopSlotsRef.current.slice();
+      nextSlots[idx] = { ...DEFAULT_LOOP_SLOT_PARAMS };
+      loopSlotsRef.current = nextSlots;
+      setLoopSlotsState(nextSlots);
+
       const nextLabels = loopSlotLabelsRef.current.slice();
       nextLabels[idx] = null;
       loopSlotLabelsRef.current = nextLabels;

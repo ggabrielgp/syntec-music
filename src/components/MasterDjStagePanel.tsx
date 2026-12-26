@@ -926,25 +926,33 @@ export function MasterDjStagePanel({
           );
           const label = loopSlotLabels[i] ?? null;
 
-          const statusText = playing
-            ? "PLAYING"
-            : queued
-              ? "QUEUED BAR 1"
-              : loaded
-                ? "READY"
-                : "EMPTY";
-          const statusClass = playing
-            ? "is-playing"
-            : queued
+          const statusText =
+            playing && queued
+              ? slotParams.one_shot
+                ? "RETRIG BAR 1"
+                : "STOP BAR 1"
+              : playing
+                ? "PLAYING"
+                : queued
+                  ? "QUEUED BAR 1"
+                  : loaded
+                    ? "READY"
+                    : "EMPTY";
+          const statusClass =
+            playing && queued
               ? "is-queued"
-              : loaded
-                ? "is-ready"
-                : "is-empty";
+              : playing
+                ? "is-playing"
+                : queued
+                  ? "is-queued"
+                  : loaded
+                    ? "is-ready"
+                    : "is-empty";
 
           const handlePadClick = () => {
             if (!loaded) return;
-            if (playing || queued) {
-              onStopLoopSlot(i, !slotParams.quantized_launch);
+            if (!playing && queued) {
+              onStopLoopSlot(i, true);
             } else {
               onTriggerLoopSlot(i);
             }
