@@ -121,6 +121,39 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
   const [view3D, setView3D] = useState<boolean>(true);
+  const [viewTilting, setViewTilting] = useState<boolean>(false);
+  const viewTiltTimerRef = useRef<number | null>(null);
+  const stepPaintRef = useRef<{
+    pointerId: number;
+    startStep: number;
+    lastStep: number;
+    targetState: boolean;
+    swiping: boolean;
+    painted: Set<number>;
+  } | null>(null);
+  const pageRef = useRef<0 | 1>(page);
+  pageRef.current = page;
+  const applyStepPaintRef = useRef<(stepIdx: number, targetActive: boolean) => void>(() => {});
+
+  const toggleView3D = () => {
+    setViewTilting(true);
+    setView3D((v) => !v);
+    if (viewTiltTimerRef.current !== null) {
+      window.clearTimeout(viewTiltTimerRef.current);
+    }
+    viewTiltTimerRef.current = window.setTimeout(() => {
+      viewTiltTimerRef.current = null;
+      setViewTilting(false);
+    }, 480);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (viewTiltTimerRef.current !== null) {
+        window.clearTimeout(viewTiltTimerRef.current);
+      }
+    };
+  }, []);
   const { portraitLock, compactLandscape } = useViewportLayout(menuOpen);
   const tutorial = useTutorial({
     pattern: activePattern,
@@ -1092,7 +1125,7 @@ export default function App() {
       return;
     }
 
-    // STEP mode: begin hold-to-edit (normal toggle fires on release if no combo used)
+    // STEP mode: begin hold-to-edit OR swipe-to-paint across the 16-step row
     const stepIdx = page * 16 + localIdx;
     setSelectedStep(stepIdx);
     heldStepRef.current = stepIdx;
@@ -1101,7 +1134,147 @@ export default function App() {
     setHeldStep(stepIdx);
     setHeldStepRhythmField("prob");
     setHeldStepBassField("note");
+
+    const currentState = (() => {
+      if (accentPaintMode === "rhythm_accent" && !isBass) {
+        return Boolean(activePattern.rhythm_accent_steps?.[stepIdx]);
+      }
+      if (accentPaintMode === "bass_accent" && isBass) {
+        return Boolean(activePattern.bass_steps[stepIdx]?.accent);
+      }
+      if (accentPaintMode === "bass_slide" && isBass) {
+        return Boolean(activePattern.bass_steps[stepIdx]?.slide);
+      }
+      if (isBass) {
+        return Boolean(activePattern.bass_steps[stepIdx]?.active);
+      }
+      return Boolean(activePattern.drum_steps[trackIndex(selectedTrack)][stepIdx]?.active);
+    })();
+
+    stepPaintRef.current = {
+      pointerId: pointerId ?? -1,
+      startStep: stepIdx,
+      lastStep: stepIdx,
+      targetState: !currentState,
+      swiping: false,
+      painted: new Set<number>(),
+    };
   };
+
+  const applyStepPaint = (stepIdx: number, targetActive: boolean) => {
+    userMutatedRef.current = true;
+    if (accentPaintMode === "rhythm_accent" && !isBass) {
+      sendCommand({ type: "set_rhythm_accent_step", step: stepIdx, accent: targetActive });
+      flashDisplay("r.ACC");
+      return;
+    }
+    if (accentPaintMode === "bass_accent" && isBass) {
+      const prev = activePattern.bass_steps[stepIdx];
+      sendCommand({ type: "set_bass_step", step: stepIdx, value: { ...prev, accent: targetActive } });
+      flashDisplay("b.ACC");
+      return;
+    }
+    if (accentPaintMode === "bass_slide" && isBass) {
+      const prev = activePattern.bass_steps[stepIdx];
+      sendCommand({
+        type: "set_bass_step",
+        step: stepIdx,
+        value: { ...prev, slide: targetActive, gate: targetActive ? 0.95 : 0.55 },
+      });
+      flashDisplay("b.SLd");
+      return;
+    }
+
+    if (isBass) {
+      const prev = activePattern.bass_steps[stepIdx];
+      const tutHit =
+        targetActive && tutorial.active
+          ? tutorial.step?.bassHits?.find((hit) => hit.step === stepIdx)
+          : undefined;
+      const nextStep = tutHit
+        ? bassStepValue(tutHit)
+        : { ...prev, active: targetActive, tie: false };
+      sendCommand({
+        type: "set_bass_step",
+        step: stepIdx,
+        value: nextStep,
+      });
+      if (tutHit) {
+        flashDisplay(
+          tutHit.tie
+            ? "n.tIE"
+            : `${tutHit.accent ? "A." : "n."}${midiToNoteName(tutHit.note)}`
+        );
+      }
+    } else {
+      const prev = activePattern.drum_steps[trackIndex(selectedTrack)][stepIdx];
+      const tutHit =
+        targetActive && tutorial.active
+          ? tutorial.step?.drumHits?.find(
+              (hit) => hit.track === selectedTrack && hit.step === stepIdx
+            )
+          : undefined;
+      sendCommand({
+        type: "set_drum_step",
+        track: selectedTrack,
+        step: stepIdx,
+        value: tutHit ? drumStepValue(tutHit) : { ...prev, active: targetActive },
+      });
+    }
+  };
+  applyStepPaintRef.current = applyStepPaint;
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const drag = stepPaintRef.current;
+      if (!drag || (drag.pointerId !== -1 && e.pointerId !== drag.pointerId)) return;
+      const el = document
+        .elementFromPoint(e.clientX, e.clientY)
+        ?.closest<HTMLElement>("[data-step-local]");
+      if (!el) return;
+      const localAttr = Number(el.dataset.stepLocal);
+      if (!Number.isInteger(localAttr)) return;
+      const hoveredIdx = pageRef.current * 16 + localAttr;
+
+      if (!drag.swiping) {
+        if (hoveredIdx === drag.startStep) return;
+        drag.swiping = true;
+        // Cancel hold-to-edit so releasing after swipe will not re-toggle the start step.
+        heldStepRef.current = null;
+        heldStepPointerIdRef.current = null;
+        heldStepComboUsedRef.current = true;
+        setHeldStep(null);
+        applyStepPaintRef.current(drag.startStep, drag.targetState);
+        drag.painted.add(drag.startStep);
+        drag.lastStep = drag.startStep;
+      }
+
+      // Interpolate between lastStep and hoveredIdx so fast swipes never skip steps.
+      const dir = hoveredIdx >= drag.lastStep ? 1 : -1;
+      for (let s = drag.lastStep + dir; dir > 0 ? s <= hoveredIdx : s >= hoveredIdx; s += dir) {
+        if (!drag.painted.has(s)) {
+          applyStepPaintRef.current(s, drag.targetState);
+          drag.painted.add(s);
+        }
+      }
+      drag.lastStep = hoveredIdx;
+    };
+
+    const onPointerEnd = (e: PointerEvent) => {
+      const drag = stepPaintRef.current;
+      if (!drag || (drag.pointerId !== -1 && e.pointerId !== drag.pointerId)) return;
+      stepPaintRef.current = null;
+    };
+
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("pointerup", onPointerEnd);
+    window.addEventListener("pointercancel", onPointerEnd);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerEnd);
+      window.removeEventListener("pointercancel", onPointerEnd);
+    };
+  }, []);
 
   const handleStepKeyRelease = (localIdx: number) => {
     if (deckMode === "KYBD" && KEY_DEFS[localIdx].semitone !== null) {
@@ -1118,6 +1291,10 @@ export default function App() {
     }
     if (deckMode === "STEP") {
       const stepIdx = page * 16 + localIdx;
+      const paintDrag = stepPaintRef.current;
+      const wasSwiping = Boolean(paintDrag?.swiping);
+      stepPaintRef.current = null;
+
       const wasHeld = heldStepRef.current === stepIdx;
       const comboUsed = heldStepComboUsedRef.current;
       if (wasHeld) {
@@ -1126,71 +1303,23 @@ export default function App() {
         heldStepComboUsedRef.current = false;
         setHeldStep(null);
       }
-      if (!wasHeld || comboUsed) return;
+      if (wasSwiping || !wasHeld || comboUsed) return;
 
-      userMutatedRef.current = true;
-      if (accentPaintMode === "rhythm_accent" && !isBass) {
-        const prev = Boolean(activePattern.rhythm_accent_steps?.[stepIdx]);
-        sendCommand({ type: "set_rhythm_accent_step", step: stepIdx, accent: !prev });
-        flashDisplay("r.ACC");
-        return;
-      }
-      if (accentPaintMode === "bass_accent" && isBass) {
-        const prev = activePattern.bass_steps[stepIdx];
-        sendCommand({ type: "set_bass_step", step: stepIdx, value: { ...prev, accent: !prev.accent } });
-        flashDisplay("b.ACC");
-        return;
-      }
-      if (accentPaintMode === "bass_slide" && isBass) {
-        const prev = activePattern.bass_steps[stepIdx];
-        const nextSlide = !prev.slide;
-        sendCommand({
-          type: "set_bass_step",
-          step: stepIdx,
-          value: { ...prev, slide: nextSlide, gate: nextSlide ? 0.95 : 0.55 },
-        });
-        flashDisplay("b.SLd");
-        return;
-      }
-
-      if (isBass) {
-        const prev = activePattern.bass_steps[stepIdx];
-        const nextActive = !prev.active;
-        const tutHit =
-          nextActive && tutorial.active
-            ? tutorial.step?.bassHits?.find((hit) => hit.step === stepIdx)
-            : undefined;
-        const nextStep = tutHit
-          ? bassStepValue(tutHit)
-          : { ...prev, active: nextActive, tie: false };
-        sendCommand({
-          type: "set_bass_step",
-          step: stepIdx,
-          value: nextStep,
-        });
-        if (tutHit) {
-          flashDisplay(
-            tutHit.tie
-              ? "n.tIE"
-              : `${tutHit.accent ? "A." : "n."}${midiToNoteName(tutHit.note)}`
-          );
+      const targetActive = paintDrag ? paintDrag.targetState : (() => {
+        if (accentPaintMode === "rhythm_accent" && !isBass) {
+          return !Boolean(activePattern.rhythm_accent_steps?.[stepIdx]);
         }
-      } else {
-        const prev = activePattern.drum_steps[trackIndex(selectedTrack)][stepIdx];
-        const nextActive = !prev.active;
-        const tutHit =
-          nextActive && tutorial.active
-            ? tutorial.step?.drumHits?.find(
-                (hit) => hit.track === selectedTrack && hit.step === stepIdx
-              )
-            : undefined;
-        sendCommand({
-          type: "set_drum_step",
-          track: selectedTrack,
-          step: stepIdx,
-          value: tutHit ? drumStepValue(tutHit) : { ...prev, active: nextActive },
-        });
-      }
+        if (accentPaintMode === "bass_accent" && isBass) {
+          return !activePattern.bass_steps[stepIdx].accent;
+        }
+        if (accentPaintMode === "bass_slide" && isBass) {
+          return !activePattern.bass_steps[stepIdx].slide;
+        }
+        if (isBass) return !activePattern.bass_steps[stepIdx].active;
+        return !activePattern.drum_steps[trackIndex(selectedTrack)][stepIdx].active;
+      })();
+
+      applyStepPaint(stepIdx, targetActive);
     }
   };
 
@@ -1634,7 +1763,12 @@ export default function App() {
               if (howItWorks.active) {
                 howItWorks.exit();
               }
-              if (tutorial.phase === "running" || tutorial.phase === "confirm" || tutorial.phase === "complete") {
+              if (
+                tutorial.phase === "running" ||
+                tutorial.phase === "hold" ||
+                tutorial.phase === "confirm" ||
+                tutorial.phase === "complete"
+              ) {
                 tutorial.requestExit();
                 return;
               }
@@ -1646,7 +1780,7 @@ export default function App() {
           </button>
           <button
             className={`t8-desk-pill t8-view-toggle ${view3D ? "is-active" : ""}`}
-            onClick={() => setView3D((v) => !v)}
+            onClick={toggleView3D}
             title="Alternar entre perspectiva 3D diagonal y vista superior plana"
           >
             {view3D ? "3D VIEW" : "TOP VIEW"}
@@ -1695,8 +1829,15 @@ export default function App() {
           3D STUDIO STAGE — PHOTOREALISTIC ROLAND AIRA COMPACT T-8
           ================================================================ */}
       <div className="t8-stage-slot">
-      <div className={`t8-stage ${view3D ? "is-3d" : "is-flat"}`}>
-        <div className="t8-rig">
+      <div className={`t8-stage ${view3D ? "is-3d" : "is-flat"} ${viewTilting ? "is-tilting" : ""}`}>
+        <div
+          className="t8-rig"
+          onTransitionEnd={(e) => {
+            if (e.target === e.currentTarget && e.propertyName === "transform") {
+              setViewTilting(false);
+            }
+          }}
+        >
           <div className="t8-desk-shadow" aria-hidden="true" />
           <main
             className="t8-hardware"
@@ -2535,6 +2676,7 @@ export default function App() {
                   return (
                     <div key={localIdx} className="t8-key-slot">
                       <button
+                        data-step-local={localIdx}
                         className={[
                           "t8-silicone-key",
                           litClass,

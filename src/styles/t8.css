@@ -274,6 +274,10 @@ body,
   width: 100%;
   position: relative;
   z-index: 2;
+  contain: layout style paint;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform: translateZ(0);
   border-radius: 26px 26px 18px 18px;
   padding: 15px 25px 24px;
   /* Layered matte ABS grain + studio overhead softbox reflection */
@@ -361,6 +365,25 @@ body,
 .t8-stage.is-flat .t8-orange-base {
   transform: scaleY(0.235);
   opacity: 0.92;
+}
+
+/* Prevent WebKit (iPad/iPhone Safari) from re-rasterizing 45+ multi-layer box-shadows
+   on every frame during the 3D <-> TOP VIEW tilt animation. */
+.t8-stage.is-tilting .t8-rubber-btn,
+.t8-stage.is-tilting .t8-btn-led,
+.t8-stage.is-tilting .t8-silicone-key,
+.t8-stage.is-tilting .t8k-barrel {
+  transition: none !important;
+}
+
+@media (pointer: coarse) {
+  .t8-stage {
+    --t8-tilt-ms: 320ms;
+  }
+
+  .t8-stage.is-tilting .t8-hardware {
+    will-change: transform;
+  }
 }
 
 /* ================================================================
@@ -1509,6 +1532,9 @@ body,
   grid-template-columns: repeat(16, 1fr);
   gap: 10px;
   padding: 2px 4px 4px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .t8-key-slot {
@@ -1525,6 +1551,9 @@ body,
   padding: 4px 2px 3px;
   border: 2px solid #1d2026;
   cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
   display: flex;
   flex-direction: column;
   align-items: center;
