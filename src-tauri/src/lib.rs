@@ -146,7 +146,14 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         | EngineCommand::ArmDropSnapback { .. }
         | EngineCommand::CancelDropSnapback
         | EngineCommand::SetTransitionLooper { .. }
-        | EngineCommand::ToggleTransitionFreeze { .. } => {}
+        | EngineCommand::ToggleTransitionFreeze { .. }
+        | EngineCommand::SetScaleLock { .. }
+        | EngineCommand::LoadLoopSlot { .. }
+        | EngineCommand::LoadBuiltinLoopSlot { .. }
+        | EngineCommand::SetLoopSlotParams { .. }
+        | EngineCommand::TriggerLoopSlot { .. }
+        | EngineCommand::StopLoopSlot { .. }
+        | EngineCommand::ClearLoopSlot { .. } => {}
     }
 }
 

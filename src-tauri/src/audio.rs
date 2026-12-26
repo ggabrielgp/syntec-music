@@ -5,7 +5,7 @@ use std::sync::{
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rtrb::{Consumer, Producer, RingBuffer};
-use syntec_dsp::{EngineCommand, PatternBank, SynthEngine, TelemetrySnapshot};
+use syntec_dsp::{EngineCommand, PatternBank, SynthEngine, TelemetrySnapshot, NUM_LOOP_SLOTS};
 
 /// Lock-free atomic snapshot shared between the real-time audio callback (single writer)
 /// and UI/Tauri polling threads (readers).
@@ -35,6 +35,26 @@ pub struct AtomicTelemetry {
     looper_phase_bits: AtomicU32,
     snapback_armed: AtomicBool,
     crossfader_bits: AtomicU32,
+    scale_lock_enabled: AtomicBool,
+    scale_root: AtomicU8,
+    loop_slot_loaded_mask: AtomicU8,
+    loop_slot_playing_mask: AtomicU8,
+    loop_slot_queued_mask: AtomicU8,
+    loop_slot_phase_bits: [AtomicU32; NUM_LOOP_SLOTS],
+}
+
+fn pack_bool4(flags: [bool; NUM_LOOP_SLOTS]) -> u8 {
+    let mut mask = 0u8;
+    for (i, &flag) in flags.iter().enumerate() {
+        if flag {
+            mask |= 1u8 << i;
+        }
+    }
+    mask
+}
+
+fn unpack_bool4(mask: u8) -> [bool; NUM_LOOP_SLOTS] {
+    std::array::from_fn(|i| (mask & (1u8 << i)) != 0)
 }
 
 impl AtomicTelemetry {
@@ -83,6 +103,18 @@ impl AtomicTelemetry {
             .store(snap.snapback_armed, Ordering::Relaxed);
         self.crossfader_bits
             .store(snap.crossfader.to_bits(), Ordering::Relaxed);
+        self.scale_lock_enabled
+            .store(snap.scale_lock_enabled, Ordering::Relaxed);
+        self.scale_root.store(snap.scale_root, Ordering::Relaxed);
+        self.loop_slot_loaded_mask
+            .store(pack_bool4(snap.loop_slot_loaded), Ordering::Relaxed);
+        self.loop_slot_playing_mask
+            .store(pack_bool4(snap.loop_slot_playing), Ordering::Relaxed);
+        self.loop_slot_queued_mask
+            .store(pack_bool4(snap.loop_slot_queued), Ordering::Relaxed);
+        for (i, phase) in snap.loop_slot_phase.iter().enumerate() {
+            self.loop_slot_phase_bits[i].store(phase.to_bits(), Ordering::Relaxed);
+        }
     }
 
     pub fn load(&self) -> TelemetrySnapshot {
@@ -113,6 +145,14 @@ impl AtomicTelemetry {
             looper_phase: f32::from_bits(self.looper_phase_bits.load(Ordering::Relaxed)),
             snapback_armed: self.snapback_armed.load(Ordering::Relaxed),
             crossfader: f32::from_bits(self.crossfader_bits.load(Ordering::Relaxed)),
+            scale_lock_enabled: self.scale_lock_enabled.load(Ordering::Relaxed),
+            scale_root: self.scale_root.load(Ordering::Relaxed),
+            loop_slot_loaded: unpack_bool4(self.loop_slot_loaded_mask.load(Ordering::Relaxed)),
+            loop_slot_playing: unpack_bool4(self.loop_slot_playing_mask.load(Ordering::Relaxed)),
+            loop_slot_queued: unpack_bool4(self.loop_slot_queued_mask.load(Ordering::Relaxed)),
+            loop_slot_phase: std::array::from_fn(|i| {
+                f32::from_bits(self.loop_slot_phase_bits[i].load(Ordering::Relaxed))
+            }),
         }
     }
 }

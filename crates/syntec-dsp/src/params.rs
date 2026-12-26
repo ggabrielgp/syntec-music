@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 pub const NUM_DRUM_TRACKS: usize = 6;
 pub const MAX_STEPS: usize = 32;
 pub const NUM_PATTERNS: usize = 64;
+pub const NUM_LOOP_SLOTS: usize = 4;
 
 fn default_one() -> f32 {
     1.0
@@ -1289,6 +1290,109 @@ impl TransitionLooperParams {
     }
 }
 
+/// Musical scales supported by engine-level Harmonic Scale Lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MusicalScale {
+    #[default]
+    Minor,
+    Phrygian,
+    Dorian,
+    HarmonicMinor,
+    MinorPentatonic,
+    Major,
+    Mixolydian,
+    Chromatic,
+}
+
+/// Engine-level Harmonic Scale Lock parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScaleLockParams {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub root: u8,
+    #[serde(default)]
+    pub scale: MusicalScale,
+}
+
+impl Default for ScaleLockParams {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            root: 0,
+            scale: MusicalScale::Minor,
+        }
+    }
+}
+
+impl ScaleLockParams {
+    pub fn clamped(self) -> Self {
+        Self {
+            enabled: self.enabled,
+            root: self.root % 12,
+            scale: self.scale,
+        }
+    }
+}
+
+/// Built-in procedural club stem presets synced to BPM and Scale Lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BuiltinLoopPreset {
+    WarmPad,
+    DubChord,
+    VocalChop,
+    ClubRiser,
+}
+
+fn default_loop_slot_level() -> f32 {
+    0.85
+}
+
+/// Per-slot parameters for the 4-slot quantized Loop / Stem Deck.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LoopSlotParams {
+    #[serde(default = "default_loop_slot_level")]
+    pub level: f32,
+    #[serde(default)]
+    pub pan: f32,
+    #[serde(default)]
+    pub one_shot: bool,
+    #[serde(default = "default_half")]
+    pub sidechain: f32,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default = "default_true")]
+    pub quantized_launch: bool,
+}
+
+impl Default for LoopSlotParams {
+    fn default() -> Self {
+        Self {
+            level: default_loop_slot_level(),
+            pan: 0.0,
+            one_shot: false,
+            sidechain: default_half(),
+            muted: false,
+            quantized_launch: true,
+        }
+    }
+}
+
+impl LoopSlotParams {
+    pub fn clamped(self) -> Self {
+        Self {
+            level: self.level.clamp(0.0, 1.5),
+            pan: self.pan.clamp(-1.0, 1.0),
+            one_shot: self.one_shot,
+            sidechain: self.sidechain.clamp(0.0, 1.0),
+            muted: self.muted,
+            quantized_launch: self.quantized_launch,
+        }
+    }
+}
+
 /// Commands pushed from UI/Tauri/WASM to the real-time audio engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -1342,6 +1446,13 @@ pub enum EngineCommand {
     CancelDropSnapback,
     SetTransitionLooper { params: TransitionLooperParams },
     ToggleTransitionFreeze { bars: u8 },
+    SetScaleLock { params: ScaleLockParams },
+    LoadLoopSlot { slot: usize, samples_l: Vec<f32>, samples_r: Vec<f32>, params: LoopSlotParams },
+    LoadBuiltinLoopSlot { slot: usize, preset: BuiltinLoopPreset },
+    SetLoopSlotParams { slot: usize, params: LoopSlotParams },
+    TriggerLoopSlot { slot: usize },
+    StopLoopSlot { slot: usize, immediate: bool },
+    ClearLoopSlot { slot: usize },
 }
 
 fn default_phrase_step() -> u8 {
@@ -1399,6 +1510,24 @@ pub struct TelemetrySnapshot {
     /// Active Scene A↔B crossfader position (0.0..=1.0).
     #[serde(default)]
     pub crossfader: f32,
+    /// True while Harmonic Scale Lock is enabled.
+    #[serde(default)]
+    pub scale_lock_enabled: bool,
+    /// Active Harmonic Scale Lock root pitch class (0..=11, C=0).
+    #[serde(default)]
+    pub scale_root: u8,
+    /// Per-slot buffer loaded status for the 4-slot Loop Deck.
+    #[serde(default)]
+    pub loop_slot_loaded: [bool; NUM_LOOP_SLOTS],
+    /// Per-slot playing status for the 4-slot Loop Deck.
+    #[serde(default)]
+    pub loop_slot_playing: [bool; NUM_LOOP_SLOTS],
+    /// Per-slot quantized launch/stop armed status for the 4-slot Loop Deck.
+    #[serde(default)]
+    pub loop_slot_queued: [bool; NUM_LOOP_SLOTS],
+    /// Per-slot normalized playback phase (0.0..1.0) for the 4-slot Loop Deck.
+    #[serde(default)]
+    pub loop_slot_phase: [f32; NUM_LOOP_SLOTS],
 }
 
 impl Default for TelemetrySnapshot {
@@ -1428,6 +1557,12 @@ impl Default for TelemetrySnapshot {
             looper_phase: 0.0,
             snapback_armed: false,
             crossfader: 0.0,
+            scale_lock_enabled: false,
+            scale_root: 0,
+            loop_slot_loaded: [false; NUM_LOOP_SLOTS],
+            loop_slot_playing: [false; NUM_LOOP_SLOTS],
+            loop_slot_queued: [false; NUM_LOOP_SLOTS],
+            loop_slot_phase: [0.0; NUM_LOOP_SLOTS],
         }
     }
 }

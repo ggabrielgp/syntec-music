@@ -10,6 +10,8 @@ pub struct FxInput {
     pub bass: f32,
     pub mix_in_l: f32,
     pub mix_in_r: f32,
+    pub loop_deck_l: f32,
+    pub loop_deck_r: f32,
     pub delay_send_l: f32,
     pub delay_send_r: f32,
     pub reverb_send_l: f32,
@@ -158,6 +160,7 @@ pub struct FxBus {
     meter_mid: Lr4Section,
     // Pre-allocated stereo Transition Looper / Freeze Buffer (post-sends, pre-Master DJ Stage)
     looper: TransitionLooper,
+    looper_retrigger_pending: bool,
     // Engine-level Master DJ Stage (Isolator, bipolar HPF/LPF, Punch-in & Release FX)
     dj_stage: MasterDjStage,
 }
@@ -191,6 +194,7 @@ impl FxBus {
             meter_low: Lr4Section::default(),
             meter_mid: Lr4Section::default(),
             looper: TransitionLooper::new(sr),
+            looper_retrigger_pending: false,
             dj_stage: MasterDjStage::new(sr),
         }
     }
@@ -212,7 +216,16 @@ impl FxBus {
         self.meter_low.reset();
         self.meter_mid.reset();
         self.looper.reset();
+        self.looper_retrigger_pending = false;
         self.dj_stage.reset();
+    }
+
+    pub fn sc_env(&self) -> f32 {
+        self.sc_env
+    }
+
+    pub fn retrigger_looper_freeze(&mut self) {
+        self.looper_retrigger_pending = true;
     }
 
     pub fn looper_frozen(&self) -> bool {
@@ -337,6 +350,10 @@ impl FxBus {
         // 2. Dry sum + Master Overdrive with tone filter
         let mut dry_l = drums_l + ducked_bass + mix_l * mix_gain;
         let mut dry_r = drums_r + ducked_bass + mix_r * mix_gain;
+        if input.loop_deck_l != 0.0 || input.loop_deck_r != 0.0 {
+            dry_l += input.loop_deck_l;
+            dry_r += input.loop_deck_r;
+        }
 
         let drive_amt = fx.overdrive_drive.clamp(0.0, 1.0);
         if drive_amt > 1e-4 {
@@ -409,9 +426,21 @@ impl FxBus {
         let rev_out_r = apply_sdg(rev_r * rev_mix * 0.45, self.sc_env, fx.sidechain_dg_fx);
 
         // 4.5. Pre-allocated Transition Looper / Freeze Buffer (post-sends, pre-Master DJ Stage)
+        let pre_loop_l = dry_l + dly_out_l + rev_out_l;
+        let pre_loop_r = dry_r + dly_out_r + rev_out_r;
+        if self.looper_retrigger_pending {
+            self.looper_retrigger_pending = false;
+            if self.looper.is_frozen() {
+                let unfrozen = TransitionLooperParams {
+                    frozen: false,
+                    ..*looper_params
+                };
+                let _ = self.looper.process_frame(pre_loop_l, pre_loop_r, &unfrozen, bpm);
+            }
+        }
         let (loop_l, loop_r) = self.looper.process_frame(
-            dry_l + dly_out_l + rev_out_l,
-            dry_r + dly_out_r + rev_out_r,
+            pre_loop_l,
+            pre_loop_r,
             looper_params,
             bpm,
         );

@@ -3,9 +3,11 @@ pub mod dj_fx;
 pub mod drums;
 pub mod export;
 pub mod fx;
+pub mod loop_deck;
 pub mod looper;
 pub mod params;
 pub mod performance;
+pub mod scale_lock;
 pub mod sequencer;
 
 pub use bass303::{Bass303, BassOutput};
@@ -13,9 +15,11 @@ pub use dj_fx::MasterDjStage;
 pub use drums::{DrumBusOutput, DrumKit};
 pub use export::{export_pattern_to_wav, export_pattern_to_wav_bytes};
 pub use fx::{FxBus, FxInput, FxOutput};
+pub use loop_deck::LoopDeck;
 pub use looper::TransitionLooper;
 pub use params::*;
 pub use performance::PerformanceProcessor;
+pub use scale_lock::{chord_notes_for_scale, quantize_midi_note, scale_intervals};
 pub use sequencer::{Sequencer, SequencerEvents};
 
 #[derive(Debug, Clone, Copy)]
@@ -197,6 +201,9 @@ pub struct SynthEngine {
     snapback_armed: bool,
     snapback_release_fx: ReleaseFx,
     performance: PerformanceProcessor,
+    // Engine-level Phase 3 state (Harmonic Scale Lock + 4-slot Loop/Stem Deck)
+    scale_lock: ScaleLockParams,
+    loop_deck: LoopDeck,
     // Telemetry
     peak_l: f32,
     peak_r: f32,
@@ -242,6 +249,8 @@ impl SynthEngine {
             snapback_armed: false,
             snapback_release_fx: ReleaseFx::Off,
             performance: PerformanceProcessor::new(sr),
+            scale_lock: ScaleLockParams::default(),
+            loop_deck: LoopDeck::new(),
             peak_l: 0.0,
             peak_r: 0.0,
             sidechain_gain: 1.0,
@@ -281,6 +290,14 @@ impl SynthEngine {
 
     pub fn snapback_armed(&self) -> bool {
         self.snapback_armed
+    }
+
+    pub fn scale_lock(&self) -> ScaleLockParams {
+        self.scale_lock
+    }
+
+    pub fn loop_deck(&self) -> &LoopDeck {
+        &self.loop_deck
     }
 
     fn execute_drop_snapback(&mut self, release_fx: ReleaseFx) {
@@ -544,7 +561,8 @@ impl SynthEngine {
                 let midi = note.clamp(12, 96);
                 let transposed = (midi as i16 + self.active_pattern().bass_transpose as i16)
                     .clamp(12, 96) as u8;
-                self.bass.note_on(transposed, accent, slide);
+                let locked = quantize_midi_note(transposed, &self.scale_lock);
+                self.bass.note_on(locked, accent, slide);
             }
             EngineCommand::ReleaseBassNote => {
                 self.bass.note_off();
@@ -653,8 +671,42 @@ impl SynthEngine {
                 self.looper_params = params.clamped();
             }
             EngineCommand::ToggleTransitionFreeze { bars } => {
-                self.looper_params.bars = bars.clamp(1, 2);
-                self.looper_params.frozen = !self.looper_params.frozen;
+                let b = bars.clamp(1, 2);
+                if self.looper_params.frozen && self.looper_params.bars != b {
+                    self.looper_params.bars = b;
+                    self.fx_bus.retrigger_looper_freeze();
+                } else {
+                    self.looper_params.bars = b;
+                    self.looper_params.frozen = !self.looper_params.frozen;
+                }
+            }
+            EngineCommand::SetScaleLock { params } => {
+                self.scale_lock = params.clamped();
+            }
+            EngineCommand::LoadLoopSlot {
+                slot,
+                samples_l,
+                samples_r,
+                params,
+            } => {
+                self.loop_deck.load_slot(slot, samples_l, samples_r, params);
+            }
+            EngineCommand::LoadBuiltinLoopSlot { slot, preset } => {
+                let bpm = self.rhythm_pattern().bpm;
+                self.loop_deck
+                    .load_builtin(slot, preset, self.sample_rate, bpm, &self.scale_lock);
+            }
+            EngineCommand::SetLoopSlotParams { slot, params } => {
+                self.loop_deck.set_slot_params(slot, params);
+            }
+            EngineCommand::TriggerLoopSlot { slot } => {
+                self.loop_deck.trigger_slot(slot, self.playing);
+            }
+            EngineCommand::StopLoopSlot { slot, immediate } => {
+                self.loop_deck.stop_slot(slot, immediate, self.playing);
+            }
+            EngineCommand::ClearLoopSlot { slot } => {
+                self.loop_deck.clear_slot(slot);
             }
         }
     }
@@ -686,7 +738,8 @@ impl SynthEngine {
                 self.bass.tie();
             }
             if let Some((note, accent, slide)) = events.bass_note_on {
-                self.bass.note_on(note, accent, slide);
+                let locked = quantize_midi_note(note, &self.scale_lock);
+                self.bass.note_on(locked, accent, slide);
             }
             if events.bass_note_off {
                 self.bass.note_off();
@@ -722,9 +775,12 @@ impl SynthEngine {
             {
                 self.apply_queued_pattern(false, true);
             }
-            if events.bar_wrapped && self.snapback_armed {
-                let rel = self.snapback_release_fx;
-                self.execute_drop_snapback(rel);
+            if events.bar_wrapped {
+                self.loop_deck.on_bar_wrapped();
+                if self.snapback_armed {
+                    let rel = self.snapback_release_fx;
+                    self.execute_drop_snapback(rel);
+                }
             }
         }
 
@@ -781,6 +837,10 @@ impl SynthEngine {
             (0.0, 0.0)
         };
 
+        let (loop_deck_l, loop_deck_r) = self
+            .loop_deck
+            .process_frame(self.fx_bus.sc_env(), self.sample_rate);
+
         let sc_key = drum_out.env_for(fx.sidechain_source);
 
         let fx_out = self.fx_bus.process_frame_with_performance(
@@ -790,6 +850,8 @@ impl SynthEngine {
                 bass: bass_out.dry,
                 mix_in_l,
                 mix_in_r,
+                loop_deck_l,
+                loop_deck_r,
                 delay_send_l: drum_out.delay_l + bass_out.delay_send,
                 delay_send_r: drum_out.delay_r + bass_out.delay_send,
                 reverb_send_l: drum_out.reverb_l + bass_out.reverb_send,
@@ -845,6 +907,12 @@ impl SynthEngine {
             looper_phase: self.fx_bus.looper_phase(),
             snapback_armed: self.snapback_armed,
             crossfader: self.crossfader,
+            scale_lock_enabled: self.scale_lock.enabled,
+            scale_root: self.scale_lock.root,
+            loop_slot_loaded: self.loop_deck.loaded_flags(),
+            loop_slot_playing: self.loop_deck.playing_flags(),
+            loop_slot_queued: self.loop_deck.queued_flags(),
+            loop_slot_phase: self.loop_deck.phases(),
         }
     }
 }
@@ -2142,5 +2210,287 @@ mod tests {
         assert_eq!(parsed.looper_phase, 0.0);
         assert!(!parsed.snapback_armed);
         assert_eq!(parsed.crossfader, 0.0);
+        assert!(!parsed.scale_lock_enabled);
+        assert_eq!(parsed.scale_root, 0);
+        assert_eq!(parsed.loop_slot_loaded, [false; NUM_LOOP_SLOTS]);
+        assert_eq!(parsed.loop_slot_playing, [false; NUM_LOOP_SLOTS]);
+        assert_eq!(parsed.loop_slot_queued, [false; NUM_LOOP_SLOTS]);
+        assert_eq!(parsed.loop_slot_phase, [0.0; NUM_LOOP_SLOTS]);
+    }
+
+    #[test]
+    fn scale_lock_quantizes_sequencer_and_live_bass_without_mutating_pattern() {
+        let mut engine = SynthEngine::new(48_000.0);
+        let mut pat = Pattern::default();
+        pat.bpm = 120.0;
+        pat.shuffle = 0.0;
+        // C#2 (37) is out of C Minor; should quantize to C2 (36)
+        pat.bass_steps[0] = BassStep {
+            active: true,
+            note: 37,
+            accent: false,
+            slide: false,
+            probability: 100,
+            gate: 0.9,
+            tie: false,
+        };
+        engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(pat),
+        });
+
+        let mut locked_engine = SynthEngine::new(48_000.0);
+        locked_engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(engine.bank().patterns[0].clone()),
+        });
+        locked_engine.apply_command(EngineCommand::SetScaleLock {
+            params: ScaleLockParams {
+                enabled: true,
+                root: 0,
+                scale: MusicalScale::Minor,
+            },
+        });
+        assert!(locked_engine.telemetry().scale_lock_enabled);
+        assert_eq!(locked_engine.telemetry().scale_root, 0);
+
+        let mut ref_c2_engine = SynthEngine::new(48_000.0);
+        let mut pat_c2 = engine.bank().patterns[0].clone();
+        pat_c2.bass_steps[0].note = 36;
+        ref_c2_engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(pat_c2),
+        });
+
+        // Scale Lock survives pattern switches, fills, and reloads
+        locked_engine.apply_command(EngineCommand::SelectPattern { index: 1 });
+        locked_engine.apply_command(EngineCommand::TriggerFill);
+        locked_engine.apply_command(EngineCommand::ReloadPattern {
+            scope: PatternScope::All,
+        });
+        locked_engine.apply_command(EngineCommand::SelectPattern { index: 0 });
+        assert_eq!(locked_engine.scale_lock().enabled, true);
+        assert_eq!(locked_engine.scale_lock().scale, MusicalScale::Minor);
+
+        // Sequenced note output must match C2 (36), NOT C#2 (37)
+        locked_engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        ref_c2_engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        let mut diff_locked_vs_c2 = 0.0_f64;
+        let mut diff_locked_vs_raw = 0.0_f64;
+        for _ in 0..2_000 {
+            let (ll, lr) = locked_engine.process_frame();
+            let (cl, cr) = ref_c2_engine.process_frame();
+            let (rl, rr) = engine.process_frame();
+            diff_locked_vs_c2 += ((ll - cl).abs() + (lr - cr).abs()) as f64;
+            diff_locked_vs_raw += ((ll - rl).abs() + (lr - rr).abs()) as f64;
+        }
+        assert!(
+            diff_locked_vs_c2 < 1e-6,
+            "scale-locked C#2 must match C2 identically, diff={diff_locked_vs_c2}"
+        );
+        assert!(
+            diff_locked_vs_raw > 0.1,
+            "scale-locked C#2 must differ from unquantized C#2, diff={diff_locked_vs_raw}"
+        );
+        // Stored pattern must remain untouched!
+        assert_eq!(locked_engine.bank().patterns[0].bass_steps[0].note, 37);
+
+        // Live TriggerBassNote also quantizes without mutating pattern
+        let mut live_locked = SynthEngine::new(48_000.0);
+        live_locked.apply_command(EngineCommand::SetScaleLock {
+            params: ScaleLockParams {
+                enabled: true,
+                root: 0,
+                scale: MusicalScale::Minor,
+            },
+        });
+        live_locked.apply_command(EngineCommand::TriggerBassNote {
+            note: 42, // F#2 -> snaps down to F2 (41)
+            accent: false,
+            slide: false,
+        });
+        let mut live_ref = SynthEngine::new(48_000.0);
+        live_ref.apply_command(EngineCommand::TriggerBassNote {
+            note: 41,
+            accent: false,
+            slide: false,
+        });
+        for _ in 0..512 {
+            let (a, b) = live_locked.process_frame();
+            let (c, d) = live_ref.process_frame();
+            assert!((a - c).abs() < 1e-6 && (b - d).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn phase3_neutral_engine_is_bit_identical_to_phase2() {
+        let mut baseline = SynthEngine::new(48_000.0);
+        let mut neutral = SynthEngine::new(48_000.0);
+        // Explicitly set disabled scale lock & leave all 4 loop slots empty
+        neutral.apply_command(EngineCommand::SetScaleLock {
+            params: ScaleLockParams::default(),
+        });
+        baseline.apply_command(EngineCommand::SetPlaying { playing: true });
+        neutral.apply_command(EngineCommand::SetPlaying { playing: true });
+        for _ in 0..4_800 {
+            assert_eq!(baseline.process_frame(), neutral.process_frame());
+        }
+        let snap = neutral.telemetry();
+        assert!(!snap.scale_lock_enabled);
+        assert_eq!(snap.loop_slot_loaded, [false; NUM_LOOP_SLOTS]);
+        assert_eq!(snap.loop_slot_playing, [false; NUM_LOOP_SLOTS]);
+        assert_eq!(snap.loop_slot_queued, [false; NUM_LOOP_SLOTS]);
+        assert_eq!(snap.loop_slot_phase, [0.0; NUM_LOOP_SLOTS]);
+    }
+
+    #[test]
+    fn engine_loop_deck_quantizes_to_bar_wrap_and_ducks_with_kick_sidechain() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+        engine.apply_command(EngineCommand::LoadLoopSlot {
+            slot: 0,
+            samples_l: vec![0.5; 200_000],
+            samples_r: vec![0.5; 200_000],
+            params: LoopSlotParams {
+                level: 1.0,
+                pan: 0.0,
+                one_shot: false,
+                sidechain: 0.9,
+                muted: false,
+                quantized_launch: true,
+            },
+        });
+        assert!(engine.telemetry().loop_slot_loaded[0]);
+
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        engine.apply_command(EngineCommand::TriggerLoopSlot { slot: 0 });
+        assert!(engine.telemetry().loop_slot_queued[0]);
+        assert!(!engine.telemetry().loop_slot_playing[0]);
+
+        // Advance to just before Bar 1 (96,000 samples at 120 BPM / 48 kHz)
+        for _ in 0..95_999 {
+            engine.process_frame();
+        }
+        assert!(engine.telemetry().loop_slot_queued[0]);
+        assert!(!engine.telemetry().loop_slot_playing[0]);
+
+        // Exact Bar 1 sample fires quantized launch
+        engine.process_frame();
+        assert!(!engine.telemetry().loop_slot_queued[0]);
+        assert!(engine.telemetry().loop_slot_playing[0]);
+        assert!(engine.telemetry().loop_slot_phase[0] > 0.0);
+
+        // Verify kick sidechain actually ducks the loop deck when all drums/bass are muted
+        // (note: BD env_for stays active pre-level when level=0, muted=false)
+        let mut pat = engine.active_pattern().clone();
+        for v in &mut pat.kit.voices {
+            v.level = 0.0;
+        }
+        pat.bass.muted = true;
+        pat.fx.delay_level = 0.0;
+        pat.fx.reverb_level = 0.0;
+        pat.fx.overdrive_drive = 0.0;
+        engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(pat),
+        });
+        let mut min_amp = 1.0_f32;
+        let mut max_amp = 0.0_f32;
+        for _ in 0..24_000 {
+            let (l, _) = engine.process_frame();
+            min_amp = min_amp.min(l.abs());
+            max_amp = max_amp.max(l.abs());
+        }
+        assert!(
+            max_amp > 0.25 && min_amp < max_amp * 0.55,
+            "kick sidechain should duck LoopDeck (min={min_amp}, max={max_amp})"
+        );
+    }
+
+    #[test]
+    fn toggle_transition_freeze_switches_bar_length_while_frozen_and_unfreezes_same_bar() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        for _ in 0..96_000 {
+            engine.process_frame();
+        }
+
+        // Freeze at 1 bar
+        engine.apply_command(EngineCommand::ToggleTransitionFreeze { bars: 1 });
+        engine.process_frame();
+        assert!(engine.looper_params().frozen);
+        assert_eq!(engine.looper_params().bars, 1);
+        assert!(engine.telemetry().looper_frozen);
+
+        // Switch 1B -> 2B while staying frozen (Advisory A2 fix)
+        engine.apply_command(EngineCommand::ToggleTransitionFreeze { bars: 2 });
+        assert!(engine.looper_params().frozen, "must stay frozen when switching 1B->2B");
+        assert_eq!(engine.looper_params().bars, 2);
+        engine.process_frame();
+        assert!(engine.telemetry().looper_frozen);
+
+        // Clicking 2B again unfreezes
+        engine.apply_command(EngineCommand::ToggleTransitionFreeze { bars: 2 });
+        assert!(!engine.looper_params().frozen);
+        engine.process_frame();
+        assert!(!engine.telemetry().looper_frozen);
+    }
+
+    #[test]
+    fn phase3_engine_commands_and_telemetry_json_roundtrip() {
+        let cmds = vec![
+            EngineCommand::SetScaleLock {
+                params: ScaleLockParams {
+                    enabled: true,
+                    root: 7,
+                    scale: MusicalScale::HarmonicMinor,
+                },
+            },
+            EngineCommand::LoadLoopSlot {
+                slot: 1,
+                samples_l: vec![0.1, -0.2],
+                samples_r: vec![0.2, -0.1],
+                params: LoopSlotParams {
+                    level: 0.9,
+                    pan: -0.25,
+                    one_shot: false,
+                    sidechain: 0.6,
+                    muted: false,
+                    quantized_launch: true,
+                },
+            },
+            EngineCommand::LoadBuiltinLoopSlot {
+                slot: 2,
+                preset: BuiltinLoopPreset::DubChord,
+            },
+            EngineCommand::SetLoopSlotParams {
+                slot: 2,
+                params: LoopSlotParams {
+                    level: 0.7,
+                    pan: 0.3,
+                    one_shot: true,
+                    sidechain: 0.4,
+                    muted: true,
+                    quantized_launch: false,
+                },
+            },
+            EngineCommand::TriggerLoopSlot { slot: 2 },
+            EngineCommand::StopLoopSlot {
+                slot: 2,
+                immediate: true,
+            },
+            EngineCommand::ClearLoopSlot { slot: 2 },
+        ];
+
+        for cmd in cmds {
+            let json = serde_json::to_string(&cmd).expect("serialize phase3 cmd");
+            let parsed: EngineCommand =
+                serde_json::from_str(&json).expect("deserialize phase3 cmd");
+            let json2 = serde_json::to_string(&parsed).expect("re-serialize phase3 cmd");
+            assert_eq!(json, json2);
+        }
     }
 }
