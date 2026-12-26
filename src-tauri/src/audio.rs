@@ -1,5 +1,5 @@
 use std::sync::{
-    atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU32, AtomicU8, AtomicUsize, Ordering},
     Arc, Mutex,
 };
 
@@ -23,6 +23,12 @@ pub struct AtomicTelemetry {
     chain_pos_plus_one: AtomicUsize,
     mix_in_loaded: AtomicBool,
     mix_in_playing: AtomicBool,
+    bar_count: AtomicU32,
+    phrase_step: AtomicU8,
+    beat_phase_bits: AtomicU32,
+    band_low_bits: AtomicU32,
+    band_mid_bits: AtomicU32,
+    band_high_bits: AtomicU32,
 }
 
 impl AtomicTelemetry {
@@ -48,10 +54,22 @@ impl AtomicTelemetry {
             .store(snap.mix_in_loaded, Ordering::Relaxed);
         self.mix_in_playing
             .store(snap.mix_in_playing, Ordering::Relaxed);
+        self.bar_count.store(snap.bar_count, Ordering::Relaxed);
+        self.phrase_step
+            .store(snap.phrase_step.clamp(1, 16), Ordering::Relaxed);
+        self.beat_phase_bits
+            .store(snap.beat_phase.to_bits(), Ordering::Relaxed);
+        self.band_low_bits
+            .store(snap.band_low.to_bits(), Ordering::Relaxed);
+        self.band_mid_bits
+            .store(snap.band_mid.to_bits(), Ordering::Relaxed);
+        self.band_high_bits
+            .store(snap.band_high.to_bits(), Ordering::Relaxed);
     }
 
     pub fn load(&self) -> TelemetrySnapshot {
         let cp = self.chain_pos_plus_one.load(Ordering::Relaxed);
+        let phrase = self.phrase_step.load(Ordering::Relaxed);
         TelemetrySnapshot {
             playing: self.playing.load(Ordering::Relaxed),
             current_step: self.current_step.load(Ordering::Relaxed),
@@ -65,6 +83,12 @@ impl AtomicTelemetry {
             chain_pos: if cp == 0 { None } else { Some(cp - 1) },
             mix_in_loaded: self.mix_in_loaded.load(Ordering::Relaxed),
             mix_in_playing: self.mix_in_playing.load(Ordering::Relaxed),
+            bar_count: self.bar_count.load(Ordering::Relaxed),
+            phrase_step: if phrase == 0 { 1 } else { phrase },
+            beat_phase: f32::from_bits(self.beat_phase_bits.load(Ordering::Relaxed)),
+            band_low: f32::from_bits(self.band_low_bits.load(Ordering::Relaxed)),
+            band_mid: f32::from_bits(self.band_mid_bits.load(Ordering::Relaxed)),
+            band_high: f32::from_bits(self.band_high_bits.load(Ordering::Relaxed)),
         }
     }
 }

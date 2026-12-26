@@ -184,6 +184,9 @@ pub struct SynthEngine {
     peak_l: f32,
     peak_r: f32,
     sidechain_gain: f32,
+    band_low: f32,
+    band_mid: f32,
+    band_high: f32,
 }
 
 impl SynthEngine {
@@ -216,6 +219,9 @@ impl SynthEngine {
             peak_l: 0.0,
             peak_r: 0.0,
             sidechain_gain: 1.0,
+            band_low: 0.0,
+            band_mid: 0.0,
+            band_high: 0.0,
         }
     }
 
@@ -505,10 +511,11 @@ impl SynthEngine {
                 self.active_motion = m;
             }
 
-            let kit = self.rhythm_pattern().kit.clone();
+            let r_idx = self.rhythm_play_idx.min(self.bank.patterns.len() - 1);
+            let kit_ref = &self.bank.patterns[r_idx].kit;
             for track in DrumTrack::ALL {
                 if let Some((vel, acc)) = events.drum_triggers[track.index()] {
-                    self.drums.trigger(track, vel, acc, &kit);
+                    self.drums.trigger(track, vel, acc, kit_ref);
                 }
             }
             if events.bass_tie {
@@ -553,10 +560,10 @@ impl SynthEngine {
             }
         }
 
-        // Apply active Motion parameter locks with per-sample slew (zero zipper / clicks).
+        // Apply active Motion parameter locks with per-sample slew (zero heap alloc / zero clone).
         let rhythm_pat = self.rhythm_pattern();
         let bass_pat = self.bass_pattern();
-        let mut kit = rhythm_pat.kit.clone();
+        let mut kit = rhythm_pat.kit;
         let mut bass = bass_pat.bass;
         let mut fx = rhythm_pat.fx;
         let bpm = rhythm_pat.bpm;
@@ -620,6 +627,9 @@ impl SynthEngine {
         self.sidechain_gain = fx_out.sidechain_gain;
         self.peak_l = (self.peak_l * 0.9995).max(l.abs());
         self.peak_r = (self.peak_r * 0.9995).max(r.abs());
+        self.band_low = (self.band_low * 0.9995).max(fx_out.band_low);
+        self.band_mid = (self.band_mid * 0.9995).max(fx_out.band_mid);
+        self.band_high = (self.band_high * 0.9995).max(fx_out.band_high);
         (l, r)
     }
 
@@ -641,6 +651,12 @@ impl SynthEngine {
             },
             mix_in_loaded: !self.mix_in_l.is_empty(),
             mix_in_playing: self.mix_in_playing,
+            bar_count: self.sequencer.bar_count(),
+            phrase_step: self.sequencer.phrase_step(),
+            beat_phase: self.sequencer.beat_phase(),
+            band_low: self.band_low,
+            band_mid: self.band_mid,
+            band_high: self.band_high,
         }
     }
 }
@@ -1410,5 +1426,33 @@ mod tests {
                 .expect("deserialize set_rhythm_accent_step");
         engine.apply_command(set_acc);
         assert!(engine.active_pattern().rhythm_accent_steps[12]);
+    }
+
+    #[test]
+    fn telemetry_exposes_phrase_clock_and_three_band_energy() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        let mut max_low = 0.0_f32;
+        let mut max_mid = 0.0_f32;
+        let mut max_high = 0.0_f32;
+        for _ in 0..96_000 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+            let t = engine.telemetry();
+            max_low = max_low.max(t.band_low);
+            max_mid = max_mid.max(t.band_mid);
+            max_high = max_high.max(t.band_high);
+        }
+
+        let snap = engine.telemetry();
+        assert_eq!(snap.bar_count, 1);
+        assert_eq!(snap.phrase_step, 5);
+        assert!(snap.beat_phase >= 0.0 && snap.beat_phase < 1.0);
+        assert!(max_low > 0.05, "expected non-trivial low-band energy, got {max_low}");
+        assert!(max_mid > 0.01, "expected non-trivial mid-band energy, got {max_mid}");
+        assert!(max_high > 0.005, "expected non-trivial high-band energy, got {max_high}");
     }
 }

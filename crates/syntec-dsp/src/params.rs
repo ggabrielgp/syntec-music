@@ -303,7 +303,7 @@ impl DrumVoiceParams {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct KitParams {
     pub voices: [DrumVoiceParams; NUM_DRUM_TRACKS],
     /// Official T-8 `r.ACC` rhythm accent strength (`0` = OFF, `1–255`).
@@ -1096,8 +1096,12 @@ pub enum EngineCommand {
     ClearMixIn,
 }
 
+fn default_phrase_step() -> u8 {
+    1
+}
+
 /// Real-time telemetry read by UI (~30-60 Hz) without locking audio.
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct TelemetrySnapshot {
     pub playing: bool,
     pub current_step: usize,
@@ -1111,4 +1115,47 @@ pub struct TelemetrySnapshot {
     pub chain_pos: Option<usize>,
     pub mix_in_loaded: bool,
     pub mix_in_playing: bool,
+    /// Sample-accurate completed 4-beat bars since transport start.
+    #[serde(default)]
+    pub bar_count: u32,
+    /// Current beat position (1..=16) inside the active 4-bar DJ phrase.
+    #[serde(default = "default_phrase_step")]
+    pub phrase_step: u8,
+    /// Continuous fractional position (0.0..1.0) within the current quarter-note beat.
+    #[serde(default)]
+    pub beat_phase: f32,
+    /// Smoothed Low-band (<250 Hz) output meter peak.
+    #[serde(default)]
+    pub band_low: f32,
+    /// Smoothed Mid-band (250 Hz–2.5 kHz) output meter peak.
+    #[serde(default)]
+    pub band_mid: f32,
+    /// Smoothed High-band (>2.5 kHz) output meter peak.
+    #[serde(default)]
+    pub band_high: f32,
+}
+
+impl Default for TelemetrySnapshot {
+    fn default() -> Self {
+        Self {
+            playing: false,
+            current_step: 0,
+            bass_step: 0,
+            active_pattern: 0,
+            bpm: 0.0,
+            peak_left: 0.0,
+            peak_right: 0.0,
+            sidechain_gain: 0.0,
+            fill_active: false,
+            chain_pos: None,
+            mix_in_loaded: false,
+            mix_in_playing: false,
+            bar_count: 0,
+            phrase_step: 1,
+            beat_phase: 0.0,
+            band_low: 0.0,
+            band_mid: 0.0,
+            band_high: 0.0,
+        }
+    }
 }

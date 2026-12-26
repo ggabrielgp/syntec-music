@@ -17,6 +17,10 @@ pub struct SequencerEvents {
     pub cycle_wrapped: bool,
     /// True when the bass pattern wraps to step 0.
     pub bass_wrapped: bool,
+    /// True on the exact sample a quarter-note beat completes.
+    pub beat_wrapped: bool,
+    /// True on the exact sample a 4-beat bar completes.
+    pub bar_wrapped: bool,
     /// Active motion snapshot for the current rhythm step (when `motion_enabled` is true).
     pub motion: Option<StepMotion>,
 }
@@ -123,6 +127,10 @@ pub struct Sequencer {
     bass_gate_active: bool,
     rng: ProbRng,
     once_realign_pending: bool,
+    // Sample-accurate 4/4 DJ phrase clock (independent of polyrhythms and step loops)
+    total_beats: u64,
+    beat_sample_pos: f64,
+    beat_len_samples: f64,
 }
 
 impl Default for Sequencer {
@@ -151,6 +159,9 @@ impl Sequencer {
             bass_gate_active: false,
             rng: ProbRng::new(0x7808_3030),
             once_realign_pending: false,
+            total_beats: 0,
+            beat_sample_pos: 0.0,
+            beat_len_samples: 1.0,
         }
     }
 
@@ -171,6 +182,9 @@ impl Sequencer {
         self.bass_gate_off_sample = None;
         self.bass_gate_active = false;
         self.once_realign_pending = false;
+        self.total_beats = 0;
+        self.beat_sample_pos = 0.0;
+        self.beat_len_samples = 1.0;
     }
 
     pub fn reset_bass(&mut self) {
@@ -191,6 +205,24 @@ impl Sequencer {
 
     pub fn bass_step(&self) -> usize {
         self.bass_step
+    }
+
+    /// Number of completed 4-beat bars since transport start/reset.
+    pub fn bar_count(&self) -> u32 {
+        (self.total_beats / 4) as u32
+    }
+
+    /// 1-based beat index (1..=16) inside the current 4-bar phrase.
+    pub fn phrase_step(&self) -> u8 {
+        ((self.total_beats % 16) as u8) + 1
+    }
+
+    /// Continuous phase in `[0.0, 1.0)` within the active quarter-note beat.
+    pub fn beat_phase(&self) -> f32 {
+        if self.beat_len_samples <= 0.0 {
+            return 0.0;
+        }
+        (self.beat_sample_pos / self.beat_len_samples).clamp(0.0, 0.999_999) as f32
     }
 
     pub fn set_step_loop(&mut self, start: Option<usize>, length: usize) {
@@ -419,6 +451,20 @@ impl Sequencer {
                     self.once_realign_pending = false;
                 }
                 _ => {}
+            }
+        }
+
+        // Advance sample-accurate 4/4 beat/bar/phrase clock
+        let bpm = crate::params::quantize_bpm(rhythm_pattern.bpm) as f64;
+        let sr = sample_rate.max(8_000.0) as f64;
+        self.beat_len_samples = ((60.0 / bpm) * sr).max(1.0);
+        self.beat_sample_pos += 1.0;
+        if self.beat_sample_pos >= self.beat_len_samples {
+            self.beat_sample_pos -= self.beat_len_samples;
+            self.total_beats = self.total_beats.wrapping_add(1);
+            events.beat_wrapped = true;
+            if self.total_beats % 4 == 0 {
+                events.bar_wrapped = true;
             }
         }
 
@@ -803,5 +849,66 @@ mod tests {
         assert_eq!(bd_accent, Some(true), "global rhythm_accent_steps[0] must accent BD");
         assert_eq!(sd_accent, Some(true), "per-track step.accent must remain backwards-compatible");
         assert_eq!(ch_accent, Some(false), "unaccented step must trigger without accent");
+    }
+
+    #[test]
+    fn tracks_sample_accurate_beat_bar_and_phrase_clock() {
+        let sr = 48_000.0;
+        let mut pat = default_pat();
+        // Polyrhythm (5-step rhythm) should NOT disturb the 4/4 DJ phrase clock
+        pat.last_step = 5;
+
+        let mut seq = Sequencer::new();
+        assert_eq!(seq.bar_count(), 0);
+        assert_eq!(seq.phrase_step(), 1);
+        assert!((seq.beat_phase() - 0.0).abs() < 1e-6);
+
+        // At 120 BPM, 48kHz -> 24,000 samples per beat, 96,000 samples per 4-beat bar.
+        let mut beat_wraps = 0u32;
+        let mut bar_wraps = 0u32;
+        for i in 0..12_000 {
+            let ev = seq.advance_sample(&pat, &pat, sr);
+            if ev.beat_wrapped {
+                beat_wraps += 1;
+            }
+            if ev.bar_wrapped {
+                bar_wraps += 1;
+            }
+            let _ = i;
+        }
+        assert_eq!(beat_wraps, 0);
+        assert_eq!(bar_wraps, 0);
+        assert!((seq.beat_phase() - 0.5).abs() < 0.01);
+
+        // Finish 1 full bar (96,000 samples total)
+        for _ in 12_000..96_000 {
+            let ev = seq.advance_sample(&pat, &pat, sr);
+            if ev.beat_wrapped {
+                beat_wraps += 1;
+            }
+            if ev.bar_wrapped {
+                bar_wraps += 1;
+            }
+        }
+        assert_eq!(beat_wraps, 4);
+        assert_eq!(bar_wraps, 1);
+        assert_eq!(seq.bar_count(), 1);
+        assert_eq!(seq.phrase_step(), 5);
+
+        // Advance 3 more bars -> 4 bars = 16 beats -> phrase wraps back to step 1
+        for _ in 0..(96_000 * 3) {
+            let ev = seq.advance_sample(&pat, &pat, sr);
+            if ev.bar_wrapped {
+                bar_wraps += 1;
+            }
+        }
+        assert_eq!(bar_wraps, 4);
+        assert_eq!(seq.bar_count(), 4);
+        assert_eq!(seq.phrase_step(), 1);
+
+        seq.reset();
+        assert_eq!(seq.bar_count(), 0);
+        assert_eq!(seq.phrase_step(), 1);
+        assert!((seq.beat_phase() - 0.0).abs() < 1e-6);
     }
 }

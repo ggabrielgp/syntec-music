@@ -54,6 +54,9 @@ pub struct FxOutput {
     pub left: f32,
     pub right: f32,
     pub sidechain_gain: f32,
+    pub band_low: f32,
+    pub band_mid: f32,
+    pub band_high: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +151,11 @@ pub struct FxBus {
     combs_r: [CombFilter; 4],
     allpasses_l: [AllpassFilter; 2],
     allpasses_r: [AllpassFilter; 2],
+    // 3-band output energy analyzer (one-pole crossovers at 250 Hz & 2.5 kHz)
+    meter_lp_low: f32,
+    meter_lp_mid: f32,
+    meter_coeff_low: f32,
+    meter_coeff_mid: f32,
 }
 
 impl FxBus {
@@ -160,6 +168,8 @@ impl FxBus {
         let comb_lens_r = [1116 + 23, 1188 + 23, 1277 + 23, 1356 + 23];
         let ap_lens_l = [556, 441];
         let ap_lens_r = [556 + 23, 441 + 23];
+        let meter_coeff_low = 1.0 - (-2.0 * std::f32::consts::PI * 250.0 / sr).exp();
+        let meter_coeff_mid = 1.0 - (-2.0 * std::f32::consts::PI * 2_500.0 / sr).exp();
 
         Self {
             sample_rate: sr,
@@ -176,6 +186,10 @@ impl FxBus {
             combs_r: comb_lens_r.map(|n| CombFilter::new((n as f32 * scale).round() as usize)),
             allpasses_l: ap_lens_l.map(|n| AllpassFilter::new((n as f32 * scale).round() as usize)),
             allpasses_r: ap_lens_r.map(|n| AllpassFilter::new((n as f32 * scale).round() as usize)),
+            meter_lp_low: 0.0,
+            meter_lp_mid: 0.0,
+            meter_coeff_low,
+            meter_coeff_mid,
         }
     }
 
@@ -193,6 +207,8 @@ impl FxBus {
         for c in &mut self.combs_r { c.reset(); }
         for a in &mut self.allpasses_l { a.reset(); }
         for a in &mut self.allpasses_r { a.reset(); }
+        self.meter_lp_low = 0.0;
+        self.meter_lp_mid = 0.0;
     }
 
     #[inline]
@@ -342,10 +358,21 @@ impl FxBus {
         let left = ((dry_l + dly_out_l + rev_out_l) * master).tanh();
         let right = ((dry_r + dly_out_r + rev_out_r) * master).tanh();
 
+        // 6. Lightweight 3-band energy split for live metering (Low <250 Hz, Mid, High >2.5 kHz)
+        let mono = 0.5 * (left + right);
+        self.meter_lp_low += (mono - self.meter_lp_low) * self.meter_coeff_low;
+        self.meter_lp_mid += (mono - self.meter_lp_mid) * self.meter_coeff_mid;
+        let band_low = self.meter_lp_low.abs();
+        let band_mid = (self.meter_lp_mid - self.meter_lp_low).abs();
+        let band_high = (mono - self.meter_lp_mid).abs();
+
         FxOutput {
             left,
             right,
             sidechain_gain,
+            band_low,
+            band_mid,
+            band_high,
         }
     }
 }
