@@ -2787,6 +2787,51 @@ html.t8-portrait-lock .dj-quick-jump-pill {
   gap: 8px;
 }
 
+.dj-sampler-wf-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dj-sampler-audition-btn {
+  appearance: none;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 232, 255, 0.45);
+  background: rgba(56, 232, 255, 0.14);
+  color: #e0f9ff;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.dj-sampler-audition-btn:hover:not(:disabled) {
+  background: rgba(56, 232, 255, 0.24);
+  border-color: rgba(56, 232, 255, 0.72);
+}
+
+.dj-sampler-audition-btn.is-playing {
+  border-color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.34);
+  color: #ecfdf5;
+}
+
+.dj-sampler-audition-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
 .dj-sampler-waveform {
   position: relative;
   height: 92px;

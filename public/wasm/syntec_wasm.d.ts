@@ -17,6 +17,10 @@ export class WasmT8Engine {
     get_slot_waveform_json(slot: number, bins: number): string;
     get_telemetry_json(): string;
     load_bank_json(bank_json: string): void;
+    /**
+     * Loads stereo Float32 PCM directly into a LoopDeck slot without JSON float serialization.
+     */
+    load_loop_slot_pcm(slot: number, samples_l: Float32Array | number[], samples_r: Float32Array | number[], params_json: string): void;
     constructor(sample_rate: number);
     /**
      * Renders one AudioWorklet stereo quantum (typically 128 samples) with zero allocations.
@@ -35,6 +39,7 @@ export interface InitOutput {
     readonly wasmt8engine_get_slot_waveform_json: (a: number, b: number, c: number) => [number, number];
     readonly wasmt8engine_get_telemetry_json: (a: number) => [number, number, number, number];
     readonly wasmt8engine_load_bank_json: (a: number, b: number, c: number) => [number, number];
+    readonly wasmt8engine_load_loop_slot_pcm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
     readonly wasmt8engine_new: (a: number) => number;
     readonly wasmt8engine_process_block: (a: number, b: number, c: number, d: any, e: number, f: number, g: any) => void;
     readonly __wbindgen_externrefs: WebAssembly.Table;

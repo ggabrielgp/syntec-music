@@ -1170,22 +1170,39 @@ export function useT8Engine() {
       loopSlotLabelsRef.current = nextLabels;
       setLoopSlotLabelsState(nextLabels);
 
-      const peaks = computeWaveformPeaks(samplesL, samplesR, 64);
+      const f32L = samplesL instanceof Float32Array ? samplesL : Float32Array.from(samplesL);
+      const f32R = samplesR instanceof Float32Array ? samplesR : Float32Array.from(samplesR);
+      const peaks = computeWaveformPeaks(f32L, f32R, 64);
       const nextWaveforms = loopSlotWaveformsRef.current.slice();
       nextWaveforms[idx] = peaks;
       loopSlotWaveformsRef.current = nextWaveforms;
       setLoopSlotWaveformsState(nextWaveforms);
 
-      sendCommand({
-        type: "load_loop_slot",
-        slot: idx,
-        samples_l: Array.from(samplesL),
-        samples_r: Array.from(samplesR),
-        params: nextParams,
-      });
+      if (isTauriRuntime()) {
+        sendCommand({
+          type: "load_loop_slot",
+          slot: idx,
+          samples_l: Array.from(f32L),
+          samples_r: Array.from(f32R),
+          params: nextParams,
+        });
+      } else {
+        webBridgeRef.current?.loadLoopSlotPcm(idx, f32L, f32R, nextParams, bankRef.current);
+      }
+      setStatusMessage(`Slot ${idx + 1}: loaded ${label}`);
     },
     [sendCommand]
   );
+
+  const acquireMicAudioContext = useCallback((): AudioContext | null => {
+    if (isTauriRuntime()) return null;
+    return webBridgeRef.current?.prepareForMicCapture(bankRef.current) ?? null;
+  }, []);
+
+  const releaseMicAudioContext = useCallback(() => {
+    if (isTauriRuntime()) return;
+    webBridgeRef.current?.recoverAfterMicCapture();
+  }, []);
 
   const loadLoopSlotFile = useCallback(
     async (slot: number, file: File) => {
@@ -1381,6 +1398,8 @@ export function useT8Engine() {
     releaseSlotPitchNote,
     armSlotResample,
     cancelSlotResample,
+    acquireMicAudioContext,
+    releaseMicAudioContext,
     isTauri: isTauriRuntime(),
   };
 }

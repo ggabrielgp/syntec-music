@@ -143,6 +143,8 @@ export default function App() {
     releaseSlotPitchNote,
     armSlotResample,
     cancelSlotResample,
+    acquireMicAudioContext,
+    releaseMicAudioContext,
     isTauri,
   } = useT8Engine();
 
@@ -2112,6 +2114,8 @@ export default function App() {
           onReleaseSlotPitchNote={releaseSlotPitchNote}
           onArmSlotResample={armSlotResample}
           onCancelSlotResample={cancelSlotResample}
+          onAcquireMicAudioContext={acquireMicAudioContext}
+          onReleaseMicAudioContext={releaseMicAudioContext}
           onSmartTriggerSlot={smartTriggerSlot}
           liveKeysEnabled={liveKeysEnabled}
           onToggleLiveKeys={() => setLiveKeysEnabled((on) => !on)}

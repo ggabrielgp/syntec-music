@@ -111,6 +111,34 @@ export class WasmT8Engine {
         }
     }
     /**
+     * Loads stereo Float32 PCM directly into a LoopDeck slot without JSON float serialization.
+     * @param {number} slot
+     * @param {Float32Array | number[]} samples_l
+     * @param {Float32Array | number[]} samples_r
+     * @param {string} params_json
+     */
+    load_loop_slot_pcm(slot, samples_l, samples_r, params_json) {
+        const val4 = +slot;
+        let ptr0, len0, ptr1, len1, ptr2, len2;
+        try {
+            ptr0 = passArrayF32ToWasm0(samples_l, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArrayF32ToWasm0(samples_r, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+            ptr2 = passStringToWasm0(params_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            len2 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr2) { wasm.__wbindgen_free(ptr2, len2 * 1, 1); }
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+            throw e;
+        }
+        const ret = wasm.wasmt8engine_load_loop_slot_pcm(this.__wbg_ptr, val4, ptr0, len0, ptr1, len1, ptr2, len2);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
      * @param {number} sample_rate
      */
     constructor(sample_rate) {

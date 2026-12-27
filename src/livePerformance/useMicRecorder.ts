@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-
-const MAX_RECORD_SECONDS = 8.0;
-const SILENCE_THRESHOLD = 0.012;
-const PREROLL_SECONDS = 0.005;
-const NORMALIZE_TARGET_PEAK = 0.92;
-const NORMALIZE_MAX_GAIN = 4.0;
+import {
+  concatPcmChunks,
+  MAX_MIC_RECORD_SECONDS,
+  processCapturedMicPcm,
+  resampleMonoLinear,
+} from "./micSignalProcessing";
 
 type AudioContextCtor = typeof AudioContext;
 
@@ -15,25 +15,6 @@ function getAudioContextCtor(): AudioContextCtor | null {
     webkitAudioContext?: AudioContextCtor;
   };
   return w.AudioContext || w.webkitAudioContext || null;
-}
-
-function pickSupportedMimeType(): string | undefined {
-  if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") {
-    return undefined;
-  }
-  const candidates = [
-    "audio/webm;codecs=opus",
-    "audio/webm",
-    "audio/mp4",
-    "audio/aac",
-    "audio/ogg;codecs=opus",
-  ];
-  for (const type of candidates) {
-    if (MediaRecorder.isTypeSupported(type)) {
-      return type;
-    }
-  }
-  return undefined;
 }
 
 function formatMicError(err: unknown): string {
@@ -55,57 +36,10 @@ function formatMicError(err: unknown): string {
   return `Could not record from microphone${detail}.`;
 }
 
-function trimLeadingSilence(
-  samplesL: Float32Array,
-  samplesR: Float32Array,
-  sampleRate: number
-): { samplesL: Float32Array; samplesR: Float32Array } {
-  const len = Math.min(samplesL.length, samplesR.length);
-  if (len === 0) return { samplesL, samplesR };
-
-  let firstLoud = -1;
-  for (let i = 0; i < len; i++) {
-    const peak = Math.max(Math.abs(samplesL[i]), Math.abs(samplesR[i]));
-    if (peak >= SILENCE_THRESHOLD) {
-      firstLoud = i;
-      break;
-    }
-  }
-
-  if (firstLoud <= 0) {
-    return {
-      samplesL: samplesL.subarray(0, len),
-      samplesR: samplesR.subarray(0, len),
-    };
-  }
-
-  const prerollSamples = Math.floor(sampleRate * PREROLL_SECONDS);
-  const start = Math.max(0, firstLoud - prerollSamples);
-  return {
-    samplesL: samplesL.slice(start, len),
-    samplesR: samplesR.slice(start, len),
-  };
-}
-
-function normalizeStereoPeak(samplesL: Float32Array, samplesR: Float32Array): void {
-  const len = Math.min(samplesL.length, samplesR.length);
-  let peak = 0;
-  for (let i = 0; i < len; i++) {
-    const v = Math.max(Math.abs(samplesL[i]), Math.abs(samplesR[i]));
-    if (v > peak) peak = v;
-  }
-  if (peak < 1e-4) return;
-  const rawGain = NORMALIZE_TARGET_PEAK / peak;
-  const gain = Math.min(NORMALIZE_MAX_GAIN, rawGain);
-  if (Math.abs(gain - 1) < 0.02) return;
-  for (let i = 0; i < len; i++) {
-    samplesL[i] = Math.max(-1, Math.min(1, samplesL[i] * gain));
-    samplesR[i] = Math.max(-1, Math.min(1, samplesR[i] * gain));
-  }
-}
-
 export interface UseMicRecorderOptions {
   targetSampleRate: number;
+  onAcquireAudioContext?: () => AudioContext | null;
+  onReleaseAudioContext?: () => void;
   onRecorded: (samplesL: Float32Array, samplesR: Float32Array, durationSec: number) => void;
 }
 
@@ -120,8 +54,17 @@ export interface UseMicRecorderResult {
   clearError: () => void;
 }
 
+/**
+ * Direct Web Audio PCM microphone recorder.
+ * Reuses the app's single shared AudioContext when available (avoiding iPadOS
+ * Safari secondary-context interruptions and MediaRecorder MP4 fragmentation)
+ * and conditions voice + percussive captures with rumble HPF, tap-guard trim,
+ * and p99/RMS-aware leveling + soft-clip limiter.
+ */
 export function useMicRecorder({
   targetSampleRate,
+  onAcquireAudioContext,
+  onReleaseAudioContext,
   onRecorded,
 }: UseMicRecorderOptions): UseMicRecorderResult {
   const [isRecording, setIsRecording] = useState(false);
@@ -131,28 +74,38 @@ export function useMicRecorder({
 
   const onRecordedRef = useRef(onRecorded);
   onRecordedRef.current = onRecorded;
+  const onAcquireCtxRef = useRef(onAcquireAudioContext);
+  onAcquireCtxRef.current = onAcquireAudioContext;
+  const onReleaseCtxRef = useRef(onReleaseAudioContext);
+  onReleaseCtxRef.current = onReleaseAudioContext;
   const targetSrRef = useRef(targetSampleRate);
   targetSrRef.current = targetSampleRate;
 
   const streamRef = useRef<MediaStream | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const meterCtxRef = useRef<AudioContext | null>(null);
+  const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const processorNodeRef = useRef<ScriptProcessorNode | null>(null);
+  const silentGainRef = useRef<GainNode | null>(null);
+  const ownedCtxRef = useRef<AudioContext | null>(null);
+  const captureSrRef = useRef<number>(48000);
+  const chunksRef = useRef<Float32Array[]>([]);
+  const capturedFramesRef = useRef<number>(0);
+  const maxFramesRef = useRef<number>(Math.floor(MAX_MIC_RECORD_SECONDS * 48000));
+  const liveLevelRef = useRef<number>(0);
   const rafRef = useRef<number | null>(null);
   const maxTimerRef = useRef<number | null>(null);
   const startedAtRef = useRef<number>(0);
-  const chunksRef = useRef<Blob[]>([]);
   const mountedRef = useRef(true);
   const recordingRef = useRef(false);
+  const stoppingRef = useRef(false);
 
   const supported =
     typeof window !== "undefined" &&
     Boolean(window.isSecureContext) &&
     typeof navigator !== "undefined" &&
     Boolean(navigator.mediaDevices?.getUserMedia) &&
-    typeof MediaRecorder !== "undefined" &&
     getAudioContextCtor() !== null;
 
-  const cleanupCaptureResources = useCallback(() => {
+  const teardownCaptureNodes = useCallback(() => {
     if (rafRef.current !== null) {
       window.cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
@@ -161,6 +114,33 @@ export function useMicRecorder({
       window.clearTimeout(maxTimerRef.current);
       maxTimerRef.current = null;
     }
+
+    if (processorNodeRef.current) {
+      processorNodeRef.current.onaudioprocess = null;
+      try {
+        processorNodeRef.current.disconnect();
+      } catch {
+        // ignore disconnect failures
+      }
+      processorNodeRef.current = null;
+    }
+    if (sourceNodeRef.current) {
+      try {
+        sourceNodeRef.current.disconnect();
+      } catch {
+        // ignore disconnect failures
+      }
+      sourceNodeRef.current = null;
+    }
+    if (silentGainRef.current) {
+      try {
+        silentGainRef.current.disconnect();
+      } catch {
+        // ignore disconnect failures
+      }
+      silentGainRef.current = null;
+    }
+
     if (streamRef.current) {
       for (const track of streamRef.current.getTracks()) {
         try {
@@ -171,105 +151,73 @@ export function useMicRecorder({
       }
       streamRef.current = null;
     }
-    if (meterCtxRef.current && meterCtxRef.current.state !== "closed") {
-      void meterCtxRef.current.close().catch(() => {});
+
+    if (ownedCtxRef.current && ownedCtxRef.current.state !== "closed") {
+      void ownedCtxRef.current.close().catch(() => {});
     }
-    meterCtxRef.current = null;
+    ownedCtxRef.current = null;
   }, []);
 
   const stopRecording = useCallback(() => {
-    if (maxTimerRef.current !== null) {
-      window.clearTimeout(maxTimerRef.current);
-      maxTimerRef.current = null;
-    }
-    const recorder = recorderRef.current;
-    if (recorder && recorder.state === "recording") {
-      try {
-        recorder.stop();
-      } catch {
-        cleanupCaptureResources();
-        recordingRef.current = false;
-        if (mountedRef.current) {
-          setIsRecording(false);
-          setInputLevel(0);
-        }
-      }
-    } else if (recordingRef.current) {
-      cleanupCaptureResources();
-      recordingRef.current = false;
-      if (mountedRef.current) {
-        setIsRecording(false);
-        setInputLevel(0);
-      }
-    }
-  }, [cleanupCaptureResources]);
+    if (!recordingRef.current || stoppingRef.current) return;
+    stoppingRef.current = true;
+    recordingRef.current = false;
 
-  const decodeAndDeliver = useCallback(async (blob: Blob) => {
-    let decodeCtx: AudioContext | null = null;
+    const capturedChunks = chunksRef.current;
+    const captureSr = captureSrRef.current || targetSrRef.current || 48000;
+    const maxFrames = maxFramesRef.current;
+    chunksRef.current = [];
+    capturedFramesRef.current = 0;
+    liveLevelRef.current = 0;
+
+    teardownCaptureNodes();
+    onReleaseCtxRef.current?.();
+
+    if (mountedRef.current) {
+      setIsRecording(false);
+      setInputLevel(0);
+    }
+
     try {
-      if (blob.size === 0) {
-        throw new Error("Recorded audio clip is empty");
-      }
-      const AudioCtx = getAudioContextCtor();
-      if (!AudioCtx) {
-        throw new Error("Web Audio API is not available");
-      }
-      const arr = await blob.arrayBuffer();
-      decodeCtx = new AudioCtx();
-      const decoded = await decodeCtx.decodeAudioData(arr);
-      if (decoded.length === 0 || decoded.duration <= 0) {
-        throw new Error("Recorded audio clip is empty");
+      const rawMono = concatPcmChunks(capturedChunks, maxFrames);
+      if (rawMono.length === 0) {
+        if (mountedRef.current) {
+          setError("No audio frames captured from microphone. Try holding slightly longer.");
+        }
+        return;
       }
 
-      const targetSr = targetSrRef.current || decoded.sampleRate || 48000;
-      const clippedSec = Math.min(decoded.duration, MAX_RECORD_SECONDS);
-      const frameCount = Math.max(1, Math.floor(clippedSec * targetSr));
+      const targetSr = targetSrRef.current || captureSr;
+      const alignedMono =
+        Math.abs(captureSr - targetSr) < 1
+          ? rawMono
+          : resampleMonoLinear(rawMono, captureSr, targetSr);
 
-      let rendered: AudioBuffer;
-      if (decoded.sampleRate === targetSr) {
-        rendered = decoded;
-      } else {
-        const offline = new OfflineAudioContext(2, frameCount, targetSr);
-        const src = offline.createBufferSource();
-        src.buffer = decoded;
-        src.connect(offline.destination);
-        src.start(0);
-        rendered = await offline.startRendering();
+      const processed = processCapturedMicPcm(alignedMono, targetSr);
+      if (!processed) {
+        if (mountedRef.current) {
+          setError(
+            "No audible signal captured. Speak closer to the microphone or check device input level."
+          );
+        }
+        return;
       }
 
-      const maxFrames = Math.min(rendered.length, frameCount);
-      const rawL = rendered.getChannelData(0).slice(0, maxFrames);
-      const rawR =
-        rendered.numberOfChannels > 1
-          ? rendered.getChannelData(1).slice(0, maxFrames)
-          : rawL.slice();
-
-      const trimmed = trimLeadingSilence(rawL, rawR, targetSr);
-      const outL = new Float32Array(trimmed.samplesL);
-      const outR = new Float32Array(trimmed.samplesR);
-      if (outL.length === 0) {
-        throw new Error("No audible signal captured");
-      }
-
-      normalizeStereoPeak(outL, outR);
-      const finalDurationSec = outL.length / targetSr;
       if (mountedRef.current) {
-        setDurationSec(finalDurationSec);
-        onRecordedRef.current(outL, outR, finalDurationSec);
+        setDurationSec(processed.durationSec);
+        onRecordedRef.current(processed.samplesL, processed.samplesR, processed.durationSec);
       }
     } catch (err) {
       if (mountedRef.current) {
         setError(formatMicError(err));
       }
     } finally {
-      if (decodeCtx && decodeCtx.state !== "closed") {
-        void decodeCtx.close().catch(() => {});
-      }
+      stoppingRef.current = false;
     }
-  }, []);
+  }, [teardownCaptureNodes]);
 
   const startRecording = useCallback(async (): Promise<boolean> => {
-    if (recordingRef.current) return false;
+    if (recordingRef.current || stoppingRef.current) return false;
     setError(null);
 
     if (typeof window !== "undefined" && !window.isSecureContext) {
@@ -278,11 +226,7 @@ export function useMicRecorder({
       );
       return false;
     }
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.mediaDevices?.getUserMedia ||
-      typeof MediaRecorder === "undefined"
-    ) {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
       setError("Microphone recording is not supported in this browser.");
       return false;
     }
@@ -293,66 +237,96 @@ export function useMicRecorder({
       return false;
     }
 
+    // Acquire or prepare the single shared AudioContext synchronously inside the gesture
+    // BEFORE awaiting getUserMedia so iOS/iPadOS Safari keeps playback + capture aligned.
+    let ctx: AudioContext | null = onAcquireCtxRef.current?.() ?? null;
+    let createdOwnCtx = false;
+    if (!ctx || ctx.state === "closed") {
+      ctx = new AudioCtx({ latencyHint: "interactive" });
+      ownedCtxRef.current = ctx;
+      createdOwnCtx = true;
+    }
+
     let stream: MediaStream | null = null;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: false,
           noiseSuppression: false,
-          autoGainControl: false,
+          autoGainControl: true,
+          channelCount: { ideal: 1 },
         },
       });
 
-      streamRef.current = stream;
-      chunksRef.current = [];
-
-      const meterCtx = new AudioCtx();
-      meterCtxRef.current = meterCtx;
-      if (meterCtx.state === "suspended") {
-        void meterCtx.resume().catch(() => {});
+      if (!mountedRef.current) {
+        for (const track of stream.getTracks()) track.stop();
+        if (createdOwnCtx && ctx.state !== "closed") {
+          void ctx.close().catch(() => {});
+        }
+        ownedCtxRef.current = null;
+        return false;
       }
-      const source = meterCtx.createMediaStreamSource(stream);
-      const analyser = meterCtx.createAnalyser();
-      analyser.fftSize = 512;
-      source.connect(analyser);
-      const timeDomain = new Float32Array(analyser.fftSize);
 
-      const mimeType = pickSupportedMimeType();
-      const recorder = mimeType
-        ? new MediaRecorder(stream, { mimeType })
-        : new MediaRecorder(stream);
-      recorderRef.current = recorder;
+      if (ctx.state === "suspended" || (ctx.state as string) === "interrupted") {
+        await ctx.resume().catch(() => {});
+      }
 
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          chunksRef.current.push(ev.data);
+      const captureSr = ctx.sampleRate || targetSrRef.current || 48000;
+      captureSrRef.current = captureSr;
+      maxFramesRef.current = Math.max(1, Math.floor(MAX_MIC_RECORD_SECONDS * captureSr));
+      chunksRef.current = [];
+      capturedFramesRef.current = 0;
+      liveLevelRef.current = 0;
+
+      const source = ctx.createMediaStreamSource(stream);
+      // ScriptProcessorNode is universally supported across iPadOS Safari, Chrome, and Firefox
+      // with zero async worklet boot delay during short live captures.
+      const processor = ctx.createScriptProcessor(2048, 1, 1);
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
+
+      processor.onaudioprocess = (ev) => {
+        if (!recordingRef.current) return;
+        const input = ev.inputBuffer.getChannelData(0);
+        if (!input || input.length === 0) return;
+
+        const remaining = maxFramesRef.current - capturedFramesRef.current;
+        if (remaining <= 0) {
+          stopRecording();
+          return;
+        }
+
+        const take = Math.min(input.length, remaining);
+        const copy = new Float32Array(take);
+        let sumSq = 0;
+        for (let i = 0; i < take; i++) {
+          const s = input[i];
+          copy[i] = s;
+          sumSq += s * s;
+        }
+        chunksRef.current.push(copy);
+        capturedFramesRef.current += take;
+
+        const rms = Math.sqrt(sumSq / take);
+        const scaled = Math.min(1, rms * 4.5);
+        liveLevelRef.current =
+          scaled > liveLevelRef.current
+            ? scaled
+            : liveLevelRef.current * 0.78 + scaled * 0.22;
+
+        if (capturedFramesRef.current >= maxFramesRef.current) {
+          stopRecording();
         }
       };
 
-      recorder.onerror = () => {
-        cleanupCaptureResources();
-        recorderRef.current = null;
-        recordingRef.current = false;
-        if (mountedRef.current) {
-          setIsRecording(false);
-          setInputLevel(0);
-          setError("Microphone recording interrupted unexpectedly.");
-        }
-      };
+      source.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
 
-      recorder.onstop = () => {
-        const mime = recorder.mimeType || mimeType || "audio/webm";
-        const blob = new Blob(chunksRef.current, { type: mime });
-        chunksRef.current = [];
-        recorderRef.current = null;
-        recordingRef.current = false;
-        cleanupCaptureResources();
-        if (mountedRef.current) {
-          setIsRecording(false);
-          setInputLevel(0);
-        }
-        void decodeAndDeliver(blob);
-      };
+      streamRef.current = stream;
+      sourceNodeRef.current = source;
+      processorNodeRef.current = processor;
+      silentGainRef.current = silentGain;
 
       startedAtRef.current = performance.now();
       recordingRef.current = true;
@@ -360,22 +334,13 @@ export function useMicRecorder({
       setDurationSec(0);
       setInputLevel(0);
 
-      recorder.start(120);
-
-      let smoothedRms = 0;
       const tick = () => {
         if (!recordingRef.current || !mountedRef.current) return;
-        analyser.getFloatTimeDomainData(timeDomain);
-        let sumSq = 0;
-        for (let i = 0; i < timeDomain.length; i++) {
-          const s = timeDomain[i];
-          sumSq += s * s;
-        }
-        const rms = Math.sqrt(sumSq / timeDomain.length);
-        const scaled = Math.min(1, rms * 3.8);
-        smoothedRms = scaled > smoothedRms ? scaled : smoothedRms * 0.82 + scaled * 0.18;
-        setInputLevel(smoothedRms);
-        const elapsed = Math.min(MAX_RECORD_SECONDS, (performance.now() - startedAtRef.current) / 1000);
+        setInputLevel(liveLevelRef.current);
+        const elapsed = Math.min(
+          MAX_MIC_RECORD_SECONDS,
+          (performance.now() - startedAtRef.current) / 1000
+        );
         setDurationSec(elapsed);
         rafRef.current = window.requestAnimationFrame(tick);
       };
@@ -383,7 +348,7 @@ export function useMicRecorder({
 
       maxTimerRef.current = window.setTimeout(() => {
         stopRecording();
-      }, MAX_RECORD_SECONDS * 1000);
+      }, (MAX_MIC_RECORD_SECONDS + 0.15) * 1000);
 
       return true;
     } catch (err) {
@@ -396,8 +361,8 @@ export function useMicRecorder({
           }
         }
       }
-      cleanupCaptureResources();
-      recorderRef.current = null;
+      teardownCaptureNodes();
+      onReleaseCtxRef.current?.();
       recordingRef.current = false;
       if (mountedRef.current) {
         setIsRecording(false);
@@ -406,7 +371,7 @@ export function useMicRecorder({
       }
       return false;
     }
-  }, [cleanupCaptureResources, decodeAndDeliver, stopRecording]);
+  }, [stopRecording, teardownCaptureNodes]);
 
   const clearError = useCallback(() => {
     setError(null);
@@ -416,22 +381,16 @@ export function useMicRecorder({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      const wasActive = recordingRef.current;
       recordingRef.current = false;
-      const recorder = recorderRef.current;
-      if (recorder && recorder.state === "recording") {
-        recorder.ondataavailable = null;
-        recorder.onstop = null;
-        recorder.onerror = null;
-        try {
-          recorder.stop();
-        } catch {
-          // ignore
-        }
+      chunksRef.current = [];
+      capturedFramesRef.current = 0;
+      teardownCaptureNodes();
+      if (wasActive) {
+        onReleaseCtxRef.current?.();
       }
-      recorderRef.current = null;
-      cleanupCaptureResources();
     };
-  }, [cleanupCaptureResources]);
+  }, [teardownCaptureNodes]);
 
   return {
     isRecording,

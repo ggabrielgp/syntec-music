@@ -8,6 +8,7 @@ export const wasmt8engine_get_bank_json: (a: number) => [number, number, number,
 export const wasmt8engine_get_slot_waveform_json: (a: number, b: number, c: number) => [number, number];
 export const wasmt8engine_get_telemetry_json: (a: number) => [number, number, number, number];
 export const wasmt8engine_load_bank_json: (a: number, b: number, c: number) => [number, number];
+export const wasmt8engine_load_loop_slot_pcm: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number];
 export const wasmt8engine_new: (a: number) => number;
 export const wasmt8engine_process_block: (a: number, b: number, c: number, d: any, e: number, f: number, g: any) => void;
 export const __wbindgen_externrefs: WebAssembly.Table;

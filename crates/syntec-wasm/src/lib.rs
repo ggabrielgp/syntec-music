@@ -1,4 +1,6 @@
-use syntec_dsp::{export_pattern_to_wav_bytes, EngineCommand, PatternBank, SynthEngine};
+use syntec_dsp::{
+    export_pattern_to_wav_bytes, EngineCommand, LoopSlotParams, PatternBank, SynthEngine,
+};
 use wasm_bindgen::prelude::*;
 
 /// WebAssembly bridge wrapping the pure Rust `syntec-dsp` engine for real-time
@@ -6,6 +8,26 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 pub struct WasmT8Engine {
     engine: SynthEngine,
+}
+
+impl WasmT8Engine {
+    fn load_loop_slot_pcm_inner(
+        &mut self,
+        slot: usize,
+        samples_l: &[f32],
+        samples_r: &[f32],
+        params_json: &str,
+    ) -> Result<(), String> {
+        let params: LoopSlotParams = serde_json::from_str(params_json)
+            .map_err(|e| format!("Invalid LoopSlotParams JSON: {e}"))?;
+        self.engine.apply_command(EngineCommand::LoadLoopSlot {
+            slot,
+            samples_l: samples_l.to_vec(),
+            samples_r: samples_r.to_vec(),
+            params,
+        });
+        Ok(())
+    }
 }
 
 #[wasm_bindgen]
@@ -22,6 +44,18 @@ impl WasmT8Engine {
             .map_err(|e| JsValue::from_str(&format!("Invalid EngineCommand JSON: {e}")))?;
         self.engine.apply_command(cmd);
         Ok(())
+    }
+
+    /// Loads stereo Float32 PCM directly into a LoopDeck slot without JSON float serialization.
+    pub fn load_loop_slot_pcm(
+        &mut self,
+        slot: usize,
+        samples_l: &[f32],
+        samples_r: &[f32],
+        params_json: &str,
+    ) -> Result<(), JsValue> {
+        self.load_loop_slot_pcm_inner(slot, samples_l, samples_r, params_json)
+            .map_err(|e| JsValue::from_str(&e))
     }
 
     pub fn load_bank_json(&mut self, bank_json: &str) -> Result<(), JsValue> {
@@ -232,5 +266,53 @@ mod tests {
             p2 < p1 - 0.1,
             "reverse phase must descend within [0.25, 0.75] (p1={p1}, p2={p2})"
         );
+    }
+
+    #[test]
+    fn wasm_load_loop_slot_pcm_loads_audio_and_renders_sound() {
+        let mut engine = WasmT8Engine::new(48_000.0);
+        let samples: Vec<f32> = (0..4096)
+            .map(|i| (i as f32 * 0.08).sin() * 0.75)
+            .collect();
+        let params_json = r#"{"level":0.95,"pan":0.0,"one_shot":true,"sidechain":0.0,"muted":false,"quantized_launch":false,"pitch_semitones":0.0,"pitch_mode":"varispeed","start_norm":0.0,"end_norm":1.0,"reverse":false}"#;
+
+        engine
+            .load_loop_slot_pcm(0, &samples, &samples, params_json)
+            .expect("binary PCM load should succeed");
+        engine
+            .apply_command_json(r#"{"type":"trigger_loop_slot","slot":0}"#)
+            .unwrap();
+
+        let (mut l, mut r) = ([0.0_f32; 128], [0.0_f32; 128]);
+        let mut max_peak = 0.0_f32;
+        for _ in 0..8 {
+            engine.process_block(&mut l, &mut r);
+            for (&sl, &sr) in l.iter().zip(r.iter()) {
+                max_peak = max_peak.max(sl.abs()).max(sr.abs());
+            }
+        }
+        let tel: serde_json::Value =
+            serde_json::from_str(&engine.get_telemetry_json().unwrap()).unwrap();
+        assert_eq!(tel["loop_slot_loaded"][0], serde_json::Value::Bool(true));
+        assert!(
+            max_peak > 0.35,
+            "PCM-loaded slot should produce audible output (max_peak={max_peak})"
+        );
+        let peaks: Vec<f32> =
+            serde_json::from_str(&engine.get_slot_waveform_json(0, 16)).unwrap();
+        assert_eq!(peaks.len(), 16);
+        assert!(peaks.iter().any(|&p| p > 0.5));
+    }
+
+    #[test]
+    fn wasm_load_loop_slot_pcm_rejects_invalid_params_without_mutating_slot() {
+        let mut engine = WasmT8Engine::new(48_000.0);
+        let samples = vec![0.5_f32; 256];
+        assert!(engine
+            .load_loop_slot_pcm_inner(0, &samples, &samples, "{invalid-json")
+            .is_err());
+        let tel: serde_json::Value =
+            serde_json::from_str(&engine.get_telemetry_json().unwrap()).unwrap();
+        assert_eq!(tel["loop_slot_loaded"][0], serde_json::Value::Bool(false));
     }
 }

@@ -1,5 +1,5 @@
 import "./t8-worklet-polyfills.js";
-import { initSync, WasmT8Engine } from "./wasm/syntec_wasm.js";
+import { initSync, WasmT8Engine } from "./wasm/syntec_wasm.js?v=5";
 
 function sanitizeSample(value) {
   if (!Number.isFinite(value)) return 0;
@@ -44,6 +44,21 @@ class SyntecT8Processor extends AudioWorkletProcessor {
       if (msg.type === "command") {
         try {
           this.engine.apply_command_json(msg.cmdJson);
+        } catch (err) {
+          this.port.postMessage({ type: "error", message: String(err) });
+        }
+      } else if (msg.type === "load_loop_slot_pcm") {
+        try {
+          const slot = Number.isFinite(msg.slot) ? msg.slot : 0;
+          const samplesL =
+            msg.samplesL instanceof Float32Array
+              ? msg.samplesL
+              : new Float32Array(msg.samplesL || []);
+          const samplesR =
+            msg.samplesR instanceof Float32Array
+              ? msg.samplesR
+              : new Float32Array(msg.samplesR || []);
+          this.engine.load_loop_slot_pcm(slot, samplesL, samplesR, msg.paramsJson || "{}");
         } catch (err) {
           this.port.postMessage({ type: "error", message: String(err) });
         }

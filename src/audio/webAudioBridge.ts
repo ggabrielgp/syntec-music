@@ -1,8 +1,26 @@
 import { BANK_STORAGE_KEY } from "../storage/backup";
-import { EngineCommand, normalizeBank, PatternBank, TelemetrySnapshot } from "../types/t8";
+import {
+  EngineCommand,
+  LoopSlotParams,
+  normalizeBank,
+  PatternBank,
+  TelemetrySnapshot,
+} from "../types/t8";
 
 const STORAGE_KEY = BANK_STORAGE_KEY;
-const WORKLET_URL = "/t8-worklet.js?v=4";
+const WORKLET_URL = "/t8-worklet.js?v=5";
+const WASM_URL_PATH = "/wasm/syntec_wasm_bg.wasm?v=5";
+
+function setBrowserAudioSessionType(mode: "playback" | "play-and-record"): void {
+  try {
+    const nav = navigator as unknown as { audioSession?: { type?: string } };
+    if (nav.audioSession && nav.audioSession.type !== mode) {
+      nav.audioSession.type = mode;
+    }
+  } catch {
+    // AudioSession API is Safari 17+ only; safely ignore elsewhere.
+  }
+}
 
 export interface WebAudioCallbacks {
   onTelemetry: (snap: TelemetrySnapshot) => void;
@@ -37,6 +55,12 @@ export class WebT8AudioBridge {
   private node: AudioWorkletNode | null = null;
   private readyPromise: Promise<void> | null = null;
   private pendingCommands: EngineCommand[] = [];
+  private pendingPcmLoads: {
+    slot: number;
+    samplesL: Float32Array;
+    samplesR: Float32Array;
+    paramsJson: string;
+  }[] = [];
   private wavRequests = new Map<
     number,
     { resolve: (buf: ArrayBuffer) => void; reject: (err: Error) => void }
@@ -86,14 +110,52 @@ export class WebT8AudioBridge {
    */
   public unlockFromGesture(): void {
     try {
+      setBrowserAudioSessionType("playback");
       const ctx = this.ensureContextSync();
       if (contextNeedsResume(ctx)) {
+        this.unlockPrimed = false;
         void ctx.resume();
       }
       this.primeSilentUnlock(ctx);
     } catch (err) {
       this.callbacks.onStatus(`Web audio unlock failed: ${String(err)}`);
     }
+  }
+
+  /**
+   * Prepares the single shared AudioContext for live microphone capture without
+   * spawning secondary AudioContexts (which interrupt iPadOS Safari output).
+   */
+  public prepareForMicCapture(currentBank: PatternBank): AudioContext | null {
+    try {
+      setBrowserAudioSessionType("play-and-record");
+      const ctx = this.ensureContextSync();
+      if (contextNeedsResume(ctx)) {
+        this.unlockPrimed = false;
+        void ctx.resume();
+      }
+      if (!this.node) {
+        void this.ensureStarted(currentBank).catch(() => {});
+      }
+      return ctx;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Restores loudspeaker playback session and resumes the AudioContext after
+   * microphone tracks stop on iOS/iPadOS Safari.
+   */
+  public recoverAfterMicCapture(): void {
+    this.unlockPrimed = false;
+    setBrowserAudioSessionType("playback");
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === "closed") return;
+    if (contextNeedsResume(ctx)) {
+      void ctx.resume().catch(() => {});
+    }
+    this.primeSilentUnlock(ctx);
   }
 
   public async ensureStarted(initialBank: PatternBank): Promise<void> {
@@ -112,7 +174,7 @@ export class WebT8AudioBridge {
         const ctx = this.ensureContextSync();
         this.sampleRate = ctx.sampleRate;
 
-        const wasmUrl = new URL("/wasm/syntec_wasm_bg.wasm", window.location.href).href;
+        const wasmUrl = new URL(WASM_URL_PATH, window.location.href).href;
         const [wasmResp] = await Promise.all([
           fetch(wasmUrl),
           ctx.audioWorklet.addModule(WORKLET_URL),
@@ -208,6 +270,12 @@ export class WebT8AudioBridge {
           }
           this.pendingCommands = [];
         }
+        if (this.pendingPcmLoads.length > 0) {
+          for (const item of this.pendingPcmLoads) {
+            this.postLoopSlotPcm(item.slot, item.samplesL, item.samplesR, item.paramsJson);
+          }
+          this.pendingPcmLoads = [];
+        }
 
         if (contextNeedsResume(ctx)) {
           try {
@@ -244,6 +312,50 @@ export class WebT8AudioBridge {
       type: "command",
       cmdJson: JSON.stringify(cmd),
     });
+  }
+
+  /**
+   * Transfers stereo Float32 PCM directly into the AudioWorklet as zero-copy
+   * Transferables, avoiding multi-megabyte JSON float serialization on the audio thread.
+   */
+  public loadLoopSlotPcm(
+    slot: number,
+    samplesL: Float32Array,
+    samplesR: Float32Array,
+    params: LoopSlotParams,
+    currentBank: PatternBank
+  ): void {
+    this.unlockFromGesture();
+    const lCopy = new Float32Array(samplesL);
+    const rCopy = new Float32Array(samplesR);
+    const paramsJson = JSON.stringify(params);
+    if (!this.node) {
+      this.pendingPcmLoads.push({ slot, samplesL: lCopy, samplesR: rCopy, paramsJson });
+      void this.ensureStarted(currentBank).catch(() => {});
+      return;
+    }
+    if (this.ctx && contextNeedsResume(this.ctx)) {
+      void this.ctx.resume();
+    }
+    this.postLoopSlotPcm(slot, lCopy, rCopy, paramsJson);
+  }
+
+  private postLoopSlotPcm(
+    slot: number,
+    samplesL: Float32Array,
+    samplesR: Float32Array,
+    paramsJson: string
+  ): void {
+    this.node?.port.postMessage(
+      {
+        type: "load_loop_slot_pcm",
+        slot,
+        samplesL,
+        samplesR,
+        paramsJson,
+      },
+      [samplesL.buffer, samplesR.buffer]
+    );
   }
 
   public loadBank(bank: PatternBank): void {
@@ -389,8 +501,11 @@ export class WebT8AudioBridge {
 
   private attachContextWatchers(ctx: AudioContext): void {
     ctx.onstatechange = () => {
-      if (document.visibilityState === "visible" && contextNeedsResume(ctx)) {
-        void ctx.resume();
+      if (contextNeedsResume(ctx)) {
+        this.unlockPrimed = false;
+        if (document.visibilityState === "visible") {
+          void ctx.resume();
+        }
       }
     };
     if (!this.watchingVisibility) {

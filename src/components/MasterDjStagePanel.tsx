@@ -104,6 +104,8 @@ interface MasterDjStagePanelProps {
   onReleaseSlotPitchNote: (slot: number) => void;
   onArmSlotResample: (slot: number, bars: number) => void;
   onCancelSlotResample: () => void;
+  onAcquireMicAudioContext?: () => AudioContext | null;
+  onReleaseMicAudioContext?: () => void;
   onSmartTriggerSlot: (slot: number) => void;
   onClose: () => void;
 }
@@ -345,6 +347,8 @@ export function MasterDjStagePanel({
   onReleaseSlotPitchNote,
   onArmSlotResample,
   onCancelSlotResample,
+  onAcquireMicAudioContext,
+  onReleaseMicAudioContext,
   onSmartTriggerSlot,
   onClose,
 }: MasterDjStagePanelProps) {
@@ -370,12 +374,15 @@ export function MasterDjStagePanel({
 
   const micRecorder = useMicRecorder({
     targetSampleRate: sampleRate,
+    onAcquireAudioContext: onAcquireMicAudioContext,
+    onReleaseAudioContext: onReleaseMicAudioContext,
     onRecorded: (samplesL, samplesR, durationSec) => {
       const targetSlot = recTargetSlotRef.current;
       const label = `Mic ${durationSec.toFixed(1)}s`;
       onLoadLoopSlotSamples(targetSlot, label, samplesL, samplesR, {
-        level: 0.9,
+        level: 0.95,
         sidechain: 0.2,
+        muted: false,
         one_shot: true,
         quantized_launch: false,
         pitch_semitones: 0,
@@ -1413,9 +1420,29 @@ export function MasterDjStagePanel({
               <span className="dj-card-label">
                 Slot {selectedSlot + 1} Waveform &amp; Trim
               </span>
-              <span className="dj-card-readout">
-                {loopSlotLabels[selectedSlot] ?? "EMPTY"}
-              </span>
+              <div className="dj-sampler-wf-head-right">
+                <span className="dj-card-readout">
+                  {loopSlotLabels[selectedSlot] ?? "EMPTY"}
+                </span>
+                <button
+                  type="button"
+                  disabled={!activeSlotLoaded}
+                  aria-pressed={activeSlotPlaying}
+                  aria-label={`${activeSlotPlaying ? "Stop" : "Play"} selected slot ${selectedSlot + 1}`}
+                  className={`dj-sampler-audition-btn ${activeSlotPlaying ? "is-playing" : ""}`}
+                  onClick={() => {
+                    const queued = Boolean(telemetry.loop_slot_queued?.[selectedSlot]);
+                    if (activeSlotPlaying || queued) {
+                      onStopLoopSlot(selectedSlot, true);
+                    } else {
+                      onTriggerLoopSlot(selectedSlot);
+                    }
+                  }}
+                >
+                  {activeSlotPlaying ? <Square size={12} /> : <Play size={12} />}
+                  <span>{activeSlotPlaying ? "STOP" : "PLAY"}</span>
+                </button>
+              </div>
             </div>
             <SamplerWaveform
               peaks={activeSlotPeaks}
