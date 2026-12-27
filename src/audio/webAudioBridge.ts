@@ -41,6 +41,10 @@ export class WebT8AudioBridge {
     number,
     { resolve: (buf: ArrayBuffer) => void; reject: (err: Error) => void }
   >();
+  private waveformRequests = new Map<
+    number,
+    { resolve: (peaks: number[]) => void; timer: number }
+  >();
   private nextReqId = 1;
   private callbacks: WebAudioCallbacks;
   private unlockPrimed = false;
@@ -154,6 +158,27 @@ export class WebT8AudioBridge {
               if (req) {
                 this.wavRequests.delete(msg.requestId);
                 req.reject(new Error(msg.message));
+              }
+            } else if (msg.type === "slot_waveform") {
+              const req = this.waveformRequests.get(msg.requestId);
+              if (req) {
+                this.waveformRequests.delete(msg.requestId);
+                window.clearTimeout(req.timer);
+                try {
+                  const parsed = JSON.parse(msg.peaksJson);
+                  if (Array.isArray(parsed)) {
+                    const peaks = parsed.map((v) =>
+                      typeof v === "number" && Number.isFinite(v)
+                        ? Math.max(0, Math.min(1, v))
+                        : 0
+                    );
+                    req.resolve(peaks);
+                  } else {
+                    req.resolve([]);
+                  }
+                } catch {
+                  req.resolve([]);
+                }
               }
             } else if (msg.type === "error") {
               this.callbacks.onStatus(`WASM audio error: ${msg.message}`);
@@ -293,7 +318,37 @@ export class WebT8AudioBridge {
     return `Loaded MIX IN: ${file.name} (${(maxSamples / audioBuf.sampleRate).toFixed(1)}s loop)`;
   }
 
+  public async getSlotWaveform(slot: number, bins = 64): Promise<number[]> {
+    if (!this.node) return [];
+    const reqId = this.nextReqId++;
+    return new Promise<number[]>((resolve) => {
+      const timer = window.setTimeout(() => {
+        if (this.waveformRequests.delete(reqId)) {
+          resolve([]);
+        }
+      }, 1500);
+      this.waveformRequests.set(reqId, { resolve, timer });
+      try {
+        this.node!.port.postMessage({
+          type: "get_slot_waveform",
+          slot,
+          bins,
+          requestId: reqId,
+        });
+      } catch {
+        window.clearTimeout(timer);
+        this.waveformRequests.delete(reqId);
+        resolve([]);
+      }
+    });
+  }
+
   public dispose(): void {
+    for (const [, req] of this.waveformRequests) {
+      window.clearTimeout(req.timer);
+      req.resolve([]);
+    }
+    this.waveformRequests.clear();
     this.detachVisibilityWatchers();
     this.node?.disconnect();
     void this.ctx?.close();

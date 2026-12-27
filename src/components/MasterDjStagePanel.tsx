@@ -3,7 +3,9 @@ import {
   Cable,
   Keyboard,
   Lock,
+  Mic,
   Play,
+  Radio,
   RotateCcw,
   Shield,
   Snowflake,
@@ -17,6 +19,8 @@ import {
 } from "lucide-react";
 import { DjFader } from "./DjFader";
 import { Knob } from "./Knob";
+import { PitchPlayPadGrid } from "./PitchPlayPadGrid";
+import { SamplerWaveform } from "./SamplerWaveform";
 import { XyPerformancePad } from "./XyPerformancePad";
 import {
   MIDI_TARGETS,
@@ -25,6 +29,7 @@ import {
   MidiTargetId,
   XyPadMode,
 } from "../livePerformance/types";
+import { useMicRecorder } from "../livePerformance/useMicRecorder";
 import { UseWebMidiResult } from "../livePerformance/useWebMidi";
 import {
   BuiltinLoopPreset,
@@ -51,7 +56,7 @@ export const STARTER_LOOP_PRESETS: readonly BuiltinLoopPreset[] = [
   "club_riser",
 ] as const;
 
-type StageViewMode = "party" | "pro";
+type StageViewMode = "party" | "sampler" | "pro";
 
 interface MasterDjStagePanelProps {
   masterDj: MasterDjParams;
@@ -64,6 +69,8 @@ interface MasterDjStagePanelProps {
   scaleLock: ScaleLockParams;
   loopSlots: LoopSlotParams[];
   loopSlotLabels: (string | null)[];
+  loopSlotWaveforms: number[][];
+  sampleRate: number;
   liveKeysEnabled: boolean;
   onToggleLiveKeys: () => void;
   midi: UseWebMidiResult;
@@ -82,10 +89,21 @@ interface MasterDjStagePanelProps {
   onUpdateScaleLock: (patch: Partial<ScaleLockParams>) => void;
   onLoadBuiltinLoopSlot: (slot: number, preset: BuiltinLoopPreset) => void;
   onLoadLoopSlotFile: (slot: number, file: File) => void | Promise<void>;
+  onLoadLoopSlotSamples: (
+    slot: number,
+    label: string,
+    samplesL: Float32Array | number[],
+    samplesR: Float32Array | number[],
+    paramsPatch?: Partial<LoopSlotParams>
+  ) => void;
   onUpdateLoopSlotParams: (slot: number, patch: Partial<LoopSlotParams>) => void;
   onTriggerLoopSlot: (slot: number) => void;
   onStopLoopSlot: (slot: number, immediate?: boolean) => void;
   onClearLoopSlot: (slot: number) => void;
+  onTriggerSlotPitchNote: (slot: number, semitones: number) => void;
+  onReleaseSlotPitchNote: (slot: number) => void;
+  onArmSlotResample: (slot: number, bars: number) => void;
+  onCancelSlotResample: () => void;
   onSmartTriggerSlot: (slot: number) => void;
   onClose: () => void;
 }
@@ -242,6 +260,13 @@ function formatSignedPct(value: number): string {
   return `${pct > 0 ? "+" : ""}${pct}%`;
 }
 
+function formatPitchSemitones(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  if (Math.abs(rounded) < 0.05) return "0 st";
+  const text = Number.isInteger(rounded) ? `${rounded}` : rounded.toFixed(1);
+  return `${rounded > 0 ? "+" : ""}${text} st`;
+}
+
 function scenesEqual(a: PerformanceScene, b: PerformanceScene): boolean {
   return (
     Object.keys(DEFAULT_PERFORMANCE_SCENE) as (keyof PerformanceScene)[]
@@ -291,6 +316,8 @@ export function MasterDjStagePanel({
   scaleLock,
   loopSlots,
   loopSlotLabels,
+  loopSlotWaveforms,
+  sampleRate,
   liveKeysEnabled,
   onToggleLiveKeys,
   midi,
@@ -309,14 +336,21 @@ export function MasterDjStagePanel({
   onUpdateScaleLock,
   onLoadBuiltinLoopSlot,
   onLoadLoopSlotFile,
+  onLoadLoopSlotSamples,
   onUpdateLoopSlotParams,
   onTriggerLoopSlot,
   onStopLoopSlot,
   onClearLoopSlot,
+  onTriggerSlotPitchNote,
+  onReleaseSlotPitchNote,
+  onArmSlotResample,
+  onCancelSlotResample,
   onSmartTriggerSlot,
   onClose,
 }: MasterDjStagePanelProps) {
   const [stageMode, setStageMode] = useState<StageViewMode>("party");
+  const [selectedSlot, setSelectedSlot] = useState<number>(0);
+  const [resampleTargetBars, setResampleTargetBars] = useState<1 | 2>(1);
   const [xyMode, setXyMode] = useState<XyPadMode>("filter_reso");
   const [xyHold, setXyHold] = useState<boolean>(false);
   const [midiDrawerOpen, setMidiDrawerOpen] = useState<boolean>(false);
@@ -327,8 +361,31 @@ export function MasterDjStagePanel({
   const [showSceneEditor, setShowSceneEditor] = useState<boolean>(false);
   const heldPadRef = useRef<PunchInFx>("off");
   const fileInputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const samplerFileInputRef = useRef<HTMLInputElement | null>(null);
+  const recTargetSlotRef = useRef<number>(0);
+  const micHoldStartRef = useRef<number | null>(null);
+  const micWasRecordingAtDownRef = useRef<boolean>(false);
   const onSetPunchInFxRef = useRef(onSetPunchInFx);
   onSetPunchInFxRef.current = onSetPunchInFx;
+
+  const micRecorder = useMicRecorder({
+    targetSampleRate: sampleRate,
+    onRecorded: (samplesL, samplesR, durationSec) => {
+      const targetSlot = recTargetSlotRef.current;
+      const label = `Mic ${durationSec.toFixed(1)}s`;
+      onLoadLoopSlotSamples(targetSlot, label, samplesL, samplesR, {
+        level: 0.9,
+        sidechain: 0.2,
+        one_shot: true,
+        quantized_launch: false,
+        pitch_semitones: 0,
+        pitch_mode: "varispeed",
+        start_norm: 0,
+        end_norm: 1,
+        reverse: false,
+      });
+    },
+  });
 
   const engagePad = (fx: PunchInFx) => {
     heldPadRef.current = fx;
@@ -480,10 +537,56 @@ export function MasterDjStagePanel({
     heldPad === "beat_repeat_eighth" || masterDj.punch_in === "beat_repeat_eighth";
   const riserActive = heldPad === "noise_riser" || masterDj.punch_in === "noise_riser";
   const freeze1Active = telemetry.looper_frozen && looper.bars === 1;
+  const activeSlotParams = loopSlots[selectedSlot] ?? DEFAULT_LOOP_SLOT_PARAMS;
+  const activeSlotLoaded = Boolean(telemetry.loop_slot_loaded?.[selectedSlot]);
+  const activeSlotPlaying = Boolean(telemetry.loop_slot_playing?.[selectedSlot]);
+  const activeSlotPhase = telemetry.loop_slot_phase?.[selectedSlot] ?? 0;
+  const activeSlotPeaks = loopSlotWaveforms[selectedSlot] ?? [];
+  const resampleActive = telemetry.resample_slot !== null;
+  const resampleRecording = telemetry.resample_recording;
+  const resampleProgressPct = Math.round(clamp(telemetry.resample_progress || 0, 0, 1) * 100);
+
+  const handleMicPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
+    micHoldStartRef.current = performance.now();
+    micWasRecordingAtDownRef.current = micRecorder.isRecording;
+    if (!micRecorder.isRecording) {
+      recTargetSlotRef.current = selectedSlot;
+      void micRecorder.startRecording();
+    }
+  };
+
+  const handleMicPointerUp = () => {
+    const startMs = micHoldStartRef.current;
+    micHoldStartRef.current = null;
+    if (startMs === null) return;
+    const heldMs = performance.now() - startMs;
+    if (micWasRecordingAtDownRef.current || heldMs >= 350) {
+      micRecorder.stopRecording();
+    }
+  };
+
+  const handleMicPointerCancel = () => {
+    micHoldStartRef.current = null;
+  };
+
+  const handleResampleButton = (bars: 1 | 2) => {
+    const isThisArmed =
+      resampleActive &&
+      telemetry.resample_slot === selectedSlot &&
+      resampleTargetBars === bars;
+    if (isThisArmed) {
+      onCancelSlotResample();
+      return;
+    }
+    setResampleTargetBars(bars);
+    onArmSlotResample(selectedSlot, bars);
+  };
 
   return (
     <section
-      className={`dj-stage-panel ${stageMode === "party" ? "is-party" : "is-pro"}`}
+      className={`dj-stage-panel is-${stageMode}`}
       aria-label="Master DJ Stage"
     >
       <header className="dj-stage-header">
@@ -505,6 +608,14 @@ export function MasterDjStagePanel({
             </button>
             <button
               type="button"
+              aria-pressed={stageMode === "sampler"}
+              className={`dj-switch-btn is-sampler ${stageMode === "sampler" ? "is-active" : ""}`}
+              onClick={() => setStageMode("sampler")}
+            >
+              SAMPLER
+            </button>
+            <button
+              type="button"
               aria-pressed={stageMode === "pro"}
               className={`dj-switch-btn ${stageMode === "pro" ? "is-active" : ""}`}
               onClick={() => setStageMode("pro")}
@@ -512,6 +623,14 @@ export function MasterDjStagePanel({
               PRO
             </button>
           </div>
+
+          {resampleActive && (
+            <span className="dj-stage-badge is-armed">
+              {resampleRecording
+                ? `REC S${(telemetry.resample_slot ?? 0) + 1} · ${resampleProgressPct}%`
+                : `RESAMPLE ARMED · S${(telemetry.resample_slot ?? 0) + 1}`}
+            </span>
+          )}
 
           {(stageMode === "pro" || telemetry.punch_in_active) && (
             <span
@@ -692,11 +811,11 @@ export function MasterDjStagePanel({
       )}
 
       {/* ZONE 1 (SHARED TOP): PHRASE METER + 3-BAND OUTPUT METERS */}
-      <div className={`dj-phrase-row ${stageMode === "party" ? "is-party" : ""}`}>
+      <div className={`dj-phrase-row ${stageMode !== "pro" ? "is-party" : ""}`}>
         <div className="dj-card dj-phrase-card">
           <div className="dj-card-head">
             <span className="dj-card-label">
-              {stageMode === "party" ? "Phrase" : "Phrase Meter (4 Bars × 4 Beats)"}
+              {stageMode !== "pro" ? "Phrase" : "Phrase Meter (4 Bars × 4 Beats)"}
             </span>
             <span className="dj-card-readout">
               BAR {barNumber} · PHR {phraseBar}/4 · BEAT {beatInBar}/4
@@ -744,17 +863,17 @@ export function MasterDjStagePanel({
         <div className="dj-card dj-meters-card">
           <div className="dj-card-head">
             <span className="dj-card-label">
-              {stageMode === "party" ? "Energy" : "3-Band Output"}
+              {stageMode !== "pro" ? "Energy" : "3-Band Output"}
             </span>
             <span className="dj-card-readout">
-              {stageMode === "party" ? "L / M / H" : "24 dB/oct"}
+              {stageMode !== "pro" ? "L / M / H" : "24 dB/oct"}
             </span>
           </div>
           <div className="dj-meters">
             {bands.map((band) => (
               <div className="dj-meter-row" key={band.key}>
                 <span className="dj-meter-name">
-                  {stageMode === "party" ? band.shortLabel : band.label}
+                  {stageMode !== "pro" ? band.shortLabel : band.label}
                 </span>
                 <div className="dj-meter-track" aria-label={`${band.label} output level`}>
                   <div
@@ -1042,6 +1161,445 @@ export function MasterDjStagePanel({
               );
             })}
           </div>
+        </div>
+      ) : stageMode === "sampler" ? (
+        /* ================================================================
+           SAMPLER VIEW — LIVE CAPTURE, RESAMPLING, TRIM & PITCH PLAY
+           ================================================================ */
+        <div className="dj-sampler-layout">
+          {/* 1. 4-SLOT SELECTOR BAR */}
+          <div
+            className="dj-sampler-slots-bar"
+            role="tablist"
+            aria-label="Sampler slot selector"
+          >
+            {Array.from({ length: NUM_LOOP_SLOTS }, (_, i) => {
+              const loaded = Boolean(telemetry.loop_slot_loaded?.[i]);
+              const playing = Boolean(telemetry.loop_slot_playing?.[i]);
+              const queued = Boolean(telemetry.loop_slot_queued?.[i]);
+              const phasePct = Math.max(
+                0,
+                Math.min(100, Math.round((telemetry.loop_slot_phase?.[i] || 0) * 100))
+              );
+              const isSelected = selectedSlot === i;
+              const isResamplingHere = resampleActive && telemetry.resample_slot === i;
+              const label = loopSlotLabels[i] ?? (loaded ? "Loaded Audio" : "Empty");
+
+              return (
+                <div
+                  key={i}
+                  role="tab"
+                  tabIndex={0}
+                  aria-selected={isSelected}
+                  className={[
+                    "dj-sampler-slot-card",
+                    isSelected ? "is-selected" : "",
+                    playing ? "is-playing" : "",
+                    queued ? "is-queued" : "",
+                    isResamplingHere ? "is-resampling" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                  onClick={() => setSelectedSlot(i)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedSlot(i);
+                    }
+                  }}
+                >
+                  <div className="dj-sampler-slot-top">
+                    <span className="dj-sampler-slot-id">SLOT {i + 1}</span>
+                    <button
+                      type="button"
+                      disabled={!loaded}
+                      aria-label={`${playing ? "Stop" : "Play"} slot ${i + 1}`}
+                      className={`dj-sampler-slot-play ${playing ? "is-playing" : ""} ${
+                        queued ? "is-queued" : ""
+                      }`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedSlot(i);
+                        if (playing || queued) {
+                          onStopLoopSlot(i, false);
+                        } else {
+                          onTriggerLoopSlot(i);
+                        }
+                      }}
+                    >
+                      {playing ? <Square size={11} /> : <Play size={11} />}
+                    </button>
+                  </div>
+                  <div className="dj-sampler-slot-label" title={label}>
+                    {isResamplingHere
+                      ? resampleRecording
+                        ? `REC ${resampleProgressPct}%`
+                        : "ARMED..."
+                      : label}
+                  </div>
+                  <span className="dj-slot-phase-track" aria-hidden="true">
+                    <span
+                      className={`dj-slot-phase-fill ${
+                        isResamplingHere ? "is-resample" : playing ? "is-playing" : ""
+                      }`}
+                      style={{
+                        width: `${isResamplingHere ? resampleProgressPct : playing ? phasePct : 0}%`,
+                      }}
+                    />
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* 2. CAPTURE BAR */}
+          <div className="dj-card dj-sampler-capture-card">
+            <div className="dj-sampler-capture-row">
+              <button
+                type="button"
+                aria-pressed={micRecorder.isRecording}
+                className={`dj-mic-rec-btn ${micRecorder.isRecording ? "is-recording" : ""} ${
+                  !micRecorder.supported ? "is-unsupported" : ""
+                }`}
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={handleMicPointerDown}
+                onPointerUp={handleMicPointerUp}
+                onPointerCancel={handleMicPointerCancel}
+                onClick={(e) => {
+                  // Keyboard activation (detail === 0) toggles cleanly without double-firing pointer events.
+                  if (e.detail !== 0) return;
+                  if (micRecorder.isRecording) {
+                    micRecorder.stopRecording();
+                  } else {
+                    recTargetSlotRef.current = selectedSlot;
+                    void micRecorder.startRecording();
+                  }
+                }}
+                title="Tap to start/stop, or hold to record microphone into selected slot (8s max)"
+              >
+                <span className="dj-mic-rec-main">
+                  <Mic size={15} />
+                  <span>{micRecorder.isRecording ? "STOP REC" : "MIC REC"}</span>
+                </span>
+                <span className="dj-mic-rec-timer">
+                  {micRecorder.isRecording
+                    ? `${micRecorder.durationSec.toFixed(1)}s / 8.0s`
+                    : "TAP OR HOLD"}
+                </span>
+                {micRecorder.isRecording && (
+                  <span className="dj-mic-level-track" aria-hidden="true">
+                    <span
+                      className="dj-mic-level-fill"
+                      style={{ width: `${Math.round(micRecorder.inputLevel * 100)}%` }}
+                    />
+                  </span>
+                )}
+              </button>
+
+              {([1, 2] as const).map((bars) => {
+                const isThisResample =
+                  resampleActive &&
+                  telemetry.resample_slot === selectedSlot &&
+                  resampleTargetBars === bars;
+                return (
+                  <button
+                    key={bars}
+                    type="button"
+                    aria-pressed={isThisResample}
+                    className={`dj-resample-btn ${
+                      isThisResample
+                        ? resampleRecording
+                          ? "is-recording"
+                          : "is-armed"
+                        : ""
+                    }`}
+                    onClick={() => handleResampleButton(bars)}
+                    title={
+                      isThisResample
+                        ? "Click to cancel resample"
+                        : `Resample ${bars} bar${bars > 1 ? "s" : ""} of live master output into Slot ${selectedSlot + 1}`
+                    }
+                  >
+                    <span className="dj-resample-main">
+                      <Radio size={13} />
+                      <span>RESAMPLE {bars}B</span>
+                    </span>
+                    <span className="dj-resample-sub">
+                      {isThisResample
+                        ? resampleRecording
+                          ? `REC ${resampleProgressPct}%`
+                          : "BAR 1 · TAP CANCEL"
+                        : `SLOT ${selectedSlot + 1}`}
+                    </span>
+                    {isThisResample && (
+                      <span className="dj-slot-phase-track" aria-hidden="true">
+                        <span
+                          className="dj-slot-phase-fill is-resample"
+                          style={{ width: `${resampleProgressPct}%` }}
+                        />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+
+              <input
+                ref={samplerFileInputRef}
+                type="file"
+                accept="audio/*"
+                className="dj-slot-file-input"
+                aria-label={`Upload audio file to sampler slot ${selectedSlot + 1}`}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    void onLoadLoopSlotFile(selectedSlot, file);
+                  }
+                  e.target.value = "";
+                }}
+              />
+              <button
+                type="button"
+                className="dj-sampler-util-btn"
+                onClick={() => samplerFileInputRef.current?.click()}
+              >
+                <Upload size={13} /> LOAD
+              </button>
+              <button
+                type="button"
+                className="dj-sampler-util-btn is-clear"
+                disabled={!activeSlotLoaded && !loopSlotLabels[selectedSlot]}
+                onClick={() => onClearLoopSlot(selectedSlot)}
+              >
+                <Trash2 size={13} /> CLR
+              </button>
+            </div>
+
+            <div className="dj-sampler-presets-row">
+              <span className="dj-sampler-mini-label">PRESETS</span>
+              <div className="dj-sampler-preset-chips">
+                {LOOP_PRESET_CHIPS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`dj-slot-chip dj-sampler-chip ${
+                      loopSlotLabels[selectedSlot] === preset.fullLabel ? "is-active" : ""
+                    }`}
+                    onClick={() => onLoadBuiltinLoopSlot(selectedSlot, preset.id)}
+                  >
+                    {preset.shortLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {micRecorder.error && (
+              <div className="dj-mic-error-banner" role="alert">
+                <span>{micRecorder.error}</span>
+                <button
+                  type="button"
+                  className="dj-mic-error-close"
+                  aria-label="Dismiss microphone error"
+                  onClick={micRecorder.clearError}
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 3. INTERACTIVE WAVEFORM & TRIM */}
+          <div className="dj-card dj-sampler-wf-card">
+            <div className="dj-card-head">
+              <span className="dj-card-label">
+                Slot {selectedSlot + 1} Waveform &amp; Trim
+              </span>
+              <span className="dj-card-readout">
+                {loopSlotLabels[selectedSlot] ?? "EMPTY"}
+              </span>
+            </div>
+            <SamplerWaveform
+              peaks={activeSlotPeaks}
+              startNorm={activeSlotParams.start_norm}
+              endNorm={activeSlotParams.end_norm}
+              phase={activeSlotPhase}
+              playing={activeSlotPlaying}
+              reverse={activeSlotParams.reverse}
+              loaded={activeSlotLoaded}
+              onChangeStart={(value) =>
+                onUpdateLoopSlotParams(selectedSlot, { start_norm: value })
+              }
+              onChangeEnd={(value) =>
+                onUpdateLoopSlotParams(selectedSlot, { end_norm: value })
+              }
+            />
+          </div>
+
+          {/* 4. SCULPT STRIP */}
+          <div className="dj-card dj-sampler-sculpt-card">
+            <div className="dj-sampler-sculpt-grid">
+              <div className="dj-sampler-pitch-block">
+                <Knob
+                  label="PITCH"
+                  value={activeSlotParams.pitch_semitones}
+                  min={-12}
+                  max={12}
+                  defaultValue={0}
+                  collar="orange"
+                  variant="halo"
+                  formatValue={formatPitchSemitones}
+                  onChange={(v) =>
+                    onUpdateLoopSlotParams(selectedSlot, { pitch_semitones: v })
+                  }
+                  title="Slot pitch shift (-12 to +12 semitones · double-tap = 0 st)"
+                />
+                <span className="dj-knob-readout">
+                  {formatPitchSemitones(activeSlotParams.pitch_semitones)}
+                </span>
+              </div>
+
+              <div className="dj-sampler-toggles-grid">
+                <div className="dj-sampler-pill-group" role="group" aria-label="Pitch mode">
+                  <button
+                    type="button"
+                    aria-pressed={activeSlotParams.pitch_mode === "varispeed"}
+                    className={`dj-sampler-toggle-btn ${
+                      activeSlotParams.pitch_mode === "varispeed" ? "is-active-cyan" : ""
+                    }`}
+                    onClick={() =>
+                      onUpdateLoopSlotParams(selectedSlot, { pitch_mode: "varispeed" })
+                    }
+                  >
+                    VARISPEED
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={activeSlotParams.pitch_mode === "time_stretch"}
+                    className={`dj-sampler-toggle-btn ${
+                      activeSlotParams.pitch_mode === "time_stretch" ? "is-active-cyan" : ""
+                    }`}
+                    onClick={() =>
+                      onUpdateLoopSlotParams(selectedSlot, { pitch_mode: "time_stretch" })
+                    }
+                  >
+                    SYNC
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  aria-pressed={activeSlotParams.reverse}
+                  className={`dj-sampler-toggle-btn ${
+                    activeSlotParams.reverse ? "is-active-amber" : ""
+                  }`}
+                  onClick={() =>
+                    onUpdateLoopSlotParams(selectedSlot, {
+                      reverse: !activeSlotParams.reverse,
+                    })
+                  }
+                >
+                  REV
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={activeSlotParams.one_shot}
+                  className={`dj-sampler-toggle-btn ${
+                    activeSlotParams.one_shot ? "is-active-amber" : ""
+                  }`}
+                  onClick={() =>
+                    onUpdateLoopSlotParams(selectedSlot, {
+                      one_shot: !activeSlotParams.one_shot,
+                    })
+                  }
+                >
+                  {activeSlotParams.one_shot ? "1-SHOT" : "LOOP"}
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={activeSlotParams.quantized_launch}
+                  className={`dj-sampler-toggle-btn ${
+                    activeSlotParams.quantized_launch ? "is-active-cyan" : "is-active-amber"
+                  }`}
+                  onClick={() =>
+                    onUpdateLoopSlotParams(selectedSlot, {
+                      quantized_launch: !activeSlotParams.quantized_launch,
+                    })
+                  }
+                >
+                  {activeSlotParams.quantized_launch ? "QUANT" : "NOW"}
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={activeSlotParams.muted}
+                  className={`dj-sampler-toggle-btn ${
+                    activeSlotParams.muted ? "is-muted" : ""
+                  }`}
+                  onClick={() =>
+                    onUpdateLoopSlotParams(selectedSlot, {
+                      muted: !activeSlotParams.muted,
+                    })
+                  }
+                >
+                  <VolumeX size={11} /> MUTE
+                </button>
+              </div>
+
+              <div className="dj-sampler-faders">
+                <div className="dj-slot-slider-row">
+                  <span className="dj-ctrl-name">LVL</span>
+                  <DjFader
+                    variant="default"
+                    accent="emerald"
+                    min={0}
+                    max={1.5}
+                    defaultValue={DEFAULT_LOOP_SLOT_PARAMS.level}
+                    detentValue={1.0}
+                    value={activeSlotParams.level}
+                    ariaLabel={`Sampler slot ${selectedSlot + 1} level`}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) =>
+                      onUpdateLoopSlotParams(selectedSlot, { level: v })
+                    }
+                    title="Slot level (detent at 100% · pull down for FINE 4× · double-tap = 85%)"
+                  />
+                  <span className="dj-band-val">
+                    {Math.round(activeSlotParams.level * 100)}%
+                  </span>
+                </div>
+                <div className="dj-slot-slider-row">
+                  <span className="dj-ctrl-name">SC</span>
+                  <DjFader
+                    variant="default"
+                    accent="amber"
+                    min={0}
+                    max={1}
+                    defaultValue={DEFAULT_LOOP_SLOT_PARAMS.sidechain}
+                    value={activeSlotParams.sidechain}
+                    ariaLabel={`Sampler slot ${selectedSlot + 1} sidechain ducking`}
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) =>
+                      onUpdateLoopSlotParams(selectedSlot, { sidechain: v })
+                    }
+                    title="Sidechain ducking · pull down for FINE 4× · double-tap = 50%"
+                  />
+                  <span className="dj-band-val">
+                    {Math.round(activeSlotParams.sidechain * 100)}%
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 5. SCALE-LOCKED PITCH PLAY PAD GRID */}
+          <PitchPlayPadGrid
+            scaleLock={scaleLock}
+            loaded={activeSlotLoaded}
+            onNoteOn={(semitones) => onTriggerSlotPitchNote(selectedSlot, semitones)}
+            onNoteOff={() => onReleaseSlotPitchNote(selectedSlot)}
+            onUpdateScaleLock={onUpdateScaleLock}
+          />
         </div>
       ) : (
         /* ================================================================

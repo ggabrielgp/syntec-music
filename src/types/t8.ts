@@ -311,6 +311,8 @@ export const DEFAULT_SCALE_LOCK_PARAMS: ScaleLockParams = {
 
 export type BuiltinLoopPreset = "warm_pad" | "dub_chord" | "vocal_chop" | "club_riser";
 
+export type SamplePitchMode = "varispeed" | "time_stretch";
+
 export interface LoopSlotParams {
   level: number;
   pan: number;
@@ -318,6 +320,11 @@ export interface LoopSlotParams {
   sidechain: number;
   muted: boolean;
   quantized_launch: boolean;
+  pitch_semitones: number;
+  pitch_mode: SamplePitchMode;
+  start_norm: number;
+  end_norm: number;
+  reverse: boolean;
 }
 
 export const DEFAULT_LOOP_SLOT_PARAMS: LoopSlotParams = {
@@ -327,6 +334,11 @@ export const DEFAULT_LOOP_SLOT_PARAMS: LoopSlotParams = {
   sidechain: 0.5,
   muted: false,
   quantized_launch: true,
+  pitch_semitones: 0,
+  pitch_mode: "varispeed",
+  start_norm: 0,
+  end_norm: 1,
+  reverse: false,
 };
 
 export interface TelemetrySnapshot {
@@ -360,6 +372,9 @@ export interface TelemetrySnapshot {
   loop_slot_playing: [boolean, boolean, boolean, boolean];
   loop_slot_queued: [boolean, boolean, boolean, boolean];
   loop_slot_phase: [number, number, number, number];
+  resample_slot: number | null;
+  resample_recording: boolean;
+  resample_progress: number;
 }
 
 export type EngineCommand =
@@ -424,7 +439,11 @@ export type EngineCommand =
   | { type: "set_loop_slot_params"; slot: number; params: LoopSlotParams }
   | { type: "trigger_loop_slot"; slot: number }
   | { type: "stop_loop_slot"; slot: number; immediate: boolean }
-  | { type: "clear_loop_slot"; slot: number };
+  | { type: "clear_loop_slot"; slot: number }
+  | { type: "trigger_slot_pitch_note"; slot: number; semitones: number }
+  | { type: "release_slot_pitch_note"; slot: number }
+  | { type: "arm_slot_resample"; slot: number; bars: number }
+  | { type: "cancel_slot_resample" };
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 

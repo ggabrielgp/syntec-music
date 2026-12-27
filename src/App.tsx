@@ -105,6 +105,7 @@ export default function App() {
     scaleLock,
     loopSlots,
     loopSlotLabels,
+    loopSlotWaveforms,
     sampleRate,
     stepLoopLen,
     statusMessage,
@@ -133,10 +134,15 @@ export default function App() {
     updateScaleLock,
     loadBuiltinLoopSlot,
     loadLoopSlotFile,
+    loadLoopSlotSamples,
     updateLoopSlotParams,
     triggerLoopSlot,
     stopLoopSlot,
     clearLoopSlot,
+    triggerSlotPitchNote,
+    releaseSlotPitchNote,
+    armSlotResample,
+    cancelSlotResample,
     isTauri,
   } = useT8Engine();
 
@@ -2080,6 +2086,8 @@ export default function App() {
           scaleLock={scaleLock}
           loopSlots={loopSlots}
           loopSlotLabels={loopSlotLabels}
+          loopSlotWaveforms={loopSlotWaveforms}
+          sampleRate={sampleRate}
           onUpdateMasterDj={updateMasterDj}
           onSetPunchInFx={setPunchInFx}
           onTriggerReleaseFx={triggerReleaseFx}
@@ -2095,10 +2103,15 @@ export default function App() {
           onUpdateScaleLock={updateScaleLock}
           onLoadBuiltinLoopSlot={loadBuiltinLoopSlot}
           onLoadLoopSlotFile={loadLoopSlotFile}
+          onLoadLoopSlotSamples={loadLoopSlotSamples}
           onUpdateLoopSlotParams={updateLoopSlotParams}
           onTriggerLoopSlot={triggerLoopSlot}
           onStopLoopSlot={stopLoopSlot}
           onClearLoopSlot={clearLoopSlot}
+          onTriggerSlotPitchNote={triggerSlotPitchNote}
+          onReleaseSlotPitchNote={releaseSlotPitchNote}
+          onArmSlotResample={armSlotResample}
+          onCancelSlotResample={cancelSlotResample}
           onSmartTriggerSlot={smartTriggerSlot}
           liveKeysEnabled={liveKeysEnabled}
           onToggleLiveKeys={() => setLiveKeysEnabled((on) => !on)}

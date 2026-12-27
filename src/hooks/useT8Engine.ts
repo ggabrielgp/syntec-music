@@ -72,6 +72,9 @@ const DEFAULT_TELEMETRY: TelemetrySnapshot = {
   loop_slot_playing: [false, false, false, false],
   loop_slot_queued: [false, false, false, false],
   loop_slot_phase: [0, 0, 0, 0],
+  resample_slot: null,
+  resample_recording: false,
+  resample_progress: 0,
 };
 
 const VALID_MUSICAL_SCALES: readonly MusicalScale[] = [
@@ -158,7 +161,40 @@ function clampScaleLockParams(params: ScaleLockParams): ScaleLockParams {
   };
 }
 
+export function computeWaveformPeaks(
+  ch0: ArrayLike<number>,
+  ch1: ArrayLike<number>,
+  bins = 64
+): number[] {
+  const safeBins = Math.max(8, Math.min(256, Math.floor(finiteOr(bins, 64))));
+  const len = Math.min(ch0.length, ch1.length);
+  if (len <= 0) return [];
+
+  const peaks: number[] = new Array(safeBins).fill(0);
+  let globalMax = 0;
+  for (let b = 0; b < safeBins; b++) {
+    const start = Math.floor((b * len) / safeBins);
+    const end = Math.max(start + 1, Math.floor(((b + 1) * len) / safeBins));
+    let maxVal = 0;
+    for (let i = start; i < end && i < len; i++) {
+      const l = Math.abs(ch0[i] ?? 0);
+      const r = Math.abs(ch1[i] ?? 0);
+      const v = l > r ? l : r;
+      if (Number.isFinite(v) && v > maxVal) maxVal = v;
+    }
+    peaks[b] = maxVal;
+    if (maxVal > globalMax) globalMax = maxVal;
+  }
+
+  if (globalMax <= 1e-6) {
+    return peaks.map(() => 0);
+  }
+  return peaks.map((p) => clamp(p / globalMax, 0, 1));
+}
+
 function clampLoopSlotParams(params: LoopSlotParams): LoopSlotParams {
+  const startNorm = clamp(finiteOr(params.start_norm, DEFAULT_LOOP_SLOT_PARAMS.start_norm), 0, 0.95);
+  const minEnd = Math.max(0.05, startNorm + 0.02);
   return {
     level: clamp(finiteOr(params.level, DEFAULT_LOOP_SLOT_PARAMS.level), 0, 1.5),
     pan: clamp(finiteOr(params.pan, DEFAULT_LOOP_SLOT_PARAMS.pan), -1, 1),
@@ -166,6 +202,15 @@ function clampLoopSlotParams(params: LoopSlotParams): LoopSlotParams {
     sidechain: clamp(finiteOr(params.sidechain, DEFAULT_LOOP_SLOT_PARAMS.sidechain), 0, 1),
     muted: Boolean(params.muted),
     quantized_launch: Boolean(params.quantized_launch),
+    pitch_semitones: clamp(
+      finiteOr(params.pitch_semitones, DEFAULT_LOOP_SLOT_PARAMS.pitch_semitones),
+      -12,
+      12
+    ),
+    pitch_mode: params.pitch_mode === "time_stretch" ? "time_stretch" : "varispeed",
+    start_norm: startNorm,
+    end_norm: clamp(finiteOr(params.end_norm, DEFAULT_LOOP_SLOT_PARAMS.end_norm), minEnd, 1),
+    reverse: Boolean(params.reverse),
   };
 }
 
@@ -175,6 +220,10 @@ function createDefaultLoopSlots(): LoopSlotParams[] {
 
 function createDefaultLoopSlotLabels(): (string | null)[] {
   return Array.from({ length: NUM_LOOP_SLOTS }, () => null);
+}
+
+function createDefaultLoopSlotWaveforms(): number[][] {
+  return Array.from({ length: NUM_LOOP_SLOTS }, () => []);
 }
 
 function finiteOr(value: unknown, fallback: number): number {
@@ -210,6 +259,12 @@ function normalizeTelemetry(
     loop_slot_playing: normalizeBoolTuple4(raw.loop_slot_playing),
     loop_slot_queued: normalizeBoolTuple4(raw.loop_slot_queued),
     loop_slot_phase: normalizePhaseTuple4(raw.loop_slot_phase),
+    resample_slot:
+      typeof raw.resample_slot === "number" && Number.isFinite(raw.resample_slot)
+        ? clampSlotIndex(raw.resample_slot)
+        : null,
+    resample_recording: Boolean(raw.resample_recording ?? false),
+    resample_progress: clamp(finiteOr(raw.resample_progress ?? 0, 0), 0, 1),
   };
 }
 
@@ -245,7 +300,10 @@ function telemetryUiEqual(a: TelemetrySnapshot, b: TelemetrySnapshot): boolean {
     boolTuple4Equal(a.loop_slot_loaded, b.loop_slot_loaded) &&
     boolTuple4Equal(a.loop_slot_playing, b.loop_slot_playing) &&
     boolTuple4Equal(a.loop_slot_queued, b.loop_slot_queued) &&
-    phaseTuple4UiEqual(a.loop_slot_phase, b.loop_slot_phase)
+    phaseTuple4UiEqual(a.loop_slot_phase, b.loop_slot_phase) &&
+    a.resample_slot === b.resample_slot &&
+    a.resample_recording === b.resample_recording &&
+    Math.round(a.resample_progress * 60) === Math.round(b.resample_progress * 60)
   );
 }
 
@@ -463,6 +521,9 @@ export function useT8Engine() {
   const [loopSlotLabels, setLoopSlotLabelsState] = useState<(string | null)[]>(() =>
     createDefaultLoopSlotLabels()
   );
+  const [loopSlotWaveforms, setLoopSlotWaveformsState] = useState<number[][]>(() =>
+    createDefaultLoopSlotWaveforms()
+  );
   const [statusMessage, setStatusMessage] = useState<string>(
     isTauriRuntime() ? "Rust DSP Audio Ready" : "Web WASM DSP — Click PLAY or any pad to start audio"
   );
@@ -493,12 +554,33 @@ export function useT8Engine() {
   loopSlotsRef.current = loopSlots;
   const loopSlotLabelsRef = useRef<(string | null)[]>(loopSlotLabels);
   loopSlotLabelsRef.current = loopSlotLabels;
+  const loopSlotWaveformsRef = useRef<number[][]>(loopSlotWaveforms);
+  loopSlotWaveformsRef.current = loopSlotWaveforms;
   const sampleRateRef = useRef<number>(sampleRate);
   sampleRateRef.current = sampleRate;
   const prevSnapbackArmedRef = useRef<boolean>(false);
   const snapbackArmedBarRef = useRef<number | null>(null);
   const snapbackCancelPendingRef = useRef<boolean>(false);
+  const prevResampleRecordingRef = useRef<boolean>(false);
+  const lastResampleSlotRef = useRef<number | null>(null);
+  const lastResampleBarsRef = useRef<number>(1);
+  const resampleCancelPendingRef = useRef<boolean>(false);
+  const sendCommandRef = useRef<(cmd: EngineCommand) => void>(() => {});
   const committedBankRef = useRef<PatternBank>(createFallbackBank());
+
+  const fetchSlotWaveform = useCallback(async (slot: number) => {
+    const idx = clampSlotIndex(slot);
+    if (isTauriRuntime()) return;
+    const bridge = webBridgeRef.current;
+    if (!bridge) return;
+    const peaks = await bridge.getSlotWaveform(idx, 64);
+    if (peaks.length > 0) {
+      const nextWaveforms = loopSlotWaveformsRef.current.slice();
+      nextWaveforms[idx] = peaks;
+      loopSlotWaveformsRef.current = nextWaveforms;
+      setLoopSlotWaveformsState(nextWaveforms);
+    }
+  }, []);
 
   const resetPerformanceState = useCallback(() => {
     const neutralScene = { ...DEFAULT_PERFORMANCE_SCENE };
@@ -548,13 +630,52 @@ export function useT8Engine() {
         }
       }
 
+      const wasResampleRecording = prevResampleRecordingRef.current;
+      prevResampleRecordingRef.current = normalized.resample_recording;
+      if (normalized.resample_slot !== null) {
+        lastResampleSlotRef.current = normalized.resample_slot;
+      }
+      if (wasResampleRecording && !normalized.resample_recording) {
+        const finishedSlot = lastResampleSlotRef.current;
+        const bars = lastResampleBarsRef.current;
+        lastResampleSlotRef.current = null;
+        if (resampleCancelPendingRef.current) {
+          resampleCancelPendingRef.current = false;
+        } else if (finishedSlot !== null) {
+          const idx = clampSlotIndex(finishedSlot);
+          const nextLabels = loopSlotLabelsRef.current.slice();
+          nextLabels[idx] = `Resample ${bars}B`;
+          loopSlotLabelsRef.current = nextLabels;
+          setLoopSlotLabelsState(nextLabels);
+
+          const resampledParams: LoopSlotParams = {
+            ...DEFAULT_LOOP_SLOT_PARAMS,
+            level: 0.85,
+            sidechain: 0.35,
+            one_shot: false,
+            quantized_launch: true,
+          };
+          const nextSlots = loopSlotsRef.current.slice();
+          nextSlots[idx] = resampledParams;
+          loopSlotsRef.current = nextSlots;
+          setLoopSlotsState(nextSlots);
+          sendCommandRef.current({
+            type: "set_loop_slot_params",
+            slot: idx,
+            params: resampledParams,
+          });
+          void fetchSlotWaveform(idx);
+          setStatusMessage(`Slot ${idx + 1}: captured Resample ${bars}B`);
+        }
+      }
+
       telemetryRef.current = normalized;
       setTelemetry((prev) => (telemetryUiEqual(prev, normalized) ? prev : normalized));
       if (normalized.active_pattern !== bankRef.current.active_pattern) {
         setBank((prev) => ({ ...prev, active_pattern: normalized.active_pattern }));
       }
     },
-    [resetPerformanceState]
+    [fetchSlotWaveform, resetPerformanceState]
   );
 
   // Initialize Desktop Tauri or Browser WebAssembly AudioWorklet bridge
@@ -672,6 +793,7 @@ export function useT8Engine() {
       webBridgeRef.current?.sendCommand(cmd, bankRef.current);
     }
   }, []);
+  sendCommandRef.current = sendCommand;
 
   const togglePlay = useCallback(() => {
     sendCommand({ type: "set_playing", playing: !telemetry.playing });
@@ -967,6 +1089,7 @@ export function useT8Engine() {
       const idx = clampSlotIndex(slot);
       const presetDefaults: Record<BuiltinLoopPreset, LoopSlotParams> = {
         warm_pad: {
+          ...DEFAULT_LOOP_SLOT_PARAMS,
           level: 0.72,
           pan: 0.0,
           one_shot: false,
@@ -975,6 +1098,7 @@ export function useT8Engine() {
           quantized_launch: true,
         },
         dub_chord: {
+          ...DEFAULT_LOOP_SLOT_PARAMS,
           level: 0.8,
           pan: 0.0,
           one_shot: false,
@@ -983,6 +1107,7 @@ export function useT8Engine() {
           quantized_launch: true,
         },
         vocal_chop: {
+          ...DEFAULT_LOOP_SLOT_PARAMS,
           level: 0.78,
           pan: 0.0,
           one_shot: false,
@@ -991,6 +1116,7 @@ export function useT8Engine() {
           quantized_launch: true,
         },
         club_riser: {
+          ...DEFAULT_LOOP_SLOT_PARAMS,
           level: 0.75,
           pan: 0.0,
           one_shot: true,
@@ -1009,7 +1135,54 @@ export function useT8Engine() {
       loopSlotLabelsRef.current = nextLabels;
       setLoopSlotLabelsState(nextLabels);
       sendCommand({ type: "load_builtin_loop_slot", slot: idx, preset });
+      void fetchSlotWaveform(idx);
       setStatusMessage(`Slot ${idx + 1}: loaded ${BUILTIN_LOOP_PRESET_LABELS[preset]}`);
+    },
+    [fetchSlotWaveform, sendCommand]
+  );
+
+  const loadLoopSlotSamples = useCallback(
+    (
+      slot: number,
+      label: string,
+      samplesL: Float32Array | number[],
+      samplesR: Float32Array | number[],
+      paramsPatch?: Partial<LoopSlotParams>
+    ) => {
+      const idx = clampSlotIndex(slot);
+      const nextParams = paramsPatch
+        ? clampLoopSlotParams({
+            ...DEFAULT_LOOP_SLOT_PARAMS,
+            ...loopSlotsRef.current[idx],
+            ...paramsPatch,
+          })
+        : loopSlotsRef.current[idx];
+
+      if (paramsPatch) {
+        const nextSlots = loopSlotsRef.current.slice();
+        nextSlots[idx] = nextParams;
+        loopSlotsRef.current = nextSlots;
+        setLoopSlotsState(nextSlots);
+      }
+
+      const nextLabels = loopSlotLabelsRef.current.slice();
+      nextLabels[idx] = label;
+      loopSlotLabelsRef.current = nextLabels;
+      setLoopSlotLabelsState(nextLabels);
+
+      const peaks = computeWaveformPeaks(samplesL, samplesR, 64);
+      const nextWaveforms = loopSlotWaveformsRef.current.slice();
+      nextWaveforms[idx] = peaks;
+      loopSlotWaveformsRef.current = nextWaveforms;
+      setLoopSlotWaveformsState(nextWaveforms);
+
+      sendCommand({
+        type: "load_loop_slot",
+        slot: idx,
+        samples_l: Array.from(samplesL),
+        samples_r: Array.from(samplesR),
+        params: nextParams,
+      });
     },
     [sendCommand]
   );
@@ -1051,18 +1224,7 @@ export function useT8Engine() {
             ? stereoBuf.getChannelData(1).subarray(0, maxSamples)
             : ch0;
 
-        const nextLabels = loopSlotLabelsRef.current.slice();
-        nextLabels[idx] = file.name;
-        loopSlotLabelsRef.current = nextLabels;
-        setLoopSlotLabelsState(nextLabels);
-
-        sendCommand({
-          type: "load_loop_slot",
-          slot: idx,
-          samples_l: Array.from(ch0),
-          samples_r: Array.from(ch1),
-          params: loopSlotsRef.current[idx],
-        });
+        loadLoopSlotSamples(idx, file.name, ch0, ch1);
         setStatusMessage(
           `Slot ${idx + 1}: loaded ${file.name} (${(maxSamples / stereoBuf.sampleRate).toFixed(1)}s)`
         );
@@ -1074,7 +1236,7 @@ export function useT8Engine() {
         }
       }
     },
-    [sendCommand]
+    [loadLoopSlotSamples]
   );
 
   const updateLoopSlotParams = useCallback(
@@ -1118,10 +1280,52 @@ export function useT8Engine() {
       nextLabels[idx] = null;
       loopSlotLabelsRef.current = nextLabels;
       setLoopSlotLabelsState(nextLabels);
+
+      const nextWaveforms = loopSlotWaveformsRef.current.slice();
+      nextWaveforms[idx] = [];
+      loopSlotWaveformsRef.current = nextWaveforms;
+      setLoopSlotWaveformsState(nextWaveforms);
       sendCommand({ type: "clear_loop_slot", slot: idx });
     },
     [sendCommand]
   );
+
+  const triggerSlotPitchNote = useCallback(
+    (slot: number, semitones: number) => {
+      const idx = clampSlotIndex(slot);
+      const clamped = clamp(finiteOr(semitones, 0), -24, 24);
+      sendCommand({ type: "trigger_slot_pitch_note", slot: idx, semitones: clamped });
+    },
+    [sendCommand]
+  );
+
+  const releaseSlotPitchNote = useCallback(
+    (slot: number) => {
+      const idx = clampSlotIndex(slot);
+      sendCommand({ type: "release_slot_pitch_note", slot: idx });
+    },
+    [sendCommand]
+  );
+
+  const armSlotResample = useCallback(
+    (slot: number, bars: number) => {
+      const idx = clampSlotIndex(slot);
+      const clampedBars = clampLooperBars(bars);
+      resampleCancelPendingRef.current = false;
+      lastResampleSlotRef.current = idx;
+      lastResampleBarsRef.current = clampedBars;
+      sendCommand({ type: "arm_slot_resample", slot: idx, bars: clampedBars });
+      setStatusMessage(`Slot ${idx + 1}: resampling ${clampedBars} bar${clampedBars > 1 ? "s" : ""}...`);
+    },
+    [sendCommand]
+  );
+
+  const cancelSlotResample = useCallback(() => {
+    resampleCancelPendingRef.current = true;
+    lastResampleSlotRef.current = null;
+    sendCommand({ type: "cancel_slot_resample" });
+    setStatusMessage("Resample cancelled");
+  }, [sendCommand]);
 
   const activePattern = bank.patterns[bank.active_pattern] ?? bank.patterns[0];
 
@@ -1138,6 +1342,7 @@ export function useT8Engine() {
     scaleLock,
     loopSlots,
     loopSlotLabels,
+    loopSlotWaveforms,
     sampleRate,
     loaded,
     stepLoopLen,
@@ -1167,10 +1372,15 @@ export function useT8Engine() {
     updateScaleLock,
     loadBuiltinLoopSlot,
     loadLoopSlotFile,
+    loadLoopSlotSamples,
     updateLoopSlotParams,
     triggerLoopSlot,
     stopLoopSlot,
     clearLoopSlot,
+    triggerSlotPitchNote,
+    releaseSlotPitchNote,
+    armSlotResample,
+    cancelSlotResample,
     isTauri: isTauriRuntime(),
   };
 }
