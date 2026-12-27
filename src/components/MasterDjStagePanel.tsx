@@ -15,6 +15,8 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { DjFader } from "./DjFader";
+import { Knob } from "./Knob";
 import { XyPerformancePad } from "./XyPerformancePad";
 import {
   MIDI_TARGETS,
@@ -826,17 +828,18 @@ export function MasterDjStagePanel({
                       <span className="dj-card-readout">MORPH {crossfaderPct}%</span>
                       <span className={crossfader > 0.95 ? "is-focus-b" : ""}>B</span>
                     </div>
-                    <input
-                      type="range"
+                    <DjFader
+                      variant="crossfader"
+                      accent="orange"
                       min={0}
                       max={1}
-                      step={0.01}
+                      defaultValue={0}
+                      detentValue={0.5}
                       value={crossfader}
-                      aria-label="Mood crossfader A to B"
-                      className="dj-crossfader dj-party-crossfader"
-                      onChange={(e) => onSetCrossfader(Number(e.target.value))}
-                      onDoubleClick={() => onSetCrossfader(0)}
-                      title="Double-click to reset to A"
+                      ariaLabel="Mood crossfader A to B"
+                      formatValue={(v) => `MORPH ${Math.round(v * 100)}%`}
+                      onChange={onSetCrossfader}
+                      title="Drag to morph A to B · pull down for FINE 4× · double-tap to reset to A"
                     />
                   </div>
 
@@ -863,9 +866,15 @@ export function MasterDjStagePanel({
                   <button
                     type="button"
                     aria-pressed={stutterActive}
-                    className={`dj-party-pad ${stutterActive ? "is-punch-active" : ""}`}
+                    className={`dj-party-pad is-hold-pad ${stutterActive ? "is-punch-active" : ""}`}
+                    onContextMenu={(e) => e.preventDefault()}
                     onPointerDown={(e) => {
                       e.preventDefault();
+                      try {
+                        e.currentTarget.setPointerCapture?.(e.pointerId);
+                      } catch {
+                        // Ignore capture errors on synthetic pointer events.
+                      }
                       engagePad("beat_repeat_eighth");
                     }}
                     onPointerUp={releasePad}
@@ -880,9 +889,15 @@ export function MasterDjStagePanel({
                   <button
                     type="button"
                     aria-pressed={riserActive}
-                    className={`dj-party-pad ${riserActive ? "is-punch-active" : ""}`}
+                    className={`dj-party-pad is-hold-pad ${riserActive ? "is-punch-active" : ""}`}
+                    onContextMenu={(e) => e.preventDefault()}
                     onPointerDown={(e) => {
                       e.preventDefault();
+                      try {
+                        e.currentTarget.setPointerCapture?.(e.pointerId);
+                      } catch {
+                        // Ignore capture errors on synthetic pointer events.
+                      }
                       engagePad("noise_riser");
                     }}
                     onPointerUp={releasePad}
@@ -1039,34 +1054,56 @@ export function MasterDjStagePanel({
             <div className="dj-card">
               <div className="dj-card-head">
                 <span className="dj-card-label">3-Band DJ Isolator</span>
-                <span className="dj-card-readout">dbl-click = 100%</span>
+                <span className="dj-card-readout">dbl-tap = 100%</span>
               </div>
-              <div className="dj-iso-bands">
-                {bands.map((band) => (
-                  <div className="dj-iso-row" key={band.key}>
-                    <span className="dj-band-name">{band.label}</span>
-                    <input
-                      type="range"
-                      min={0}
-                      max={2}
-                      step={0.01}
-                      value={band.value}
-                      aria-label={`${band.label} isolator gain`}
-                      className={`dj-slider ${band.killed ? "is-killed" : ""}`}
-                      onChange={(e) => band.onValue(Number(e.target.value))}
-                      onDoubleClick={() => band.onValue(1)}
-                    />
-                    <span className="dj-band-val">{Math.round(band.value * 100)}%</span>
-                    <button
-                      type="button"
-                      aria-pressed={band.killed}
-                      className={`dj-kill-btn ${band.killed ? "is-active" : ""}`}
-                      onClick={band.onToggleKill}
-                    >
-                      KILL
-                    </button>
-                  </div>
-                ))}
+              <div className="dj-iso-strip">
+                {bands.map((band) => {
+                  const collar =
+                    band.key === "low"
+                      ? "orange"
+                      : band.key === "mid"
+                        ? "yellow"
+                        : "white";
+                  return (
+                    <div className="dj-iso-col" key={band.key}>
+                      <div
+                        className={`dj-iso-knob-wrap ${
+                          band.killed ? "is-killed" : ""
+                        }`}
+                      >
+                        <Knob
+                          label={band.label}
+                          value={band.value}
+                          min={0}
+                          max={2}
+                          defaultValue={1}
+                          collar={collar}
+                          variant="halo"
+                          formatValue={(v) => `${Math.round(v * 100)}%`}
+                          onChange={band.onValue}
+                          title={`${band.label} isolator gain (drag · Shift fine · double-tap = 100%)`}
+                        />
+                      </div>
+                      <span
+                        className={`dj-iso-val ${
+                          band.killed ? "is-killed" : ""
+                        }`}
+                      >
+                        {band.killed
+                          ? "KILLED"
+                          : `${Math.round(band.value * 100)}%`}
+                      </span>
+                      <button
+                        type="button"
+                        aria-pressed={band.killed}
+                        className={`dj-kill-btn ${band.killed ? "is-active" : ""}`}
+                        onClick={band.onToggleKill}
+                      >
+                        KILL
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
 
@@ -1079,52 +1116,52 @@ export function MasterDjStagePanel({
                 </span>
               </div>
               <div className="dj-filter-block">
-                <div>
-                  <input
-                    type="range"
-                    min={-1}
-                    max={1}
-                    step={0.01}
-                    value={masterDj.filter}
-                    aria-label="Master bipolar filter"
-                    className="dj-slider is-bipolar"
-                    onChange={(e) =>
-                      onUpdateMasterDj({ filter: Number(e.target.value) })
-                    }
-                    onDoubleClick={() => onUpdateMasterDj({ filter: 0 })}
-                  />
-                  <div className="dj-filter-axis">
-                    <span>LPF -1.0</span>
-                    <span>BYPASS</span>
-                    <span>HPF +1.0</span>
+                <div className="dj-filter-knobs">
+                  <div className="dj-knob-cell">
+                    <Knob
+                      label="FILTER"
+                      value={masterDj.filter}
+                      min={-1}
+                      max={1}
+                      defaultValue={0}
+                      collar="orange"
+                      variant="halo"
+                      formatValue={formatFilterReadout}
+                      onChange={(v) => onUpdateMasterDj({ filter: v })}
+                      title="Master bipolar filter (LPF left · HPF right · double-tap = center)"
+                    />
+                    <span className="dj-knob-readout">
+                      {formatFilterReadout(masterDj.filter)}
+                    </span>
+                  </div>
+                  <div className="dj-knob-cell">
+                    <Knob
+                      label="RESO"
+                      value={masterDj.filter_resonance}
+                      min={0}
+                      max={1}
+                      defaultValue={0.25}
+                      collar="white"
+                      variant="halo"
+                      formatValue={(v) => `${Math.round(v * 100)}%`}
+                      onChange={(v) =>
+                        onUpdateMasterDj({ filter_resonance: v })
+                      }
+                      title="Master filter resonance (double-tap = 25%)"
+                    />
+                    <span className="dj-knob-readout">
+                      {Math.round(masterDj.filter_resonance * 100)}%
+                    </span>
                   </div>
                 </div>
-                <div className="dj-filter-subrow">
-                  <span className="dj-band-name">RESO</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.01}
-                    value={masterDj.filter_resonance}
-                    aria-label="Master filter resonance"
-                    className="dj-slider"
-                    onChange={(e) =>
-                      onUpdateMasterDj({
-                        filter_resonance: Number(e.target.value),
-                      })
-                    }
-                    onDoubleClick={() =>
-                      onUpdateMasterDj({ filter_resonance: 0.25 })
-                    }
-                  />
-                  <span className="dj-band-val">
-                    {Math.round(masterDj.filter_resonance * 100)}%
-                  </span>
+                <div className="dj-filter-axis">
+                  <span>LPF -1.0</span>
+                  <span>BYPASS</span>
+                  <span>HPF +1.0</span>
                 </div>
                 <button
                   type="button"
-                  className="dj-btn"
+                  className="dj-btn dj-filter-center-btn"
                   onClick={() => onUpdateMasterDj({ filter: 0 })}
                 >
                   CENTER
@@ -1147,8 +1184,14 @@ export function MasterDjStagePanel({
                       type="button"
                       aria-pressed={isActive}
                       className={`dj-punch-pad ${isActive ? "is-active" : ""}`}
+                      onContextMenu={(e) => e.preventDefault()}
                       onPointerDown={(e) => {
                         e.preventDefault();
+                        try {
+                          e.currentTarget.setPointerCapture?.(e.pointerId);
+                        } catch {
+                          // Ignore capture errors on synthetic pointer events.
+                        }
                         engagePad(pad.id);
                       }}
                       onPointerUp={releasePad}
@@ -1263,30 +1306,25 @@ export function MasterDjStagePanel({
                 <div className="dj-macro-grid">
                   {SCENE_MACRO_SLIDERS.map((macro) => (
                     <div className="dj-macro-cell" key={macro.key}>
-                      <div className="dj-macro-label-row">
-                        <span className="dj-macro-name">{macro.label}</span>
-                        <span className="dj-band-val">
-                          {formatSignedPct(editingScene[macro.key])}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
+                      <Knob
+                        label={macro.label}
+                        value={editingScene[macro.key]}
                         min={-1}
                         max={1}
-                        step={0.01}
-                        value={editingScene[macro.key]}
-                        aria-label={`Scene ${editSlot} ${macro.label}`}
-                        className="dj-slider is-bipolar"
-                        onChange={(e) =>
+                        defaultValue={0}
+                        variant="mini"
+                        formatValue={formatSignedPct}
+                        onChange={(v) =>
                           applyEditedScene({
                             ...editingScene,
-                            [macro.key]: Number(e.target.value),
+                            [macro.key]: v,
                           })
                         }
-                        onDoubleClick={() =>
-                          applyEditedScene({ ...editingScene, [macro.key]: 0 })
-                        }
+                        title={`Scene ${editSlot} ${macro.label} (drag · Shift fine · double-tap = 0%)`}
                       />
+                      <span className="dj-knob-readout">
+                        {formatSignedPct(editingScene[macro.key])}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -1298,17 +1336,18 @@ export function MasterDjStagePanel({
                   <span className="dj-card-readout">MORPH {crossfaderPct}%</span>
                   <span className={crossfader > 0.95 ? "is-focus-b" : ""}>SCENE B</span>
                 </div>
-                <input
-                  type="range"
+                <DjFader
+                  variant="crossfader"
+                  accent="orange"
                   min={0}
                   max={1}
-                  step={0.01}
+                  defaultValue={0}
+                  detentValue={0.5}
                   value={crossfader}
-                  aria-label="Scene A to B crossfader"
-                  className="dj-crossfader"
-                  onChange={(e) => onSetCrossfader(Number(e.target.value))}
-                  onDoubleClick={() => onSetCrossfader(0)}
-                  title="Double-click to snap back to Scene A"
+                  ariaLabel="Scene A to B crossfader"
+                  formatValue={(v) => `MORPH ${Math.round(v * 100)}%`}
+                  onChange={onSetCrossfader}
+                  title="Drag to morph Scene A to B · pull down for FINE 4× · double-tap to reset to Scene A"
                 />
               </div>
             </div>
@@ -1331,24 +1370,21 @@ export function MasterDjStagePanel({
                   <Shield size={10} /> SAFE KICK
                 </button>
               </div>
-              <div className="dj-ctrl-all-list">
+              <div className="dj-ctrl-all-knobs">
                 {CONTROL_ALL_SLIDERS.map((item) => (
-                  <div className="dj-ctrl-all-row" key={item.key}>
-                    <span className="dj-ctrl-name">{item.label}</span>
-                    <input
-                      type="range"
+                  <div className="dj-knob-cell" key={item.key}>
+                    <Knob
+                      label={item.label}
+                      value={controlAll[item.key]}
                       min={-1}
                       max={1}
-                      step={0.01}
-                      value={controlAll[item.key]}
-                      aria-label={`Control all ${item.label}`}
-                      className="dj-slider is-bipolar"
-                      onChange={(e) =>
-                        onUpdateControlAll({ [item.key]: Number(e.target.value) })
-                      }
-                      onDoubleClick={() => onUpdateControlAll({ [item.key]: 0 })}
+                      defaultValue={0}
+                      variant="mini"
+                      formatValue={formatSignedPct}
+                      onChange={(v) => onUpdateControlAll({ [item.key]: v })}
+                      title={`Control all ${item.label} (drag · Shift fine · double-tap = 0%)`}
                     />
-                    <span className="dj-band-val">
+                    <span className="dj-knob-readout">
                       {formatSignedPct(controlAll[item.key])}
                     </span>
                   </div>
@@ -1439,41 +1475,48 @@ export function MasterDjStagePanel({
                   style={{ width: `${telemetry.looper_frozen ? looperPhasePct : 0}%` }}
                 />
               </div>
-              <div className="dj-ctrl-all-row">
-                <span className="dj-ctrl-name">MIX</span>
-                <input
-                  type="range"
+              <div className="dj-looper-mix-block">
+                <div className="dj-looper-mix-head">
+                  <span className="dj-ctrl-name">LIVE ↔ LOOP</span>
+                  <span className="dj-band-val">{Math.round(looper.mix * 100)}%</span>
+                </div>
+                <DjFader
+                  variant="default"
+                  accent="cyan"
                   min={0}
                   max={1}
-                  step={0.01}
+                  defaultValue={1}
                   value={looper.mix}
-                  aria-label="Transition looper live to loop mix"
-                  className="dj-slider"
-                  onChange={(e) =>
-                    onUpdateTransitionLooper({ mix: Number(e.target.value) })
-                  }
-                  onDoubleClick={() => onUpdateTransitionLooper({ mix: 1 })}
+                  ariaLabel="Transition looper live to loop mix"
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateTransitionLooper({ mix: v })}
+                  title="Crossfade live mix and frozen loop · pull down for FINE 4× · double-tap = 100%"
                 />
-                <span className="dj-band-val">{Math.round(looper.mix * 100)}%</span>
               </div>
-              <div className="dj-ctrl-all-row">
-                <span className="dj-ctrl-name">FILTER</span>
-                <input
-                  type="range"
+              <div className="dj-looper-filter-row">
+                <Knob
+                  label="LOOP FILTER"
+                  value={looper.filter}
                   min={-1}
                   max={1}
-                  step={0.01}
-                  value={looper.filter}
-                  aria-label="Transition looper filter"
-                  className="dj-slider is-bipolar"
-                  onChange={(e) =>
-                    onUpdateTransitionLooper({ filter: Number(e.target.value) })
-                  }
-                  onDoubleClick={() => onUpdateTransitionLooper({ filter: 0 })}
+                  defaultValue={0}
+                  variant="mini"
+                  formatValue={formatFilterReadout}
+                  onChange={(v) => onUpdateTransitionLooper({ filter: v })}
+                  title="Transition looper filter (LPF left · HPF right · double-tap = center)"
                 />
-                <span className="dj-band-val">
-                  {formatFilterReadout(looper.filter)}
-                </span>
+                <div className="dj-looper-filter-meta">
+                  <span className="dj-card-readout">
+                    {formatFilterReadout(looper.filter)}
+                  </span>
+                  <button
+                    type="button"
+                    className="dj-mini-pill"
+                    onClick={() => onUpdateTransitionLooper({ filter: 0 })}
+                  >
+                    CENTER
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -1696,24 +1739,20 @@ export function MasterDjStagePanel({
                   <div className="dj-slot-sliders">
                     <div className="dj-slot-slider-row">
                       <span className="dj-ctrl-name">LVL</span>
-                      <input
-                        type="range"
+                      <DjFader
+                        variant="compact"
+                        accent="emerald"
                         min={0}
                         max={1.5}
-                        step={0.01}
+                        defaultValue={DEFAULT_LOOP_SLOT_PARAMS.level}
+                        detentValue={1.0}
                         value={slotParams.level}
-                        aria-label={`Slot ${i + 1} level`}
-                        className="dj-slider"
-                        onChange={(e) =>
-                          onUpdateLoopSlotParams(i, {
-                            level: Number(e.target.value),
-                          })
+                        ariaLabel={`Slot ${i + 1} level`}
+                        formatValue={(v) => `${Math.round(v * 100)}%`}
+                        onChange={(v) =>
+                          onUpdateLoopSlotParams(i, { level: v })
                         }
-                        onDoubleClick={() =>
-                          onUpdateLoopSlotParams(i, {
-                            level: DEFAULT_LOOP_SLOT_PARAMS.level,
-                          })
-                        }
+                        title="Slot level (detent at 100% · pull down for FINE 4× · double-tap = 85%)"
                       />
                       <span className="dj-band-val">
                         {Math.round(slotParams.level * 100)}%
@@ -1721,24 +1760,19 @@ export function MasterDjStagePanel({
                     </div>
                     <div className="dj-slot-slider-row">
                       <span className="dj-ctrl-name">SC</span>
-                      <input
-                        type="range"
+                      <DjFader
+                        variant="compact"
+                        accent="amber"
                         min={0}
                         max={1}
-                        step={0.01}
+                        defaultValue={DEFAULT_LOOP_SLOT_PARAMS.sidechain}
                         value={slotParams.sidechain}
-                        aria-label={`Slot ${i + 1} sidechain ducking`}
-                        className="dj-slider"
-                        onChange={(e) =>
-                          onUpdateLoopSlotParams(i, {
-                            sidechain: Number(e.target.value),
-                          })
+                        ariaLabel={`Slot ${i + 1} sidechain ducking`}
+                        formatValue={(v) => `${Math.round(v * 100)}%`}
+                        onChange={(v) =>
+                          onUpdateLoopSlotParams(i, { sidechain: v })
                         }
-                        onDoubleClick={() =>
-                          onUpdateLoopSlotParams(i, {
-                            sidechain: DEFAULT_LOOP_SLOT_PARAMS.sidechain,
-                          })
-                        }
+                        title="Sidechain ducking · pull down for FINE 4× · double-tap = 50%"
                       />
                       <span className="dj-band-val">
                         {Math.round(slotParams.sidechain * 100)}%
