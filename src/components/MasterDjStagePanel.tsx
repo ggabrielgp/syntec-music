@@ -23,6 +23,10 @@ import { PitchPlayPadGrid } from "./PitchPlayPadGrid";
 import { SamplerWaveform } from "./SamplerWaveform";
 import { XyPerformancePad } from "./XyPerformancePad";
 import {
+  createInstantPressProps,
+  createMultiTouchTapProps,
+} from "../livePerformance/multiTouch";
+import {
   MIDI_TARGETS,
   MidiBinding,
   MidiLastMessage,
@@ -366,10 +370,12 @@ export function MasterDjStagePanel({
   const [midiDrawerOpen, setMidiDrawerOpen] = useState<boolean>(false);
   const [midiPulse, setMidiPulse] = useState<boolean>(false);
 
-  const [heldPad, setHeldPad] = useState<PunchInFx>("off");
+  const [heldPunchSet, setHeldPunchSet] = useState<Set<Exclude<PunchInFx, "off">>>(
+    () => new Set()
+  );
   const [editSlot, setEditSlot] = useState<"A" | "B">("B");
   const [showSceneEditor, setShowSceneEditor] = useState<boolean>(false);
-  const heldPadRef = useRef<PunchInFx>("off");
+  const activePunchPointersRef = useRef<Map<number, Exclude<PunchInFx, "off">>>(new Map());
   const fileInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const samplerFileInputRef = useRef<HTMLInputElement | null>(null);
   const recTargetSlotRef = useRef<number>(0);
@@ -403,26 +409,42 @@ export function MasterDjStagePanel({
     },
   });
 
-  const engagePad = (fx: PunchInFx) => {
-    heldPadRef.current = fx;
-    setHeldPad(fx);
+  const syncHeldPunch = () => {
+    setHeldPunchSet(new Set(activePunchPointersRef.current.values()));
+  };
+
+  const engagePad = (pointerId: number, fx: Exclude<PunchInFx, "off">) => {
+    activePunchPointersRef.current.set(pointerId, fx);
+    syncHeldPunch();
     onSetPunchInFxRef.current(fx);
   };
 
-  const releasePad = () => {
-    if (heldPadRef.current === "off") return;
-    heldPadRef.current = "off";
-    setHeldPad("off");
+  const releasePadPointer = (pointerId: number) => {
+    if (!activePunchPointersRef.current.has(pointerId)) return;
+    activePunchPointersRef.current.delete(pointerId);
+    syncHeldPunch();
+    if (activePunchPointersRef.current.size > 0) {
+      const remaining = Array.from(activePunchPointersRef.current.values());
+      onSetPunchInFxRef.current(remaining[remaining.length - 1]);
+    } else {
+      onSetPunchInFxRef.current("off");
+    }
+  };
+
+  const clearAllPunchPads = () => {
+    if (activePunchPointersRef.current.size === 0) return;
+    activePunchPointersRef.current.clear();
+    syncHeldPunch();
     onSetPunchInFxRef.current("off");
   };
 
   useEffect(() => {
-    const onBlur = () => releasePad();
+    const onBlur = () => clearAllPunchPads();
     window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("blur", onBlur);
-      if (heldPadRef.current !== "off") {
-        heldPadRef.current = "off";
+      if (activePunchPointersRef.current.size > 0) {
+        activePunchPointersRef.current.clear();
         onSetPunchInFxRef.current("off");
       }
     };
@@ -550,8 +572,9 @@ export function MasterDjStagePanel({
         : "MIDI";
 
   const stutterActive =
-    heldPad === "beat_repeat_eighth" || masterDj.punch_in === "beat_repeat_eighth";
-  const riserActive = heldPad === "noise_riser" || masterDj.punch_in === "noise_riser";
+    heldPunchSet.has("beat_repeat_eighth") || masterDj.punch_in === "beat_repeat_eighth";
+  const riserActive =
+    heldPunchSet.has("noise_riser") || masterDj.punch_in === "noise_riser";
   const freeze1Active = telemetry.looper_frozen && looper.bars === 1;
   const activeSlotParams = loopSlots[selectedSlot] ?? DEFAULT_LOOP_SLOT_PARAMS;
   const activeSlotLoaded = Boolean(telemetry.loop_slot_loaded?.[selectedSlot]);
@@ -618,7 +641,7 @@ export function MasterDjStagePanel({
               type="button"
               aria-pressed={stageMode === "party"}
               className={`dj-switch-btn ${stageMode === "party" ? "is-active" : ""}`}
-              onClick={() => setStageMode("party")}
+              {...createMultiTouchTapProps(() => setStageMode("party"))}
             >
               PARTY
             </button>
@@ -626,7 +649,7 @@ export function MasterDjStagePanel({
               type="button"
               aria-pressed={stageMode === "sampler"}
               className={`dj-switch-btn is-sampler ${stageMode === "sampler" ? "is-active" : ""}`}
-              onClick={() => setStageMode("sampler")}
+              {...createMultiTouchTapProps(() => setStageMode("sampler"))}
             >
               SAMPLER
             </button>
@@ -634,7 +657,7 @@ export function MasterDjStagePanel({
               type="button"
               aria-pressed={stageMode === "pro"}
               className={`dj-switch-btn ${stageMode === "pro" ? "is-active" : ""}`}
-              onClick={() => setStageMode("pro")}
+              {...createMultiTouchTapProps(() => setStageMode("pro"))}
             >
               PRO
             </button>
@@ -712,8 +735,8 @@ export function MasterDjStagePanel({
             type="button"
             className="dj-btn is-reset"
             onClick={() => {
-              heldPadRef.current = "off";
-              setHeldPad("off");
+              activePunchPointersRef.current.clear();
+              syncHeldPunch();
               onReset();
             }}
             title="Reset isolator, filter, punch-in, and release FX to neutral"
@@ -948,7 +971,7 @@ export function MasterDjStagePanel({
                         type="button"
                         aria-pressed={isSelected}
                         className={`dj-party-mood-btn ${isSelected ? "is-active" : ""}`}
-                        onClick={() => onSetSceneB({ ...preset.scene })}
+                        {...createMultiTouchTapProps(() => onSetSceneB({ ...preset.scene }))}
                       >
                         {preset.label}
                       </button>
@@ -982,7 +1005,9 @@ export function MasterDjStagePanel({
                     type="button"
                     aria-pressed={masterDj.kill_low}
                     className={`dj-party-kill-pill ${masterDj.kill_low ? "is-active" : ""}`}
-                    onClick={() => onUpdateMasterDj({ kill_low: !masterDj.kill_low })}
+                    {...createInstantPressProps(() =>
+                      onUpdateMasterDj({ kill_low: !masterDj.kill_low })
+                    )}
                   >
                     <span>KILL LOW</span>
                     {liveKeysEnabled && <kbd className="dj-keycap">A</kbd>}
@@ -1004,17 +1029,26 @@ export function MasterDjStagePanel({
                     className={`dj-party-pad is-hold-pad ${stutterActive ? "is-punch-active" : ""}`}
                     onContextMenu={(e) => e.preventDefault()}
                     onPointerDown={(e) => {
+                      if (e.pointerType === "mouse" && e.button !== 0) return;
                       e.preventDefault();
                       try {
                         e.currentTarget.setPointerCapture?.(e.pointerId);
                       } catch {
                         // Ignore capture errors on synthetic pointer events.
                       }
-                      engagePad("beat_repeat_eighth");
+                      engagePad(e.pointerId, "beat_repeat_eighth");
                     }}
-                    onPointerUp={releasePad}
-                    onPointerLeave={releasePad}
-                    onPointerCancel={releasePad}
+                    onPointerUp={(e) => {
+                      try {
+                        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                          e.currentTarget.releasePointerCapture(e.pointerId);
+                        }
+                      } catch {
+                        // Ignore capture errors on synthetic pointer events.
+                      }
+                      releasePadPointer(e.pointerId);
+                    }}
+                    onPointerCancel={(e) => releasePadPointer(e.pointerId)}
                   >
                     {liveKeysEnabled && <kbd className="dj-keycap">Q</kbd>}
                     <span className="dj-party-pad-title">STUTTER 1/8</span>
@@ -1027,17 +1061,26 @@ export function MasterDjStagePanel({
                     className={`dj-party-pad is-hold-pad ${riserActive ? "is-punch-active" : ""}`}
                     onContextMenu={(e) => e.preventDefault()}
                     onPointerDown={(e) => {
+                      if (e.pointerType === "mouse" && e.button !== 0) return;
                       e.preventDefault();
                       try {
                         e.currentTarget.setPointerCapture?.(e.pointerId);
                       } catch {
                         // Ignore capture errors on synthetic pointer events.
                       }
-                      engagePad("noise_riser");
+                      engagePad(e.pointerId, "noise_riser");
                     }}
-                    onPointerUp={releasePad}
-                    onPointerLeave={releasePad}
-                    onPointerCancel={releasePad}
+                    onPointerUp={(e) => {
+                      try {
+                        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                          e.currentTarget.releasePointerCapture(e.pointerId);
+                        }
+                      } catch {
+                        // Ignore capture errors on synthetic pointer events.
+                      }
+                      releasePadPointer(e.pointerId);
+                    }}
+                    onPointerCancel={(e) => releasePadPointer(e.pointerId)}
                   >
                     {liveKeysEnabled && <kbd className="dj-keycap">R</kbd>}
                     <span className="dj-party-pad-title">RISER</span>
@@ -1048,7 +1091,7 @@ export function MasterDjStagePanel({
                     type="button"
                     aria-pressed={freeze1Active}
                     className={`dj-party-pad is-freeze ${freeze1Active ? "is-freeze-active" : ""}`}
-                    onClick={() => onToggleTransitionFreeze(1)}
+                    {...createInstantPressProps(() => onToggleTransitionFreeze(1))}
                   >
                     {liveKeysEnabled && <kbd className="dj-keycap">F</kbd>}
                     <span className="dj-party-pad-title">
@@ -1072,13 +1115,13 @@ export function MasterDjStagePanel({
                       className={`dj-party-pad is-hero-drop ${
                         telemetry.snapback_armed ? "is-armed" : ""
                       }`}
-                      onClick={() => {
+                      {...createInstantPressProps(() => {
                         if (telemetry.snapback_armed) {
                           onCancelDropSnapback();
                         } else {
                           onArmDropSnapback(true, masterDj.release_fx);
                         }
-                      }}
+                      })}
                     >
                       {liveKeysEnabled && <kbd className="dj-keycap">D</kbd>}
                       <span className="dj-party-pad-title">
@@ -1092,11 +1135,11 @@ export function MasterDjStagePanel({
                     <button
                       type="button"
                       className="dj-party-now-btn"
-                      onClick={() => {
-                        heldPadRef.current = "off";
-                        setHeldPad("off");
+                      {...createInstantPressProps(() => {
+                        activePunchPointersRef.current.clear();
+                        syncHeldPunch();
                         onArmDropSnapback(false, masterDj.release_fx);
-                      }}
+                      })}
                       title="Snap back to clean state immediately"
                     >
                       <Zap size={12} /> NOW
@@ -1151,7 +1194,7 @@ export function MasterDjStagePanel({
                   type="button"
                   aria-pressed={playing}
                   className={`dj-party-stem-pad ${statusClass}`}
-                  onClick={() => onSmartTriggerSlot(i)}
+                  {...createInstantPressProps(() => onSmartTriggerSlot(i))}
                 >
                   <span className="dj-party-stem-top">
                     <span className="dj-party-stem-name">
@@ -1233,15 +1276,17 @@ export function MasterDjStagePanel({
                       className={`dj-sampler-slot-play ${playing ? "is-playing" : ""} ${
                         queued ? "is-queued" : ""
                       }`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedSlot(i);
-                        if (playing || queued) {
-                          onStopLoopSlot(i, false);
-                        } else {
-                          onTriggerLoopSlot(i);
-                        }
-                      }}
+                      {...createInstantPressProps(
+                        () => {
+                          setSelectedSlot(i);
+                          if (playing || queued) {
+                            onStopLoopSlot(i, false);
+                          } else {
+                            onTriggerLoopSlot(i);
+                          }
+                        },
+                        { disabled: !loaded, stopPropagation: true }
+                      )}
                     >
                       {playing ? <Square size={11} /> : <Play size={11} />}
                     </button>
@@ -1329,7 +1374,7 @@ export function MasterDjStagePanel({
                           : "is-armed"
                         : ""
                     }`}
-                    onClick={() => handleResampleButton(bars)}
+                    {...createMultiTouchTapProps(() => handleResampleButton(bars))}
                     title={
                       isThisResample
                         ? "Click to cancel resample"
@@ -1439,14 +1484,17 @@ export function MasterDjStagePanel({
                   aria-pressed={activeSlotPlaying}
                   aria-label={`${activeSlotPlaying ? "Stop" : "Play"} selected slot ${selectedSlot + 1}`}
                   className={`dj-sampler-audition-btn ${activeSlotPlaying ? "is-playing" : ""}`}
-                  onClick={() => {
-                    const queued = Boolean(telemetry.loop_slot_queued?.[selectedSlot]);
-                    if (activeSlotPlaying || queued) {
-                      onStopLoopSlot(selectedSlot, true);
-                    } else {
-                      onTriggerLoopSlot(selectedSlot);
-                    }
-                  }}
+                  {...createInstantPressProps(
+                    () => {
+                      const queued = Boolean(telemetry.loop_slot_queued?.[selectedSlot]);
+                      if (activeSlotPlaying || queued) {
+                        onStopLoopSlot(selectedSlot, true);
+                      } else {
+                        onTriggerLoopSlot(selectedSlot);
+                      }
+                    },
+                    { disabled: !activeSlotLoaded }
+                  )}
                 >
                   {activeSlotPlaying ? <Square size={12} /> : <Play size={12} />}
                   <span>{activeSlotPlaying ? "STOP" : "PLAY"}</span>
@@ -1563,9 +1611,9 @@ export function MasterDjStagePanel({
                     className={`dj-sampler-toggle-btn ${
                       activeSlotParams.pitch_mode === "varispeed" ? "is-active-cyan" : ""
                     }`}
-                    onClick={() =>
+                    {...createMultiTouchTapProps(() =>
                       onUpdateLoopSlotParams(selectedSlot, { pitch_mode: "varispeed" })
-                    }
+                    )}
                   >
                     VARISPEED
                   </button>
@@ -1575,9 +1623,9 @@ export function MasterDjStagePanel({
                     className={`dj-sampler-toggle-btn ${
                       activeSlotParams.pitch_mode === "time_stretch" ? "is-active-cyan" : ""
                     }`}
-                    onClick={() =>
+                    {...createMultiTouchTapProps(() =>
                       onUpdateLoopSlotParams(selectedSlot, { pitch_mode: "time_stretch" })
-                    }
+                    )}
                   >
                     SYNC
                   </button>
@@ -1589,11 +1637,11 @@ export function MasterDjStagePanel({
                   className={`dj-sampler-toggle-btn ${
                     activeSlotParams.reverse ? "is-active-amber" : ""
                   }`}
-                  onClick={() =>
+                  {...createMultiTouchTapProps(() =>
                     onUpdateLoopSlotParams(selectedSlot, {
                       reverse: !activeSlotParams.reverse,
                     })
-                  }
+                  )}
                 >
                   REV
                 </button>
@@ -1604,11 +1652,11 @@ export function MasterDjStagePanel({
                   className={`dj-sampler-toggle-btn ${
                     activeSlotParams.one_shot ? "is-active-amber" : ""
                   }`}
-                  onClick={() =>
+                  {...createMultiTouchTapProps(() =>
                     onUpdateLoopSlotParams(selectedSlot, {
                       one_shot: !activeSlotParams.one_shot,
                     })
-                  }
+                  )}
                 >
                   {activeSlotParams.one_shot ? "1-SHOT" : "LOOP"}
                 </button>
@@ -1619,11 +1667,11 @@ export function MasterDjStagePanel({
                   className={`dj-sampler-toggle-btn ${
                     activeSlotParams.quantized_launch ? "is-active-cyan" : "is-active-amber"
                   }`}
-                  onClick={() =>
+                  {...createMultiTouchTapProps(() =>
                     onUpdateLoopSlotParams(selectedSlot, {
                       quantized_launch: !activeSlotParams.quantized_launch,
                     })
-                  }
+                  )}
                 >
                   {activeSlotParams.quantized_launch ? "QUANT" : "NOW"}
                 </button>
@@ -1634,11 +1682,11 @@ export function MasterDjStagePanel({
                   className={`dj-sampler-toggle-btn ${
                     activeSlotParams.muted ? "is-muted" : ""
                   }`}
-                  onClick={() =>
+                  {...createMultiTouchTapProps(() =>
                     onUpdateLoopSlotParams(selectedSlot, {
                       muted: !activeSlotParams.muted,
                     })
-                  }
+                  )}
                 >
                   <VolumeX size={11} /> MUTE
                 </button>
@@ -1753,7 +1801,7 @@ export function MasterDjStagePanel({
                         type="button"
                         aria-pressed={band.killed}
                         className={`dj-kill-btn ${band.killed ? "is-active" : ""}`}
-                        onClick={band.onToggleKill}
+                        {...createInstantPressProps(band.onToggleKill)}
                       >
                         KILL
                       </button>
@@ -1833,7 +1881,8 @@ export function MasterDjStagePanel({
               </div>
               <div className="dj-punch-grid">
                 {PUNCH_IN_PADS.map((pad) => {
-                  const isActive = heldPad === pad.id || masterDj.punch_in === pad.id;
+                  const isActive =
+                    heldPunchSet.has(pad.id) || masterDj.punch_in === pad.id;
                   return (
                     <button
                       key={pad.id}
@@ -1842,17 +1891,26 @@ export function MasterDjStagePanel({
                       className={`dj-punch-pad ${isActive ? "is-active" : ""}`}
                       onContextMenu={(e) => e.preventDefault()}
                       onPointerDown={(e) => {
+                        if (e.pointerType === "mouse" && e.button !== 0) return;
                         e.preventDefault();
                         try {
                           e.currentTarget.setPointerCapture?.(e.pointerId);
                         } catch {
                           // Ignore capture errors on synthetic pointer events.
                         }
-                        engagePad(pad.id);
+                        engagePad(e.pointerId, pad.id);
                       }}
-                      onPointerUp={releasePad}
-                      onPointerLeave={releasePad}
-                      onPointerCancel={releasePad}
+                      onPointerUp={(e) => {
+                        try {
+                          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+                            e.currentTarget.releasePointerCapture(e.pointerId);
+                          }
+                        } catch {
+                          // Ignore capture errors on synthetic pointer events.
+                        }
+                        releasePadPointer(e.pointerId);
+                      }}
+                      onPointerCancel={(e) => releasePadPointer(e.pointerId)}
                     >
                       {pad.label}
                     </button>
@@ -1913,7 +1971,7 @@ export function MasterDjStagePanel({
                       type="button"
                       aria-pressed={editSlot === "A"}
                       className={`dj-mini-pill ${editSlot === "A" ? "is-active-a" : ""}`}
-                      onClick={() => setEditSlot("A")}
+                      {...createMultiTouchTapProps(() => setEditSlot("A"))}
                     >
                       SCENE A
                     </button>
@@ -1921,7 +1979,7 @@ export function MasterDjStagePanel({
                       type="button"
                       aria-pressed={editSlot === "B"}
                       className={`dj-mini-pill ${editSlot === "B" ? "is-active-b" : ""}`}
-                      onClick={() => setEditSlot("B")}
+                      {...createMultiTouchTapProps(() => setEditSlot("B"))}
                     >
                       SCENE B
                     </button>
@@ -2018,9 +2076,9 @@ export function MasterDjStagePanel({
                   className={`dj-safe-kick-badge ${
                     controlAll.safe_kick ? "is-active" : ""
                   }`}
-                  onClick={() =>
+                  {...createMultiTouchTapProps(() =>
                     onUpdateControlAll({ safe_kick: !controlAll.safe_kick })
-                  }
+                  )}
                   title="Protect Bass Drum (BD) tune, decay, overdrive, and sends"
                 >
                   <Shield size={10} /> SAFE KICK
@@ -2063,13 +2121,13 @@ export function MasterDjStagePanel({
                   className={`dj-snap-btn is-quantized ${
                     telemetry.snapback_armed ? "is-armed" : ""
                   }`}
-                  onClick={() => {
+                  {...createInstantPressProps(() => {
                     if (telemetry.snapback_armed) {
                       onCancelDropSnapback();
                     } else {
                       onArmDropSnapback(true, masterDj.release_fx);
                     }
-                  }}
+                  })}
                 >
                   <Target size={12} />
                   {telemetry.snapback_armed ? "CANCEL BAR 1" : "DROP BAR 1"}
@@ -2077,11 +2135,11 @@ export function MasterDjStagePanel({
                 <button
                   type="button"
                   className="dj-snap-btn is-instant"
-                  onClick={() => {
-                    heldPadRef.current = "off";
-                    setHeldPad("off");
+                  {...createInstantPressProps(() => {
+                    activePunchPointersRef.current.clear();
+                    syncHeldPunch();
                     onArmDropSnapback(false, masterDj.release_fx);
-                  }}
+                  })}
                   title="Reset Scenes, Control All, Master DJ Stage, and Looper immediately"
                 >
                   <Zap size={12} /> SNAP NOW
@@ -2108,7 +2166,7 @@ export function MasterDjStagePanel({
                   className={`dj-freeze-btn ${
                     telemetry.looper_frozen && looper.bars === 1 ? "is-active" : ""
                   }`}
-                  onClick={() => onToggleTransitionFreeze(1)}
+                  {...createInstantPressProps(() => onToggleTransitionFreeze(1))}
                 >
                   <Snowflake size={11} /> FREEZE 1B
                 </button>
@@ -2118,7 +2176,7 @@ export function MasterDjStagePanel({
                   className={`dj-freeze-btn ${
                     telemetry.looper_frozen && looper.bars === 2 ? "is-active" : ""
                   }`}
-                  onClick={() => onToggleTransitionFreeze(2)}
+                  {...createInstantPressProps(() => onToggleTransitionFreeze(2))}
                 >
                   <Snowflake size={11} /> FREEZE 2B
                 </button>
@@ -2184,7 +2242,9 @@ export function MasterDjStagePanel({
                 type="button"
                 aria-pressed={scaleLock.enabled}
                 className={`dj-scale-toggle ${scaleLock.enabled ? "is-active" : ""}`}
-                onClick={() => onUpdateScaleLock({ enabled: !scaleLock.enabled })}
+                {...createMultiTouchTapProps(() =>
+                  onUpdateScaleLock({ enabled: !scaleLock.enabled })
+                )}
               >
                 <Lock size={11} /> SCALE LOCK
               </button>
@@ -2302,7 +2362,7 @@ export function MasterDjStagePanel({
                     disabled={!loaded}
                     aria-pressed={playing}
                     className={`dj-slot-pad ${statusClass}`}
-                    onClick={handlePadClick}
+                    {...createInstantPressProps(handlePadClick, { disabled: !loaded })}
                   >
                     <span className="dj-slot-pad-main">
                       {playing ? (
@@ -2441,11 +2501,11 @@ export function MasterDjStagePanel({
                       type="button"
                       aria-pressed={slotParams.one_shot}
                       className={`dj-slot-toggle ${slotParams.one_shot ? "is-alt" : ""}`}
-                      onClick={() =>
+                      {...createMultiTouchTapProps(() =>
                         onUpdateLoopSlotParams(i, {
                           one_shot: !slotParams.one_shot,
                         })
-                      }
+                      )}
                     >
                       {slotParams.one_shot ? "1-SHOT" : "LOOP"}
                     </button>
@@ -2455,11 +2515,11 @@ export function MasterDjStagePanel({
                       className={`dj-slot-toggle ${
                         slotParams.quantized_launch ? "is-quant" : "is-now"
                       }`}
-                      onClick={() =>
+                      {...createMultiTouchTapProps(() =>
                         onUpdateLoopSlotParams(i, {
                           quantized_launch: !slotParams.quantized_launch,
                         })
-                      }
+                      )}
                     >
                       {slotParams.quantized_launch ? "QUANT" : "NOW"}
                     </button>
@@ -2467,9 +2527,9 @@ export function MasterDjStagePanel({
                       type="button"
                       aria-pressed={slotParams.muted}
                       className={`dj-slot-toggle ${slotParams.muted ? "is-muted" : ""}`}
-                      onClick={() =>
+                      {...createMultiTouchTapProps(() =>
                         onUpdateLoopSlotParams(i, { muted: !slotParams.muted })
-                      }
+                      )}
                       title="Mute slot"
                     >
                       <VolumeX size={10} /> MUTE

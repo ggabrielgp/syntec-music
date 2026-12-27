@@ -47,7 +47,18 @@
 }
 
 .dj-party-pad.is-hold-pad,
-.dj-punch-pad {
+.dj-party-pad.is-freeze,
+.dj-party-pad.is-hero-drop,
+.dj-party-now-btn,
+.dj-party-kill-pill,
+.dj-party-stem-pad,
+.dj-kill-btn,
+.dj-punch-pad,
+.dj-snap-btn,
+.dj-freeze-btn,
+.dj-slot-pad,
+.dj-sampler-slot-play,
+.dj-sampler-audition-btn {
   touch-action: none;
 }
 
@@ -2809,7 +2820,7 @@ html.t8-portrait-lock .dj-quick-jump-pill {
   align-items: center;
   gap: 6px;
   cursor: pointer;
-  touch-action: manipulation;
+  touch-action: none;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;

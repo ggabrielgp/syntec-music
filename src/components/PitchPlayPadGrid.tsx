@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createMultiTouchTapProps } from "../livePerformance/multiTouch";
 import { MusicalScale, ScaleLockParams } from "../types/t8";
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"] as const;
@@ -54,8 +55,12 @@ export const PitchPlayPadGrid: React.FC<PitchPlayPadGridProps> = ({
   onUpdateScaleLock,
 }) => {
   const [octave, setOctave] = useState<-1 | 0 | 1>(0);
-  const [activePad, setActivePad] = useState<number | null>(null);
-  const activePointerRef = useRef<{ pointerId: number; padIndex: number } | null>(null);
+  const [activePads, setActivePads] = useState<number[]>([]);
+  const activePointersRef = useRef<Map<number, { padIndex: number; semitones: number }>>(
+    new Map()
+  );
+  const onNoteOnRef = useRef(onNoteOn);
+  onNoteOnRef.current = onNoteOn;
   const onNoteOffRef = useRef(onNoteOff);
   onNoteOffRef.current = onNoteOff;
 
@@ -80,20 +85,28 @@ export const PitchPlayPadGrid: React.FC<PitchPlayPadGridProps> = ({
     });
   }, [octave, scaleLock.root, scaleLock.scale]);
 
-  const releaseActivePad = () => {
-    if (activePointerRef.current === null) return;
-    activePointerRef.current = null;
-    setActivePad(null);
+  const syncActivePads = () => {
+    const indices = new Set<number>();
+    for (const entry of activePointersRef.current.values()) {
+      indices.add(entry.padIndex);
+    }
+    setActivePads(Array.from(indices));
+  };
+
+  const releaseAllPads = () => {
+    if (activePointersRef.current.size === 0) return;
+    activePointersRef.current.clear();
+    setActivePads([]);
     onNoteOffRef.current();
   };
 
   useEffect(() => {
-    const onBlur = () => releaseActivePad();
+    const onBlur = () => releaseAllPads();
     window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("blur", onBlur);
-      if (activePointerRef.current !== null) {
-        activePointerRef.current = null;
+      if (activePointersRef.current.size > 0) {
+        activePointersRef.current.clear();
         onNoteOffRef.current();
       }
     };
@@ -101,6 +114,7 @@ export const PitchPlayPadGrid: React.FC<PitchPlayPadGridProps> = ({
 
   const handlePadDown =
     (pad: PitchPlayPad) => (e: React.PointerEvent<HTMLButtonElement>) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
       try {
@@ -108,22 +122,32 @@ export const PitchPlayPadGrid: React.FC<PitchPlayPadGridProps> = ({
       } catch {
         // Ignore capture errors on synthetic pointer events.
       }
-      activePointerRef.current = { pointerId: e.pointerId, padIndex: pad.index };
-      setActivePad(pad.index);
-      onNoteOn(pad.semitones);
+      activePointersRef.current.set(e.pointerId, {
+        padIndex: pad.index,
+        semitones: pad.semitones,
+      });
+      syncActivePads();
+      onNoteOnRef.current(pad.semitones);
     };
 
   const handlePadUp = (e: React.PointerEvent<HTMLButtonElement>) => {
-    const cur = activePointerRef.current;
-    if (!cur || cur.pointerId !== e.pointerId) return;
+    if (!activePointersRef.current.has(e.pointerId)) return;
     try {
-      if (e.currentTarget.hasPointerCapture?.(cur.pointerId)) {
-        e.currentTarget.releasePointerCapture(cur.pointerId);
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
       }
     } catch {
       // Ignore capture errors on synthetic pointer events.
     }
-    releaseActivePad();
+    activePointersRef.current.delete(e.pointerId);
+    syncActivePads();
+    if (activePointersRef.current.size > 0) {
+      const remaining = Array.from(activePointersRef.current.values());
+      const last = remaining[remaining.length - 1];
+      onNoteOnRef.current(last.semitones);
+    } else {
+      onNoteOffRef.current();
+    }
   };
 
   return (
@@ -138,7 +162,7 @@ export const PitchPlayPadGrid: React.FC<PitchPlayPadGridProps> = ({
                 type="button"
                 aria-pressed={octave === oct}
                 className={`dj-mini-pill dj-pitch-oct-btn ${octave === oct ? "is-active-b" : ""}`}
-                onClick={() => setOctave(oct)}
+                {...createMultiTouchTapProps(() => setOctave(oct))}
               >
                 {oct > 0 ? `+${oct}` : oct}
               </button>
@@ -178,7 +202,7 @@ export const PitchPlayPadGrid: React.FC<PitchPlayPadGridProps> = ({
 
       <div className="dj-pitch-pad-grid">
         {pads.map((pad) => {
-          const isActive = activePad === pad.index;
+          const isActive = activePads.includes(pad.index);
           return (
             <button
               key={pad.index}

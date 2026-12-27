@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { Lock, Unlock } from "lucide-react";
+import { createMultiTouchTapProps } from "../livePerformance/multiTouch";
 import { XyPadMode } from "../livePerformance/types";
 
 export interface XyPerformancePadProps {
@@ -351,7 +352,7 @@ export function XyPerformancePad({
                 role="radio"
                 aria-checked={active}
                 disabled={disabled}
-                onClick={() => onModeChange(item.id)}
+                {...createMultiTouchTapProps(() => onModeChange(item.id), { disabled })}
                 className={`dj-xy-mode-btn ${active ? "is-active" : ""}`}
                 style={{
                   appearance: "none",
@@ -382,7 +383,7 @@ export function XyPerformancePad({
           type="button"
           aria-pressed={hold}
           disabled={disabled}
-          onClick={() => onHoldChange(!hold)}
+          {...createMultiTouchTapProps(() => onHoldChange(!hold), { disabled })}
           className={`dj-xy-hold-btn ${hold ? "is-active" : ""}`}
           title={
             hold

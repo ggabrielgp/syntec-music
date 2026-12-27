@@ -11,6 +11,10 @@ import { HowItWorksHud, HowItWorksPanel } from "./howItWorks/HowItWorksUI";
 import { useHowItWorks } from "./howItWorks/useHowItWorks";
 import { LiveHelperHud } from "./liveHelper/LiveHelperUI";
 import { useLiveHelper } from "./liveHelper/useLiveHelper";
+import {
+  createInstantPressProps,
+  createMultiTouchTapProps,
+} from "./livePerformance/multiTouch";
 import { LivePerformanceActions } from "./livePerformance/types";
 import { useLiveShortcuts } from "./livePerformance/useLiveShortcuts";
 import { useWebMidi } from "./livePerformance/useWebMidi";
@@ -389,11 +393,17 @@ export default function App() {
   const heldInstRef = useRef<SelectedTrack | null>(null);
   const heldInstPointerIdRef = useRef<number | null>(null);
   const heldInstComboUsedRef = useRef<boolean>(false);
+  const heldInstPointersRef = useRef<
+    Map<number, { track: SelectedTrack; comboUsed: boolean }>
+  >(new Map());
   const [heldInst, setHeldInst] = useState<SelectedTrack | null>(null);
 
   const heldStepRef = useRef<number | null>(null);
   const heldStepPointerIdRef = useRef<number | null>(null);
   const heldStepComboUsedRef = useRef<boolean>(false);
+  const activeStepPointersRef = useRef<
+    Map<number, { stepIdx: number; targetState: boolean; comboUsed: boolean }>
+  >(new Map());
   const [heldStep, setHeldStep] = useState<number | null>(null);
   const [heldStepRhythmField, setHeldStepRhythmField] = useState<HeldStepRhythmField>("prob");
   const [heldStepBassField, setHeldStepBassField] = useState<HeldStepBassField>("note");
@@ -406,7 +416,26 @@ export default function App() {
   const kybdHeldRef = useRef<boolean>(false);
   const kybdPointerIdRef = useRef<number | null>(null);
   const kybdComboUsedRef = useRef<boolean>(false);
+  const kybdPointersRef = useRef<Map<number, number>>(new Map());
   const [kybdHeld, setKybdHeld] = useState<boolean>(false);
+
+  const markHeldInstComboUsed = (pointerId?: number | null) => {
+    heldInstComboUsedRef.current = true;
+    const pid = pointerId ?? heldInstPointerIdRef.current;
+    if (pid !== null && pid !== undefined) {
+      const entry = heldInstPointersRef.current.get(pid);
+      if (entry) entry.comboUsed = true;
+    }
+  };
+
+  const markHeldStepComboUsed = (pointerId?: number | null) => {
+    heldStepComboUsedRef.current = true;
+    const pid = pointerId ?? heldStepPointerIdRef.current;
+    if (pid !== null && pid !== undefined) {
+      const entry = activeStepPointersRef.current.get(pid);
+      if (entry) entry.comboUsed = true;
+    }
+  };
 
   const subStepEditRef = useRef<SubStepEditState | null>(null);
   const [subStepEdit, setSubStepEdit] = useState<SubStepEditState | null>(null);
@@ -449,17 +478,67 @@ export default function App() {
         patternHeldRef.current = false;
         setPatternHeld(false);
       }
-      if (heldInstPointerIdRef.current === pointerId) {
+      if (heldInstPointersRef.current.has(pointerId)) {
+        heldInstPointersRef.current.delete(pointerId);
+        if (heldInstPointerIdRef.current === pointerId) {
+          const remaining = Array.from(heldInstPointersRef.current.entries());
+          if (remaining.length > 0) {
+            const [nextPid, nextEntry] = remaining[remaining.length - 1];
+            heldInstPointerIdRef.current = nextPid;
+            heldInstRef.current = nextEntry.track;
+            setHeldInst(nextEntry.track);
+          } else {
+            heldInstPointerIdRef.current = null;
+            heldInstRef.current = null;
+            setHeldInst(null);
+            subStepEditRef.current = null;
+            setSubStepEdit(null);
+          }
+        }
+      } else if (heldInstPointerIdRef.current === pointerId) {
         heldInstPointerIdRef.current = null;
         heldInstRef.current = null;
         setHeldInst(null);
         subStepEditRef.current = null;
         setSubStepEdit(null);
       }
-      if (heldStepPointerIdRef.current === pointerId) {
+      if (activeStepPointersRef.current.has(pointerId)) {
+        activeStepPointersRef.current.delete(pointerId);
+        if (heldStepPointerIdRef.current === pointerId) {
+          const remaining = Array.from(activeStepPointersRef.current.entries());
+          if (remaining.length > 0) {
+            const [nextPid, nextEntry] = remaining[remaining.length - 1];
+            heldStepPointerIdRef.current = nextPid;
+            heldStepRef.current = nextEntry.stepIdx;
+            setHeldStep(nextEntry.stepIdx);
+          } else {
+            heldStepPointerIdRef.current = null;
+            heldStepRef.current = null;
+            setHeldStep(null);
+          }
+        }
+      } else if (heldStepPointerIdRef.current === pointerId) {
         heldStepPointerIdRef.current = null;
         heldStepRef.current = null;
         setHeldStep(null);
+      }
+      if (kybdPointersRef.current.has(pointerId)) {
+        kybdPointersRef.current.delete(pointerId);
+        const remaining = Array.from(kybdPointersRef.current.values());
+        setPressedMidis(remaining);
+        if (remaining.length > 0) {
+          const lastMidi = remaining[remaining.length - 1];
+          setDisplayOverride(midiToNoteName(lastMidi));
+          sendCommand({
+            type: "trigger_bass_note",
+            note: lastMidi,
+            accent: false,
+            slide: false,
+          });
+        } else {
+          setDisplayOverride(null);
+          sendCommand({ type: "release_bass_note" });
+        }
       }
       if (accentPointerIdRef.current === pointerId) {
         accentPointerIdRef.current = null;
@@ -481,14 +560,22 @@ export default function App() {
       patternPointerIdRef.current = null;
       patternHeldRef.current = false;
       setPatternHeld(false);
+      heldInstPointersRef.current.clear();
       heldInstPointerIdRef.current = null;
       heldInstRef.current = null;
       setHeldInst(null);
       subStepEditRef.current = null;
       setSubStepEdit(null);
+      activeStepPointersRef.current.clear();
       heldStepPointerIdRef.current = null;
       heldStepRef.current = null;
       setHeldStep(null);
+      if (kybdPointersRef.current.size > 0) {
+        kybdPointersRef.current.clear();
+        setPressedMidis([]);
+        setDisplayOverride(null);
+        sendCommand({ type: "release_bass_note" });
+      }
       accentPointerIdRef.current = null;
       accentHeldRef.current = false;
       setAccentHeld(false);
@@ -511,7 +598,9 @@ export default function App() {
   // KYBD live play state
   const [kybdOctave, setKybdOctave] = useState<number>(2);
   const [kybdSlide, setKybdSlide] = useState<boolean>(false);
-  const [pressedMidi, setPressedMidi] = useState<number | null>(null);
+  const [pressedMidis, setPressedMidis] = useState<number[]>([]);
+  const pressedMidi =
+    pressedMidis.length > 0 ? pressedMidis[pressedMidis.length - 1] : null;
 
   const isBass = selectedTrack === "BASS";
   const bdParams = activePattern.kit.voices[trackIndex("BD")];
@@ -688,7 +777,8 @@ export default function App() {
   };
 
   const beginInstHold = (track: SelectedTrack, e: ReactPointerEvent<HTMLButtonElement>) => {
-    if (e.button !== 0) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    heldInstPointersRef.current.set(e.pointerId, { track, comboUsed: false });
     heldInstRef.current = track;
     heldInstPointerIdRef.current = e.pointerId;
     heldInstComboUsedRef.current = false;
@@ -697,6 +787,54 @@ export default function App() {
     setSubStepEdit(null);
     shiftDetentRef.current = 0;
     setShiftDetent(0);
+  };
+
+  const endInstHold = (
+    e: ReactPointerEvent<HTMLButtonElement>,
+    onSelect: () => void
+  ) => {
+    const entry = heldInstPointersRef.current.get(e.pointerId);
+    heldInstPointersRef.current.delete(e.pointerId);
+    if (heldInstPointerIdRef.current === e.pointerId) {
+      const remaining = Array.from(heldInstPointersRef.current.entries());
+      if (remaining.length > 0) {
+        const [nextPid, nextEntry] = remaining[remaining.length - 1];
+        heldInstPointerIdRef.current = nextPid;
+        heldInstRef.current = nextEntry.track;
+        heldInstComboUsedRef.current = nextEntry.comboUsed;
+        setHeldInst(nextEntry.track);
+      } else {
+        heldInstPointerIdRef.current = null;
+        heldInstRef.current = null;
+        setHeldInst(null);
+        subStepEditRef.current = null;
+        setSubStepEdit(null);
+      }
+    }
+    if (entry && !entry.comboUsed) {
+      heldInstComboUsedRef.current = false;
+      onSelect();
+    }
+  };
+
+  const cancelInstHold = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    heldInstPointersRef.current.delete(e.pointerId);
+    if (heldInstPointerIdRef.current === e.pointerId) {
+      const remaining = Array.from(heldInstPointersRef.current.entries());
+      if (remaining.length > 0) {
+        const [nextPid, nextEntry] = remaining[remaining.length - 1];
+        heldInstPointerIdRef.current = nextPid;
+        heldInstRef.current = nextEntry.track;
+        heldInstComboUsedRef.current = nextEntry.comboUsed;
+        setHeldInst(nextEntry.track);
+      } else {
+        heldInstPointerIdRef.current = null;
+        heldInstRef.current = null;
+        setHeldInst(null);
+        subStepEditRef.current = null;
+        setSubStepEdit(null);
+      }
+    }
   };
 
   const flashDisplay = (text: string, ms = 900) => {
@@ -758,10 +896,15 @@ export default function App() {
       .join(" ");
   };
 
-  const triggerKybdNote = (semitone: number) => {
+  const triggerKybdNote = (semitone: number, pointerId?: number) => {
     const midi = Math.max(12, Math.min(96, baseMidi + semitone));
     const kybdAccent = accentPaintMode === "bass_accent";
-    setPressedMidi(midi);
+    if (pointerId !== undefined) {
+      kybdPointersRef.current.set(pointerId, midi);
+      setPressedMidis(Array.from(kybdPointersRef.current.values()));
+    } else {
+      setPressedMidis([midi]);
+    }
     setDisplayOverride(midiToNoteName(midi));
     sendCommand({ type: "trigger_bass_note", note: midi, accent: kybdAccent, slide: kybdSlide });
     if (recMode) {
@@ -791,9 +934,30 @@ export default function App() {
   };
 
   const releaseKybdNote = () => {
-    setPressedMidi(null);
+    kybdPointersRef.current.clear();
+    setPressedMidis([]);
     setDisplayOverride(null);
     sendCommand({ type: "release_bass_note" });
+  };
+
+  const releaseKybdPointer = (pointerId: number) => {
+    if (!kybdPointersRef.current.has(pointerId)) return;
+    kybdPointersRef.current.delete(pointerId);
+    const remaining = Array.from(kybdPointersRef.current.values());
+    setPressedMidis(remaining);
+    if (remaining.length > 0) {
+      const lastMidi = remaining[remaining.length - 1];
+      setDisplayOverride(midiToNoteName(lastMidi));
+      sendCommand({
+        type: "trigger_bass_note",
+        note: lastMidi,
+        accent: accentPaintMode === "bass_accent",
+        slide: kybdSlide,
+      });
+    } else {
+      setDisplayOverride(null);
+      sendCommand({ type: "release_bass_note" });
+    }
   };
 
   const smartTriggerSlot = (slot: number) => {
@@ -859,13 +1023,13 @@ export default function App() {
           return;
         }
         if (k in PC_KEY_TO_SEMITONE) {
-          triggerKybdNote(PC_KEY_TO_SEMITONE[k]);
+          triggerKybdNote(PC_KEY_TO_SEMITONE[k], -(1000 + PC_KEY_TO_SEMITONE[k]));
         }
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
       if (deckMode === "KYBD" && !liveShortcutsActive && e.key.toLowerCase() in PC_KEY_TO_SEMITONE) {
-        releaseKybdNote();
+        releaseKybdPointer(-(1000 + PC_KEY_TO_SEMITONE[e.key.toLowerCase()]));
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -875,6 +1039,61 @@ export default function App() {
       window.removeEventListener("keyup", onKeyUp);
     };
   });
+
+  const handleSelectBass = () => {
+    if (heldInstComboUsedRef.current) {
+      heldInstComboUsedRef.current = false;
+      return;
+    }
+    if (
+      panelEditMode &&
+      (panelEditMode.kind === "delay_send" || panelEditMode.kind === "reverb_send")
+    ) {
+      setPanelEditMode({ kind: panelEditMode.kind, target: "BASS" });
+      flashDisplay(formatSend127(getSendValue(panelEditMode.kind, "BASS")));
+      setStatusMessage(
+        `${panelEditMode.kind === "delay_send" ? "Delay" : "Reverb"} send target: BASS`
+      );
+      return;
+    }
+    if (shiftHeld) {
+      updateBass({ muted: !activePattern.bass.muted });
+      flashDisplay(!activePattern.bass.muted ? "MUTE" : "BASS");
+    } else {
+      setSelectedTrack("BASS");
+      triggerTrackFlash("BASS");
+      if (deckMode === "PATTERN") setDeckMode("STEP");
+      if (recMode && telemetry.playing && deckMode !== "KYBD") {
+        userMutatedRef.current = true;
+        const s = telemetry.bass_step;
+        const prev = activePattern.bass_steps[s];
+        const isAcc = accentPaintMode === "bass_accent";
+        const isSld = accentPaintMode === "bass_slide";
+        sendCommand({
+          type: "set_bass_step",
+          step: s,
+          value: {
+            ...prev,
+            active: true,
+            tie: false,
+            note: 36,
+            accent: isAcc ? true : prev.accent,
+            slide: isSld ? true : prev.slide,
+            gate: isSld ? 0.95 : prev.gate || 0.55,
+          },
+        });
+        sendCommand({
+          type: "trigger_bass_note",
+          note: 36,
+          accent: isAcc,
+          slide: isSld,
+        });
+        window.setTimeout(() => {
+          sendCommand({ type: "release_bass_note" });
+        }, 120);
+      }
+    }
+  };
 
   const handleSelectDrum = (track: DrumTrack) => {
     if (heldInstComboUsedRef.current) {
@@ -1086,7 +1305,7 @@ export default function App() {
 
     // S5: Hold Drum Instrument (BD..OH) + STEP 1-16 cycles sub_step
     if (heldInstRef.current !== null && heldInstRef.current !== "BASS") {
-      heldInstComboUsedRef.current = true;
+      markHeldInstComboUsed();
       userMutatedRef.current = true;
       const track = heldInstRef.current;
       const stepIdx = page * 16 + localIdx;
@@ -1267,7 +1486,7 @@ export default function App() {
     if (deckMode === "KYBD") {
       const def = KEY_DEFS[localIdx];
       if (def.semitone !== null) {
-        triggerKybdNote(def.semitone);
+        triggerKybdNote(def.semitone, pointerId);
       } else if (localIdx === 13) {
         setKybdOctave((o) => {
           const n = Math.max(0, o - 1);
@@ -1345,11 +1564,20 @@ export default function App() {
       return Boolean(activePattern.drum_steps[trackIndex(selectedTrack)][stepIdx]?.active);
     })();
 
+    const targetState = !currentState;
+    if (pointerId !== undefined) {
+      activeStepPointersRef.current.set(pointerId, {
+        stepIdx,
+        targetState,
+        comboUsed: false,
+      });
+    }
+
     stepPaintRef.current = {
       pointerId: pointerId ?? -1,
       startStep: stepIdx,
       lastStep: stepIdx,
-      targetState: !currentState,
+      targetState,
       swiping: false,
       painted: new Set<number>(),
     };
@@ -1435,9 +1663,9 @@ export default function App() {
         if (hoveredIdx === drag.startStep) return;
         drag.swiping = true;
         // Cancel hold-to-edit so releasing after swipe will not re-toggle the start step.
+        markHeldStepComboUsed(drag.pointerId !== -1 ? drag.pointerId : undefined);
         heldStepRef.current = null;
         heldStepPointerIdRef.current = null;
-        heldStepComboUsedRef.current = true;
         setHeldStep(null);
         applyStepPaintRef.current(drag.startStep, drag.targetState);
         drag.painted.add(drag.startStep);
@@ -1471,9 +1699,13 @@ export default function App() {
     };
   }, []);
 
-  const handleStepKeyRelease = (localIdx: number) => {
+  const handleStepKeyRelease = (localIdx: number, pointerId?: number) => {
     if (deckMode === "KYBD" && KEY_DEFS[localIdx].semitone !== null) {
-      releaseKybdNote();
+      if (pointerId !== undefined) {
+        releaseKybdPointer(pointerId);
+      } else {
+        releaseKybdNote();
+      }
       return;
     }
     if (deckMode === "STEPLOOP") {
@@ -1487,16 +1719,50 @@ export default function App() {
     if (deckMode === "STEP") {
       const stepIdx = page * 16 + localIdx;
       const paintDrag = stepPaintRef.current;
-      const wasSwiping = Boolean(paintDrag?.swiping);
-      stepPaintRef.current = null;
+      const matchesPaintDrag =
+        paintDrag !== null &&
+        (pointerId === undefined ||
+          paintDrag.pointerId === -1 ||
+          paintDrag.pointerId === pointerId);
+      const wasSwiping = matchesPaintDrag && Boolean(paintDrag?.swiping);
+      if (matchesPaintDrag) {
+        stepPaintRef.current = null;
+      }
+
+      const pointerEntry =
+        pointerId !== undefined
+          ? activeStepPointersRef.current.get(pointerId)
+          : undefined;
+      if (pointerId !== undefined) {
+        activeStepPointersRef.current.delete(pointerId);
+      }
 
       const wasHeld = heldStepRef.current === stepIdx;
-      const comboUsed = heldStepComboUsedRef.current;
-      if (wasHeld) {
-        heldStepRef.current = null;
-        heldStepPointerIdRef.current = null;
-        heldStepComboUsedRef.current = false;
-        setHeldStep(null);
+      const comboUsed = pointerEntry?.comboUsed ?? heldStepComboUsedRef.current;
+      if (
+        pointerId !== undefined
+          ? heldStepPointerIdRef.current === pointerId
+          : wasHeld
+      ) {
+        const remaining = Array.from(activeStepPointersRef.current.entries());
+        if (remaining.length > 0) {
+          const [nextPid, nextEntry] = remaining[remaining.length - 1];
+          heldStepPointerIdRef.current = nextPid;
+          heldStepRef.current = nextEntry.stepIdx;
+          heldStepComboUsedRef.current = nextEntry.comboUsed;
+          setHeldStep(nextEntry.stepIdx);
+        } else {
+          heldStepRef.current = null;
+          heldStepPointerIdRef.current = null;
+          heldStepComboUsedRef.current = false;
+          setHeldStep(null);
+        }
+      }
+
+      if (pointerEntry) {
+        if (wasSwiping || pointerEntry.comboUsed) return;
+        applyStepPaint(pointerEntry.stepIdx, pointerEntry.targetState);
+        return;
       }
       if (wasSwiping || !wasHeld || comboUsed) return;
 
@@ -1515,6 +1781,34 @@ export default function App() {
       })();
 
       applyStepPaint(stepIdx, targetActive);
+    }
+  };
+
+  const handleStepKeyCancel = (localIdx: number, pointerId: number) => {
+    if (deckMode === "KYBD" && KEY_DEFS[localIdx].semitone !== null) {
+      releaseKybdPointer(pointerId);
+      return;
+    }
+    if (deckMode === "STEP") {
+      activeStepPointersRef.current.delete(pointerId);
+      if (heldStepPointerIdRef.current === pointerId) {
+        const remaining = Array.from(activeStepPointersRef.current.entries());
+        if (remaining.length > 0) {
+          const [nextPid, nextEntry] = remaining[remaining.length - 1];
+          heldStepPointerIdRef.current = nextPid;
+          heldStepRef.current = nextEntry.stepIdx;
+          heldStepComboUsedRef.current = nextEntry.comboUsed;
+          setHeldStep(nextEntry.stepIdx);
+        } else {
+          heldStepRef.current = null;
+          heldStepPointerIdRef.current = null;
+          heldStepComboUsedRef.current = false;
+          setHeldStep(null);
+        }
+      }
+      if (stepPaintRef.current?.pointerId === pointerId) {
+        stepPaintRef.current = null;
+      }
     }
   };
 
@@ -1549,7 +1843,7 @@ export default function App() {
             value: bassStepNoteToEncoder(step),
             formatValue: formatBassStepNoteEncoder,
             onChange: (v: number) => {
-              heldStepComboUsedRef.current = true;
+              markHeldStepComboUsed();
               userMutatedRef.current = true;
               sendCommand({
                 type: "set_bass_step",
@@ -1567,7 +1861,7 @@ export default function App() {
             value: step.accent ? 1 : 0,
             formatValue: (v: number) => (v >= 0.5 ? "A.On" : "A.OF"),
             onChange: (v: number) => {
-              heldStepComboUsedRef.current = true;
+              markHeldStepComboUsed();
               userMutatedRef.current = true;
               sendCommand({
                 type: "set_bass_step",
@@ -1584,7 +1878,7 @@ export default function App() {
           value: step.slide ? 1 : 0,
           formatValue: (v: number) => (v >= 0.5 ? "S.On" : "S.OF"),
           onChange: (v: number) => {
-            heldStepComboUsedRef.current = true;
+            markHeldStepComboUsed();
             userMutatedRef.current = true;
             sendCommand({
               type: "set_bass_step",
@@ -1604,7 +1898,7 @@ export default function App() {
           value: step.probability,
           formatValue: formatProbability,
           onChange: (v: number) => {
-            heldStepComboUsedRef.current = true;
+            markHeldStepComboUsed();
             userMutatedRef.current = true;
             sendCommand({
               type: "set_drum_step",
@@ -1622,7 +1916,7 @@ export default function App() {
         value: Math.round(step.velocity * 10),
         formatValue: formatVelocity,
         onChange: (v: number) => {
-          heldStepComboUsedRef.current = true;
+          markHeldStepComboUsed();
           userMutatedRef.current = true;
           sendCommand({
             type: "set_drum_step",
@@ -1643,7 +1937,7 @@ export default function App() {
         formatValue: formatTranspose,
         onChange: (v: number) => {
           kybdComboUsedRef.current = true;
-          if (heldInstRef.current === "BASS") heldInstComboUsedRef.current = true;
+          if (heldInstRef.current === "BASS") markHeldInstComboUsed();
           userMutatedRef.current = true;
           const semi = Math.round(Math.max(-12, Math.min(12, v)));
           sendCommand({ type: "set_bass_transpose", semitones: semi });
@@ -1660,7 +1954,7 @@ export default function App() {
         value: step.sub_step_probability,
         formatValue: formatProbability,
         onChange: (v: number) => {
-          heldInstComboUsedRef.current = true;
+          markHeldInstComboUsed();
           userMutatedRef.current = true;
           sendCommand({
             type: "set_drum_step",
@@ -1688,7 +1982,7 @@ export default function App() {
           const rounded = Math.round(v);
           const delta = rounded - shiftDetentRef.current;
           if (delta === 0) return;
-          heldInstComboUsedRef.current = true;
+          markHeldInstComboUsed();
           userMutatedRef.current = true;
           shiftDetentRef.current = rounded;
           setShiftDetent(rounded);
@@ -2231,7 +2525,7 @@ export default function App() {
                     <div className="t8-btn-cell">
                       <button
                         className={`t8-rubber-btn ${shiftHeld ? "is-lit-orange" : ""}`}
-                        onClick={() => setShiftHeld((s) => !s)}
+                        {...createMultiTouchTapProps(() => setShiftHeld((s) => !s))}
                         title="SHIFT: funciones secundarias, FILL, RANDOM, CLEAR, MUTE"
                         {...tutAttr(liveHelper.isHighlightedShift)}
                         {...hwAttr("shift")}
@@ -2297,7 +2591,8 @@ export default function App() {
                     <div className="t8-btn-cell">
                       <button
                         className={`t8-rubber-btn ${telemetry.playing ? "is-lit-green" : ""}`}
-                        onClick={togglePlay}
+                        style={{ touchAction: "none" }}
+                        {...createInstantPressProps(togglePlay)}
                         title="Play / Stop (Espacio)"
                         {...tutAttr(tutPlay, tutorial.isArrowTarget({ play: true }))}
                         {...hwAttr("play")}
@@ -2310,7 +2605,7 @@ export default function App() {
                     <div className="t8-btn-cell">
                       <button
                         className={`t8-rubber-btn ${recMode ? "is-lit-red" : ""}`}
-                        onClick={() => {
+                        {...createMultiTouchTapProps(() => {
                           setRecMode((r) => !r);
                           flashDisplay(!recMode ? "REC" : "STOP");
                           setStatusMessage(
@@ -2318,7 +2613,7 @@ export default function App() {
                               ? "REC activo: toca pads/KYBD o mueve perillas durante PLAY para grabar Motion"
                               : "REC desactivado"
                           );
-                        }}
+                        })}
                         title="Grabación en vivo de golpes, notas 303 y Motion de perillas"
                         {...hwAttr("rec")}
                       >
@@ -2370,8 +2665,14 @@ export default function App() {
                   </div>
                   <button
                     className={drumButtonClass("BD")}
+                    style={{ touchAction: "none" }}
+                    onContextMenu={(e) => e.preventDefault()}
                     onPointerDown={(e) => beginInstHold("BD", e)}
-                    onClick={() => handleSelectDrum("BD")}
+                    onPointerUp={(e) => endInstHold(e, () => handleSelectDrum("BD"))}
+                    onPointerCancel={cancelInstHold}
+                    onClick={(e) => {
+                      if (e.detail === 0) handleSelectDrum("BD");
+                    }}
                     {...tutAttr(tutTrack("BD"), tutorial.isArrowTarget({ track: "BD" }))}
                     {...hwAttr("bd_track")}
                   >
@@ -2421,8 +2722,14 @@ export default function App() {
                   </div>
                   <button
                     className={drumButtonClass("SD")}
+                    style={{ touchAction: "none" }}
+                    onContextMenu={(e) => e.preventDefault()}
                     onPointerDown={(e) => beginInstHold("SD", e)}
-                    onClick={() => handleSelectDrum("SD")}
+                    onPointerUp={(e) => endInstHold(e, () => handleSelectDrum("SD"))}
+                    onPointerCancel={cancelInstHold}
+                    onClick={(e) => {
+                      if (e.detail === 0) handleSelectDrum("SD");
+                    }}
                     {...tutAttr(tutTrack("SD"), tutorial.isArrowTarget({ track: "SD" }))}
                     {...hwAttr("sd_track")}
                   >
@@ -2471,8 +2778,14 @@ export default function App() {
                   </div>
                   <button
                     className={drumButtonClass("HC")}
+                    style={{ touchAction: "none" }}
+                    onContextMenu={(e) => e.preventDefault()}
                     onPointerDown={(e) => beginInstHold("HC", e)}
-                    onClick={() => handleSelectDrum("HC")}
+                    onPointerUp={(e) => endInstHold(e, () => handleSelectDrum("HC"))}
+                    onPointerCancel={cancelInstHold}
+                    onClick={(e) => {
+                      if (e.detail === 0) handleSelectDrum("HC");
+                    }}
                     {...tutAttr(tutTrack("HC"), tutorial.isArrowTarget({ track: "HC" }))}
                     {...hwAttr("hc_track")}
                   >
@@ -2481,8 +2794,14 @@ export default function App() {
                   </button>
                   <button
                     className={drumButtonClass("TOM")}
+                    style={{ touchAction: "none" }}
+                    onContextMenu={(e) => e.preventDefault()}
                     onPointerDown={(e) => beginInstHold("TOM", e)}
-                    onClick={() => handleSelectDrum("TOM")}
+                    onPointerUp={(e) => endInstHold(e, () => handleSelectDrum("TOM"))}
+                    onPointerCancel={cancelInstHold}
+                    onClick={(e) => {
+                      if (e.detail === 0) handleSelectDrum("TOM");
+                    }}
                     {...tutAttr(tutTrack("TOM"), tutorial.isArrowTarget({ track: "TOM" }))}
                     {...hwAttr("tom_track")}
                   >
@@ -2531,8 +2850,14 @@ export default function App() {
                   </div>
                   <button
                     className={drumButtonClass("CH")}
+                    style={{ touchAction: "none" }}
+                    onContextMenu={(e) => e.preventDefault()}
                     onPointerDown={(e) => beginInstHold("CH", e)}
-                    onClick={() => handleSelectDrum("CH")}
+                    onPointerUp={(e) => endInstHold(e, () => handleSelectDrum("CH"))}
+                    onPointerCancel={cancelInstHold}
+                    onClick={(e) => {
+                      if (e.detail === 0) handleSelectDrum("CH");
+                    }}
                     {...tutAttr(tutTrack("CH"), tutorial.isArrowTarget({ track: "CH" }))}
                     {...hwAttr("ch_track")}
                   >
@@ -2541,8 +2866,14 @@ export default function App() {
                   </button>
                   <button
                     className={drumButtonClass("OH")}
+                    style={{ touchAction: "none" }}
+                    onContextMenu={(e) => e.preventDefault()}
                     onPointerDown={(e) => beginInstHold("OH", e)}
-                    onClick={() => handleSelectDrum("OH")}
+                    onPointerUp={(e) => endInstHold(e, () => handleSelectDrum("OH"))}
+                    onPointerCancel={cancelInstHold}
+                    onClick={(e) => {
+                      if (e.detail === 0) handleSelectDrum("OH");
+                    }}
                     {...tutAttr(tutTrack("OH"), tutorial.isArrowTarget({ track: "OH" }))}
                     {...hwAttr("oh_track")}
                   >
@@ -2639,62 +2970,15 @@ export default function App() {
                     <div className="t8-bass-bottom-pair">
                       <button
                         className={bassButtonClass()}
+                        style={{ touchAction: "none" }}
+                        onContextMenu={(e) => e.preventDefault()}
                         {...tutAttr(tutTrack("BASS"), tutorial.isArrowTarget({ track: "BASS" }))}
                         {...hwAttr("bass_track")}
                         onPointerDown={(e) => beginInstHold("BASS", e)}
-                        onClick={() => {
-                          if (heldInstComboUsedRef.current) {
-                            heldInstComboUsedRef.current = false;
-                            return;
-                          }
-                          if (
-                            panelEditMode &&
-                            (panelEditMode.kind === "delay_send" || panelEditMode.kind === "reverb_send")
-                          ) {
-                            setPanelEditMode({ kind: panelEditMode.kind, target: "BASS" });
-                            flashDisplay(formatSend127(getSendValue(panelEditMode.kind, "BASS")));
-                            setStatusMessage(
-                              `${panelEditMode.kind === "delay_send" ? "Delay" : "Reverb"} send target: BASS`
-                            );
-                            return;
-                          }
-                          if (shiftHeld) {
-                            updateBass({ muted: !activePattern.bass.muted });
-                            flashDisplay(!activePattern.bass.muted ? "MUTE" : "BASS");
-                          } else {
-                            setSelectedTrack("BASS");
-                            triggerTrackFlash("BASS");
-                            if (deckMode === "PATTERN") setDeckMode("STEP");
-                            if (recMode && telemetry.playing && deckMode !== "KYBD") {
-                              userMutatedRef.current = true;
-                              const s = telemetry.bass_step;
-                              const prev = activePattern.bass_steps[s];
-                              const isAcc = accentPaintMode === "bass_accent";
-                              const isSld = accentPaintMode === "bass_slide";
-                              sendCommand({
-                                type: "set_bass_step",
-                                step: s,
-                                value: {
-                                  ...prev,
-                                  active: true,
-                                  tie: false,
-                                  note: 36,
-                                  accent: isAcc ? true : prev.accent,
-                                  slide: isSld ? true : prev.slide,
-                                  gate: isSld ? 0.95 : prev.gate || 0.55,
-                                },
-                              });
-                              sendCommand({
-                                type: "trigger_bass_note",
-                                note: 36,
-                                accent: isAcc,
-                                slide: isSld,
-                              });
-                              window.setTimeout(() => {
-                                sendCommand({ type: "release_bass_note" });
-                              }, 120);
-                            }
-                          }
+                        onPointerUp={(e) => endInstHold(e, handleSelectBass)}
+                        onPointerCancel={cancelInstHold}
+                        onClick={(e) => {
+                          if (e.detail === 0) handleSelectBass();
                         }}
                       >
                         <span className="t8-btn-led" />
@@ -2797,7 +3081,7 @@ export default function App() {
                       if (e.button !== 0) return;
                       // S5: STEP held + ACCENT toggles prob/vel (rhythm) or cycles note/accent/slide (bass)
                       if (heldStepRef.current !== null) {
-                        heldStepComboUsedRef.current = true;
+                        markHeldStepComboUsed();
                         accentComboUsedRef.current = true;
                         const sIdx = heldStepRef.current;
                         if (isBass) {
@@ -2819,7 +3103,7 @@ export default function App() {
                       }
                       // S5: Instrument held after sub-step edit + ACCENT switches to sub-step probability
                       if (heldInstRef.current !== null && subStepEditRef.current !== null) {
-                        heldInstComboUsedRef.current = true;
+                        markHeldInstComboUsed();
                         accentComboUsedRef.current = true;
                         const cur = subStepEditRef.current;
                         const nextState: SubStepEditState = { ...cur, probMode: !cur.probMode };
@@ -2929,7 +3213,7 @@ export default function App() {
                   } else if (deckMode === "KYBD") {
                     const midi =
                       kdef.semitone !== null ? Math.max(12, Math.min(96, baseMidi + kdef.semitone)) : null;
-                    const isPressed = midi !== null && pressedMidi === midi;
+                    const isPressed = midi !== null && pressedMidis.includes(midi);
                     if (isPressed || (localIdx === 15 && kybdSlide)) {
                       litClass = "is-orange is-pressed";
                     }
@@ -2998,6 +3282,11 @@ export default function App() {
                       </span>
                       <button
                         data-step-local={localIdx}
+                        style={
+                          deckMode === "KYBD"
+                            ? { touchAction: "none" }
+                            : undefined
+                        }
                         className={[
                           "t8-silicone-key",
                           litClass,
@@ -3011,18 +3300,18 @@ export default function App() {
                         )}
                         {...hwAttr("step_keys")}
                         onPointerDown={(e) => {
-                          if (e.button !== 0) return;
+                          if (e.pointerType === "mouse" && e.button !== 0) return;
                           handleStepKeyDown(localIdx, e.pointerId, e.shiftKey);
                         }}
                         onPointerUp={(e) => {
-                          if (e.button !== 0) return;
-                          handleStepKeyRelease(localIdx);
+                          if (e.pointerType === "mouse" && e.button !== 0) return;
+                          handleStepKeyRelease(localIdx, e.pointerId);
+                        }}
+                        onPointerCancel={(e) => {
+                          handleStepKeyCancel(localIdx, e.pointerId);
                         }}
                         onPointerLeave={() => {
-                          if (
-                            (deckMode === "KYBD" && pressedMidi !== null) ||
-                            (deckMode === "STEPLOOP" && heldLoopStep !== null)
-                          ) {
+                          if (deckMode === "STEPLOOP" && heldLoopStep !== null) {
                             handleStepKeyRelease(localIdx);
                           }
                         }}
@@ -3093,11 +3382,15 @@ export default function App() {
                 <span
                   className="t8-key-sublabel"
                   {...hwAttr("shift_fill")}
-                  style={{ color: telemetry.fill_active ? "#ff7b1c" : undefined, cursor: "pointer" }}
-                  onClick={() => {
+                  style={{
+                    color: telemetry.fill_active ? "#ff7b1c" : undefined,
+                    cursor: "pointer",
+                    touchAction: "none",
+                  }}
+                  {...createInstantPressProps<HTMLSpanElement>(() => {
                     sendCommand({ type: "trigger_fill" });
                     flashDisplay("FILL");
-                  }}
+                  })}
                 >
                   TRG
                 </span>

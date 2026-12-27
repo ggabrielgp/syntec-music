@@ -187,6 +187,7 @@ export const Knob: React.FC<KnobProps> = ({
   tutorialGoal = null,
 }) => {
   const dragRef = useRef<{
+    pointerId: number;
     x: number;
     y: number;
     startVal: number;
@@ -304,16 +305,34 @@ export const Knob: React.FC<KnobProps> = ({
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (dragRef.current !== null) return;
     e.preventDefault();
     e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragRef.current = { x: e.clientX, y: e.clientY, startVal: clamped, source: "knob" };
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore capture errors on synthetic pointer events.
+    }
+    dragRef.current = {
+      pointerId: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      startVal: clamped,
+      source: "knob",
+    };
     showVernier(e.currentTarget);
     onPreview?.(fmt(clamped));
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current || dragRef.current.source !== "knob") return;
+    if (
+      !dragRef.current ||
+      dragRef.current.source !== "knob" ||
+      e.pointerId !== dragRef.current.pointerId
+    ) {
+      return;
+    }
     const dx = e.clientX - dragRef.current.x;
     const dy = dragRef.current.y - e.clientY;
     // Slide right (+dx) or up (+dy) increases value; finer travel prevents overshooting.
@@ -325,8 +344,21 @@ export const Knob: React.FC<KnobProps> = ({
     onPreview?.(fmt(next));
   };
 
-  const onPointerUp = () => {
-    if (!dragRef.current || dragRef.current.source !== "knob") return;
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (
+      !dragRef.current ||
+      dragRef.current.source !== "knob" ||
+      e.pointerId !== dragRef.current.pointerId
+    ) {
+      return;
+    }
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore capture errors on synthetic pointer events.
+    }
     dragRef.current = null;
     onPreview?.(null);
     if (!vernierHoverRef.current) {
@@ -335,16 +367,34 @@ export const Knob: React.FC<KnobProps> = ({
   };
 
   const onVernierPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (dragRef.current !== null) return;
     e.preventDefault();
     e.stopPropagation();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore capture errors on synthetic pointer events.
+    }
     clearTimers();
-    dragRef.current = { x: e.clientX, y: e.clientY, startVal: clamped, source: "vernier" };
+    dragRef.current = {
+      pointerId: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      startVal: clamped,
+      source: "vernier",
+    };
     onPreview?.(fmt(clamped));
   };
 
   const onVernierPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragRef.current || dragRef.current.source !== "vernier") return;
+    if (
+      !dragRef.current ||
+      dragRef.current.source !== "vernier" ||
+      e.pointerId !== dragRef.current.pointerId
+    ) {
+      return;
+    }
     const deltaPx = isVerticalVernier
       ? dragRef.current.y - e.clientY
       : e.clientX - dragRef.current.x;
@@ -355,8 +405,21 @@ export const Knob: React.FC<KnobProps> = ({
     onPreview?.(fmt(next));
   };
 
-  const onVernierPointerUp = () => {
-    if (!dragRef.current || dragRef.current.source !== "vernier") return;
+  const onVernierPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (
+      !dragRef.current ||
+      dragRef.current.source !== "vernier" ||
+      e.pointerId !== dragRef.current.pointerId
+    ) {
+      return;
+    }
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore capture errors on synthetic pointer events.
+    }
     dragRef.current = null;
     onPreview?.(null);
     if (!vernierHoverRef.current) {
