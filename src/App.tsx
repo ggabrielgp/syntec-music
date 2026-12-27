@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, ty
 import { Disc3, Download, HelpCircle, RotateCcw, Save, Settings, SlidersHorizontal, Sparkles } from "lucide-react";
 import { Display7Seg } from "./components/Display7Seg";
 import { Knob } from "./components/Knob";
-import { MasterDjStagePanel } from "./components/MasterDjStagePanel";
+import { MasterDjStagePanel, STARTER_LOOP_PRESETS } from "./components/MasterDjStagePanel";
 import { DrawerTab, StudioMenuDrawer } from "./components/StudioMenuDrawer";
 import { useT8Engine } from "./hooks/useT8Engine";
 import { useViewportLayout } from "./hooks/useViewportLayout";
@@ -11,6 +11,9 @@ import { HowItWorksHud, HowItWorksPanel } from "./howItWorks/HowItWorksUI";
 import { useHowItWorks } from "./howItWorks/useHowItWorks";
 import { LiveHelperHud } from "./liveHelper/LiveHelperUI";
 import { useLiveHelper } from "./liveHelper/useLiveHelper";
+import { LivePerformanceActions } from "./livePerformance/types";
+import { useLiveShortcuts } from "./livePerformance/useLiveShortcuts";
+import { useWebMidi } from "./livePerformance/useWebMidi";
 import { useAppSettings } from "./settings/appSettings";
 import {
   bassStepNoteToEncoder,
@@ -156,6 +159,7 @@ export default function App() {
 
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [djStageOpen, setDjStageOpen] = useState<boolean>(false);
+  const [liveKeysEnabled, setLiveKeysEnabled] = useState<boolean>(true);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
   const [view3D, setView3D] = useState<boolean>(() => settings.defaultView3D);
   const [viewTilting, setViewTilting] = useState<boolean>(false);
@@ -718,7 +722,49 @@ export default function App() {
     sendCommand({ type: "release_bass_note" });
   };
 
+  const smartTriggerSlot = (slot: number) => {
+    const idx = Math.max(0, Math.min(STARTER_LOOP_PRESETS.length - 1, slot));
+    const loaded = Boolean(telemetry.loop_slot_loaded?.[idx]);
+    if (!loaded) {
+      loadBuiltinLoopSlot(idx, STARTER_LOOP_PRESETS[idx]);
+      triggerLoopSlot(idx);
+      return;
+    }
+    const playing = Boolean(telemetry.loop_slot_playing?.[idx]);
+    const queued = Boolean(telemetry.loop_slot_queued?.[idx]);
+    if (!playing && queued) {
+      stopLoopSlot(idx, true);
+    } else {
+      triggerLoopSlot(idx);
+    }
+  };
+
+  const livePerformanceActions: LivePerformanceActions = {
+    masterDj,
+    snapbackArmed: telemetry.snapback_armed,
+    controlAll,
+    looper,
+    loopSlotLoaded: telemetry.loop_slot_loaded ?? [false, false, false, false],
+    updateMasterDj,
+    setPunchInFx,
+    setCrossfader,
+    updateControlAll,
+    armDropSnapback,
+    cancelDropSnapback,
+    updateTransitionLooper,
+    toggleTransitionFreeze,
+    smartTriggerSlot,
+  };
+
+  useLiveShortcuts({
+    enabled: djStageOpen && liveKeysEnabled,
+    actions: livePerformanceActions,
+  });
+
+  const webMidi = useWebMidi({ actions: livePerformanceActions });
+
   useEffect(() => {
+    const liveShortcutsActive = djStageOpen && liveKeysEnabled;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) {
         return;
@@ -728,7 +774,7 @@ export default function App() {
         togglePlay();
         return;
       }
-      if (deckMode === "KYBD") {
+      if (deckMode === "KYBD" && !liveShortcutsActive) {
         const k = e.key.toLowerCase();
         if (k === "z") {
           setKybdOctave((o) => Math.max(0, o - 1));
@@ -744,7 +790,7 @@ export default function App() {
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (deckMode === "KYBD" && e.key.toLowerCase() in PC_KEY_TO_SEMITONE) {
+      if (deckMode === "KYBD" && !liveShortcutsActive && e.key.toLowerCase() in PC_KEY_TO_SEMITONE) {
         releaseKybdNote();
       }
     };
@@ -1987,6 +2033,10 @@ export default function App() {
           onTriggerLoopSlot={triggerLoopSlot}
           onStopLoopSlot={stopLoopSlot}
           onClearLoopSlot={clearLoopSlot}
+          onSmartTriggerSlot={smartTriggerSlot}
+          liveKeysEnabled={liveKeysEnabled}
+          onToggleLiveKeys={() => setLiveKeysEnabled((on) => !on)}
+          midi={webMidi}
           onClose={() => setDjStageOpen(false)}
         />
       )}

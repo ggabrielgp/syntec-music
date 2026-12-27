@@ -30,6 +30,7 @@ interface ModeMeta {
   xCenter: string;
   xRight: string;
   yAxis: string;
+  neutralX: number;
   neutralY: number;
   formatReadout: (x: number, y: number) => string;
 }
@@ -61,6 +62,7 @@ const MODE_META: Record<XyPadMode, ModeMeta> = {
     xCenter: "FILTER",
     xRight: "HPF",
     yAxis: "RESO",
+    neutralX: 0,
     neutralY: 0.25,
     formatReadout: (x, y) => `${formatFilterShort(x)} · RESO ${Math.round(y * 100)}%`,
   },
@@ -71,6 +73,7 @@ const MODE_META: Record<XyPadMode, ModeMeta> = {
     xCenter: "FILTER",
     xRight: "HPF",
     yAxis: "XFADE",
+    neutralX: 0,
     neutralY: 0,
     formatReadout: (x, y) => `${formatFilterShort(x)} · ${formatXfadeShort(y)}`,
   },
@@ -81,9 +84,13 @@ const MODE_META: Record<XyPadMode, ModeMeta> = {
     xCenter: "XFADE",
     xRight: "B",
     yAxis: "SEND",
-    neutralY: 0,
-    formatReadout: (x, y) =>
-      `${formatXfadeShort((x + 1) / 2)} · SEND ${Math.round(y * 100)}%`,
+    neutralX: -1,
+    neutralY: 0.5,
+    formatReadout: (x, y) => {
+      const sendPct = Math.round((y * 2 - 1) * 100);
+      const sign = sendPct > 0 ? "+" : "";
+      return `${formatXfadeShort((x + 1) / 2)} · SEND ${sign}${sendPct}%`;
+    },
   },
 };
 
@@ -271,7 +278,7 @@ export function XyPerformancePad({
     if (disabled) return;
     clearFadeTimer();
     setTrail([]);
-    onChange(0, meta.neutralY);
+    onChange(meta.neutralX, meta.neutralY);
   };
 
   const handleKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -296,14 +303,15 @@ export function XyPerformancePad({
         break;
       case "Home":
         e.preventDefault();
-        onChange(0, meta.neutralY);
+        onChange(meta.neutralX, meta.neutralY);
         break;
       default:
         break;
     }
   };
 
-  const isOffCenter = Math.abs(clampedX) > 0.02 || Math.abs(clampedY - meta.neutralY) > 0.02;
+  const isOffCenter =
+    Math.abs(clampedX - meta.neutralX) > 0.02 || Math.abs(clampedY - meta.neutralY) > 0.02;
   const readoutText = meta.formatReadout(clampedX, clampedY);
 
   return (

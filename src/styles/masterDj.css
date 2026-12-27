@@ -1283,3 +1283,729 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ================================================================
+   PHASE 4: PARTY VS PRO SWITCHER, MIDI LEARN DRAWER, PARTY VIEW
+   ================================================================ */
+
+.dj-stage-panel.is-party {
+  padding: 16px 18px 18px;
+  gap: 14px;
+}
+
+.dj-mode-switcher {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 10, 14, 0.85);
+  gap: 2px;
+}
+
+.dj-switch-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 4px 11px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.dj-switch-btn:hover {
+  color: #e2e8f0;
+}
+
+.dj-switch-btn.is-active {
+  background: linear-gradient(180deg, rgba(255, 122, 28, 0.92), rgba(224, 83, 0, 0.95));
+  color: #1c0c02;
+  box-shadow: 0 0 12px rgba(255, 122, 28, 0.42);
+}
+
+.dj-keys-btn.is-active {
+  border-color: rgba(56, 232, 255, 0.72);
+  background: rgba(56, 232, 255, 0.16);
+  color: #bff6ff;
+  box-shadow: 0 0 10px rgba(56, 232, 255, 0.22);
+}
+
+.dj-midi-btn {
+  position: relative;
+}
+
+.dj-midi-btn.is-open {
+  border-color: rgba(251, 191, 36, 0.75);
+  background: rgba(251, 191, 36, 0.16);
+  color: #fef08a;
+}
+
+.dj-midi-btn.is-connected:not(.is-open) {
+  border-color: rgba(52, 211, 153, 0.65);
+  background: rgba(16, 185, 129, 0.14);
+  color: #a7f3d0;
+}
+
+.dj-midi-btn.is-muted {
+  color: #94a3b8;
+}
+
+.dj-midi-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(148, 163, 184, 0.35);
+  transition: background 90ms ease, box-shadow 90ms ease;
+}
+
+.dj-midi-led.is-ready {
+  background: #34d399;
+  box-shadow: 0 0 6px rgba(52, 211, 153, 0.7);
+}
+
+.dj-midi-led.is-pulse {
+  background: #fde047;
+  box-shadow: 0 0 10px rgba(253, 224, 71, 0.95);
+}
+
+/* Collapsible MIDI Learn Drawer */
+.dj-midi-drawer {
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  background: rgba(9, 11, 15, 0.92);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dj-midi-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dj-midi-status-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dj-midi-status-pill {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+}
+
+.dj-midi-status-pill.is-connected {
+  border-color: rgba(52, 211, 153, 0.75);
+  background: rgba(16, 185, 129, 0.2);
+  color: #a7f3d0;
+}
+
+.dj-midi-status-pill.is-denied,
+.dj-midi-status-pill.is-error {
+  border-color: rgba(248, 113, 113, 0.7);
+  background: rgba(239, 68, 68, 0.18);
+  color: #fecaca;
+}
+
+.dj-midi-status-text {
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.dj-midi-devices {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #6ee7b7;
+}
+
+.dj-midi-drawer-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dj-midi-last-msg {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: #94a3b8;
+  transition: color 90ms ease, border-color 90ms ease, background 90ms ease;
+}
+
+.dj-midi-last-msg.is-pulse {
+  border-color: rgba(253, 224, 71, 0.75);
+  background: rgba(253, 224, 71, 0.14);
+  color: #fef08a;
+}
+
+.dj-midi-connect-btn {
+  border-color: rgba(52, 211, 153, 0.65);
+  background: rgba(16, 185, 129, 0.18);
+  color: #a7f3d0;
+}
+
+.dj-midi-connect-btn:hover:not(:disabled) {
+  background: rgba(16, 185, 129, 0.28);
+  border-color: rgba(52, 211, 153, 0.9);
+}
+
+.dj-midi-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 12px;
+}
+
+.dj-midi-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 68px 66px 26px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.dj-midi-row.is-learning {
+  border-color: rgba(251, 191, 36, 0.75);
+  background: rgba(251, 191, 36, 0.12);
+}
+
+.dj-midi-target-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dj-midi-binding-badge {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  text-align: center;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: #64748b;
+}
+
+.dj-midi-binding-badge.is-bound {
+  border-color: rgba(56, 232, 255, 0.45);
+  background: rgba(56, 232, 255, 0.12);
+  color: #a5f3fc;
+}
+
+.dj-midi-learn-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cbd5e1;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 4px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.dj-midi-learn-btn:hover {
+  border-color: rgba(251, 191, 36, 0.6);
+  color: #fef08a;
+}
+
+.dj-midi-learn-btn.is-learning {
+  border-color: #fde047;
+  background: rgba(245, 158, 11, 0.9);
+  color: #1c1002;
+  animation: djPulse 0.75s ease-in-out infinite;
+}
+
+.dj-midi-clear-btn {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: #fca5a5;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1;
+  width: 24px;
+  height: 22px;
+  border-radius: 5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dj-midi-clear-btn:hover:not(:disabled) {
+  border-color: rgba(248, 113, 113, 0.65);
+  background: rgba(239, 68, 68, 0.2);
+}
+
+.dj-midi-clear-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+/* ================================================================
+   PARTY VIEW — 5 CLUB-BOOTH ZONES
+   ================================================================ */
+
+.dj-phrase-row.is-party {
+  grid-template-columns: minmax(0, 1fr) 180px;
+}
+
+.dj-phrase-row.is-party .dj-beat-cell {
+  height: 16px;
+}
+
+.dj-phrase-row.is-party .dj-meter-row {
+  grid-template-columns: 16px minmax(0, 1fr) 32px;
+}
+
+.dj-phrase-row.is-party .dj-meter-track {
+  height: 7px;
+}
+
+.dj-party-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.dj-party-main-grid {
+  display: grid;
+  grid-template-columns: minmax(300px, 1.12fr) minmax(300px, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.dj-party-xy-card {
+  padding: 14px 16px 16px;
+  gap: 10px;
+  justify-content: space-between;
+}
+
+.dj-party-xy-card .dj-xy-pad {
+  flex: 1;
+}
+
+.dj-party-right-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.dj-party-mood-card,
+.dj-party-actions-card {
+  padding: 14px 16px;
+  gap: 12px;
+}
+
+.dj-party-actions-card {
+  flex: 1;
+}
+
+.dj-party-mood-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.dj-party-mood-btn {
+  appearance: none;
+  min-height: 44px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.045);
+  color: #e2e8f0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.dj-party-mood-btn:hover {
+  border-color: rgba(56, 232, 255, 0.5);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.dj-party-mood-btn.is-active {
+  border-color: rgba(56, 232, 255, 0.88);
+  background: rgba(56, 232, 255, 0.2);
+  color: #c7f8ff;
+  box-shadow: 0 0 14px rgba(56, 232, 255, 0.26);
+}
+
+.dj-party-xfade-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+.dj-party-crossfader {
+  height: 16px;
+}
+
+.dj-party-crossfader::-webkit-slider-thumb {
+  width: 28px;
+  height: 26px;
+}
+
+.dj-party-crossfader::-moz-range-thumb {
+  width: 28px;
+  height: 26px;
+}
+
+.dj-party-kill-pill {
+  appearance: none;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 37, 68, 0.48);
+  background: rgba(255, 37, 68, 0.1);
+  color: #fda4af;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease, box-shadow 110ms ease;
+}
+
+.dj-party-kill-pill:hover {
+  background: rgba(255, 37, 68, 0.2);
+}
+
+.dj-party-kill-pill.is-active {
+  background: var(--tr-red);
+  border-color: #ffb3be;
+  color: #fff;
+  box-shadow: 0 0 18px rgba(255, 37, 68, 0.65);
+}
+
+/* Keycap hints */
+.dj-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(0, 0, 0, 0.45);
+  color: rgba(241, 245, 249, 0.78);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1;
+  pointer-events: none;
+}
+
+/* 2x2 Big Action Pads */
+.dj-party-action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  flex: 1;
+}
+
+.dj-party-pad {
+  appearance: none;
+  position: relative;
+  touch-action: none;
+  min-height: 76px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(180deg, rgba(44, 49, 59, 0.92), rgba(22, 25, 31, 0.96));
+  color: #f8fafc;
+  font-family: var(--font-mono);
+  padding: 10px 12px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  overflow: hidden;
+  transition: transform 60ms ease, background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+
+.dj-party-pad .dj-keycap {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+}
+
+.dj-party-pad:hover {
+  border-color: rgba(255, 145, 70, 0.55);
+}
+
+.dj-party-pad-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+}
+
+.dj-party-pad-sub {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: rgba(226, 232, 240, 0.58);
+}
+
+.dj-party-pad.is-punch-active {
+  transform: translateY(1px);
+  background: linear-gradient(180deg, #ff8a2e, #e05300);
+  border-color: #ffe0c2;
+  color: #1c0c02;
+  box-shadow:
+    0 0 22px rgba(255, 122, 28, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.dj-party-pad.is-punch-active .dj-party-pad-sub {
+  color: rgba(28, 12, 2, 0.72);
+}
+
+.dj-party-pad.is-freeze {
+  border-color: rgba(96, 165, 250, 0.35);
+  background: linear-gradient(180deg, rgba(24, 38, 62, 0.85), rgba(14, 21, 34, 0.96));
+}
+
+.dj-party-pad.is-freeze:hover {
+  border-color: rgba(96, 165, 250, 0.78);
+}
+
+.dj-party-pad.is-freeze-active {
+  border-color: #dbeafe;
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.92), rgba(37, 99, 235, 0.95));
+  color: #eff6ff;
+  box-shadow: 0 0 22px rgba(59, 130, 246, 0.6);
+}
+
+.dj-slot-phase-fill.is-freeze {
+  background: linear-gradient(90deg, #93c5fd, #38bdf8);
+}
+
+.dj-party-drop-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.dj-party-pad.is-hero-drop {
+  border-color: rgba(251, 191, 36, 0.55);
+  background: linear-gradient(180deg, rgba(64, 42, 10, 0.88), rgba(34, 22, 6, 0.96));
+  color: #fef08a;
+}
+
+.dj-party-pad.is-hero-drop:hover {
+  border-color: rgba(251, 191, 36, 0.9);
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.25);
+}
+
+.dj-party-pad.is-hero-drop.is-armed {
+  border-color: #fef9c3;
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.96), rgba(217, 119, 6, 0.96));
+  color: #1c1002;
+  box-shadow: 0 0 24px rgba(251, 191, 36, 0.72);
+  animation: djPulse 0.78s ease-in-out infinite;
+}
+
+.dj-party-pad.is-hero-drop.is-armed .dj-party-pad-sub {
+  color: rgba(28, 16, 2, 0.76);
+}
+
+.dj-party-now-btn {
+  appearance: none;
+  min-width: 48px;
+  min-height: 76px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 122, 28, 0.45);
+  background: rgba(255, 122, 28, 0.14);
+  color: #ffd7b3;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease, box-shadow 110ms ease;
+}
+
+.dj-party-now-btn:hover {
+  background: rgba(255, 122, 28, 0.28);
+  border-color: rgba(255, 122, 28, 0.85);
+}
+
+/* Zone 5: 4 Minimalist Layer / Stem Pads */
+.dj-party-stems-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.dj-party-stem-pad {
+  appearance: none;
+  position: relative;
+  min-height: 76px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(180deg, rgba(28, 32, 40, 0.92), rgba(14, 17, 22, 0.96));
+  color: #e2e8f0;
+  font-family: var(--font-mono);
+  padding: 12px 14px 16px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  overflow: hidden;
+  text-align: left;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 60ms ease;
+}
+
+.dj-party-stem-pad:hover {
+  border-color: rgba(56, 232, 255, 0.55);
+}
+
+.dj-party-stem-pad.is-ready {
+  border-color: rgba(56, 232, 255, 0.42);
+  background: linear-gradient(180deg, rgba(16, 44, 56, 0.72), rgba(12, 22, 30, 0.94));
+}
+
+.dj-party-stem-pad.is-playing {
+  border-color: #6ee7b7;
+  background: linear-gradient(180deg, rgba(16, 185, 129, 0.36), rgba(6, 78, 92, 0.62));
+  color: #ecfdf5;
+  box-shadow:
+    0 0 20px rgba(34, 211, 238, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.dj-party-stem-pad.is-queued {
+  border-color: #fde047;
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.45), rgba(146, 64, 14, 0.65));
+  color: #fef9c3;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.4);
+  animation: djPulse 0.8s ease-in-out infinite;
+}
+
+.dj-party-stem-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dj-party-stem-name {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.dj-party-stem-label {
+  font-size: 10px;
+  color: rgba(226, 232, 240, 0.68);
+  padding-right: 26px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.dj-stem-keycap {
+  position: absolute;
+  right: 10px;
+  bottom: 11px;
+}
+
+@media (max-width: 960px) {
+  .dj-phrase-row.is-party {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dj-party-main-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dj-party-stems-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dj-midi-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .dj-stage-panel.is-party {
+    padding: 12px;
+  }
+  .dj-party-xfade-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dj-party-kill-pill {
+    justify-content: center;
+  }
+  .dj-party-stems-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dj-stage-badge.is-armed,
+  .dj-snap-btn.is-quantized.is-armed,
+  .dj-slot-status.is-queued,
+  .dj-slot-pad.is-queued,
+  .dj-party-pad.is-hero-drop.is-armed,
+  .dj-party-stem-pad.is-queued,
+  .dj-midi-learn-btn.is-learning {
+    animation: none;
+  }
+}
