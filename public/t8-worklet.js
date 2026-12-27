@@ -57,6 +57,25 @@ class SyntecT8Processor extends AudioWorkletProcessor {
         } catch (err) {
           this.port.postMessage({ type: "error", message: String(err) });
         }
+      } else if (msg.type === "get_slot_waveform") {
+        const slot = Number.isFinite(msg.slot) ? msg.slot : 0;
+        const bins = Number.isFinite(msg.bins) ? msg.bins : 64;
+        try {
+          const peaksJson = this.engine.get_slot_waveform_json(slot, bins);
+          this.port.postMessage({
+            type: "slot_waveform",
+            slot,
+            requestId: msg.requestId,
+            peaksJson,
+          });
+        } catch {
+          this.port.postMessage({
+            type: "slot_waveform",
+            slot,
+            requestId: msg.requestId,
+            peaksJson: "[]",
+          });
+        }
       } else if (msg.type === "export_wav") {
         try {
           const wavBytes = this.engine.export_wav_bytes(msg.bars || 4);

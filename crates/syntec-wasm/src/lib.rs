@@ -51,6 +51,11 @@ impl WasmT8Engine {
             .map_err(|e| JsValue::from_str(&format!("Failed to serialize telemetry: {e}")))
     }
 
+    pub fn get_slot_waveform_json(&self, slot: usize, bins: usize) -> String {
+        let peaks = self.engine.slot_waveform_peaks(slot, bins);
+        serde_json::to_string(&peaks).unwrap_or_else(|_| "[]".to_string())
+    }
+
     /// Renders one AudioWorklet stereo quantum (typically 128 samples) with zero allocations.
     pub fn process_block(&mut self, out_left: &mut [f32], out_right: &mut [f32]) {
         let frames = out_left.len().min(out_right.len());
@@ -140,5 +145,52 @@ mod tests {
         let mut right = [0.0_f32; 128];
         engine.process_block(&mut left, &mut right);
         assert!(left.iter().chain(right.iter()).all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn wasm_engine_exposes_slot_waveform_json_and_handles_phase5_commands() {
+        let mut engine = WasmT8Engine::new(48_000.0);
+        assert_eq!(engine.get_slot_waveform_json(0, 16), "[]");
+
+        let samples: Vec<f32> = (0..128)
+            .map(|i| (i as f32 * 0.25).sin() * 0.8)
+            .collect();
+        let load_cmd = serde_json::json!({
+            "type": "load_loop_slot",
+            "slot": 0,
+            "samples_l": samples,
+            "samples_r": samples,
+            "params": {
+                "level": 0.9,
+                "pan": 0.0,
+                "one_shot": false,
+                "sidechain": 0.0,
+                "muted": false,
+                "quantized_launch": false
+            }
+        });
+        engine
+            .apply_command_json(&load_cmd.to_string())
+            .expect("legacy load_loop_slot JSON must work");
+
+        let peaks: Vec<f32> =
+            serde_json::from_str(&engine.get_slot_waveform_json(0, 16)).expect("parse peaks");
+        assert_eq!(peaks.len(), 16);
+        assert!(peaks.iter().any(|&p| p > 0.5));
+
+        for cmd in [
+            r#"{"type":"trigger_slot_pitch_note","slot":0,"semitones":7.0}"#,
+            r#"{"type":"release_slot_pitch_note","slot":0}"#,
+            r#"{"type":"arm_slot_resample","slot":1,"bars":1}"#,
+            r#"{"type":"cancel_slot_resample"}"#,
+        ] {
+            engine.apply_command_json(cmd).expect("phase5 wasm command");
+        }
+
+        let tel: serde_json::Value =
+            serde_json::from_str(&engine.get_telemetry_json().unwrap()).unwrap();
+        assert!(tel.get("resample_slot").is_some());
+        assert!(tel.get("resample_recording").is_some());
+        assert!(tel.get("resample_progress").is_some());
     }
 }

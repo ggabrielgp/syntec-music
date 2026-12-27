@@ -204,6 +204,15 @@ pub struct SynthEngine {
     // Engine-level Phase 3 state (Harmonic Scale Lock + 4-slot Loop/Stem Deck)
     scale_lock: ScaleLockParams,
     loop_deck: LoopDeck,
+    // Engine-level Phase 5 state (Pre-allocated 6.0s stereo internal Resampler)
+    resample_buf_l: Vec<f32>,
+    resample_buf_r: Vec<f32>,
+    resample_slot: Option<usize>,
+    resample_bars: u8,
+    resample_armed: bool,
+    resample_recording: bool,
+    resample_write: usize,
+    resample_target_len: usize,
     // Telemetry
     peak_l: f32,
     peak_r: f32,
@@ -216,6 +225,7 @@ pub struct SynthEngine {
 impl SynthEngine {
     pub fn new(sample_rate: f32) -> Self {
         let sr = sample_rate.max(8_000.0);
+        let resample_cap = (sr * 6.0).ceil() as usize;
         Self {
             sample_rate: sr,
             playing: false,
@@ -251,6 +261,14 @@ impl SynthEngine {
             performance: PerformanceProcessor::new(sr),
             scale_lock: ScaleLockParams::default(),
             loop_deck: LoopDeck::new(),
+            resample_buf_l: vec![0.0_f32; resample_cap],
+            resample_buf_r: vec![0.0_f32; resample_cap],
+            resample_slot: None,
+            resample_bars: 1,
+            resample_armed: false,
+            resample_recording: false,
+            resample_write: 0,
+            resample_target_len: 0,
             peak_l: 0.0,
             peak_r: 0.0,
             sidechain_gain: 1.0,
@@ -298,6 +316,10 @@ impl SynthEngine {
 
     pub fn loop_deck(&self) -> &LoopDeck {
         &self.loop_deck
+    }
+
+    pub fn slot_waveform_peaks(&self, slot: usize, bins: usize) -> Vec<f32> {
+        self.loop_deck.slot_waveform_peaks(slot, bins)
     }
 
     fn execute_drop_snapback(&mut self, release_fx: ReleaseFx) {
@@ -708,6 +730,41 @@ impl SynthEngine {
             EngineCommand::ClearLoopSlot { slot } => {
                 self.loop_deck.clear_slot(slot);
             }
+            EngineCommand::TriggerSlotPitchNote { slot, semitones } => {
+                self.loop_deck.trigger_pitch_note(slot, semitones);
+            }
+            EngineCommand::ReleaseSlotPitchNote { slot } => {
+                self.loop_deck.release_pitch_note(slot);
+            }
+            EngineCommand::ArmSlotResample { slot, bars } => {
+                if slot >= NUM_LOOP_SLOTS {
+                    return;
+                }
+                let clamped_bars = bars.clamp(1, 2);
+                let bpm = self.rhythm_pattern().bpm.clamp(40.0, 300.0);
+                let target_len = ((60.0 / bpm) * 4.0 * clamped_bars as f32 * self.sample_rate)
+                    .round()
+                    .clamp(64.0, self.resample_buf_l.len().max(64) as f32)
+                    as usize;
+                self.resample_slot = Some(slot);
+                self.resample_bars = clamped_bars;
+                self.resample_target_len = target_len;
+                self.resample_write = 0;
+                if self.playing {
+                    self.resample_armed = true;
+                    self.resample_recording = false;
+                } else {
+                    self.resample_armed = false;
+                    self.resample_recording = true;
+                }
+            }
+            EngineCommand::CancelSlotResample => {
+                self.resample_slot = None;
+                self.resample_armed = false;
+                self.resample_recording = false;
+                self.resample_write = 0;
+                self.resample_target_len = 0;
+            }
         }
     }
 
@@ -777,6 +834,11 @@ impl SynthEngine {
             }
             if events.bar_wrapped {
                 self.loop_deck.on_bar_wrapped();
+                if self.resample_armed {
+                    self.resample_armed = false;
+                    self.resample_recording = true;
+                    self.resample_write = 0;
+                }
                 if self.snapback_armed {
                     let rel = self.snapback_release_fx;
                     self.execute_drop_snapback(rel);
@@ -868,6 +930,36 @@ impl SynthEngine {
 
         let l = fx_out.left;
         let r = fx_out.right;
+        if self.resample_recording {
+            if self.resample_write < self.resample_buf_l.len() {
+                self.resample_buf_l[self.resample_write] = l;
+                self.resample_buf_r[self.resample_write] = r;
+                self.resample_write += 1;
+            }
+            if self.resample_write >= self.resample_target_len {
+                if let Some(slot) = self.resample_slot.take() {
+                    let len = self.resample_write.min(self.resample_buf_l.len());
+                    self.loop_deck.load_slot(
+                        slot,
+                        self.resample_buf_l[..len].to_vec(),
+                        self.resample_buf_r[..len].to_vec(),
+                        LoopSlotParams {
+                            level: 0.85,
+                            pan: 0.0,
+                            one_shot: false,
+                            sidechain: 0.35,
+                            muted: false,
+                            quantized_launch: true,
+                            ..LoopSlotParams::default()
+                        },
+                    );
+                }
+                self.resample_recording = false;
+                self.resample_armed = false;
+                self.resample_write = 0;
+                self.resample_target_len = 0;
+            }
+        }
         self.sidechain_gain = fx_out.sidechain_gain;
         self.peak_l = (self.peak_l * 0.9995).max(l.abs());
         self.peak_r = (self.peak_r * 0.9995).max(r.abs());
@@ -913,6 +1005,13 @@ impl SynthEngine {
             loop_slot_playing: self.loop_deck.playing_flags(),
             loop_slot_queued: self.loop_deck.queued_flags(),
             loop_slot_phase: self.loop_deck.phases(),
+            resample_slot: self.resample_slot.map(|s| s as u8),
+            resample_recording: self.resample_recording,
+            resample_progress: if self.resample_recording && self.resample_target_len > 0 {
+                (self.resample_write as f32 / self.resample_target_len as f32).clamp(0.0, 1.0)
+            } else {
+                0.0
+            },
         }
     }
 }
@@ -2360,6 +2459,7 @@ mod tests {
                 sidechain: 0.9,
                 muted: false,
                 quantized_launch: true,
+                ..LoopSlotParams::default()
             },
         });
         assert!(engine.telemetry().loop_slot_loaded[0]);
@@ -2460,6 +2560,7 @@ mod tests {
                     sidechain: 0.6,
                     muted: false,
                     quantized_launch: true,
+                    ..LoopSlotParams::default()
                 },
             },
             EngineCommand::LoadBuiltinLoopSlot {
@@ -2475,6 +2576,7 @@ mod tests {
                     sidechain: 0.4,
                     muted: true,
                     quantized_launch: false,
+                    ..LoopSlotParams::default()
                 },
             },
             EngineCommand::TriggerLoopSlot { slot: 2 },
@@ -2492,5 +2594,199 @@ mod tests {
             let json2 = serde_json::to_string(&parsed).expect("re-serialize phase3 cmd");
             assert_eq!(json, json2);
         }
+    }
+
+    #[test]
+    fn phase5_engine_commands_and_legacy_loop_slot_params_serde_roundtrip() {
+        let cmds = vec![
+            EngineCommand::TriggerSlotPitchNote {
+                slot: 0,
+                semitones: 7.0,
+            },
+            EngineCommand::ReleaseSlotPitchNote { slot: 0 },
+            EngineCommand::ArmSlotResample { slot: 2, bars: 1 },
+            EngineCommand::CancelSlotResample,
+        ];
+        for cmd in cmds {
+            let json = serde_json::to_string(&cmd).expect("serialize phase5 cmd");
+            let parsed: EngineCommand =
+                serde_json::from_str(&json).expect("deserialize phase5 cmd");
+            assert_eq!(json, serde_json::to_string(&parsed).unwrap());
+        }
+
+        // Backward-compatible legacy LoopSlotParams JSON missing all 5 Phase 5 fields
+        let legacy_params = r#"{
+            "level": 0.72,
+            "pan": -0.2,
+            "one_shot": true,
+            "sidechain": 0.4,
+            "muted": false,
+            "quantized_launch": false
+        }"#;
+        let parsed: LoopSlotParams =
+            serde_json::from_str(legacy_params).expect("legacy LoopSlotParams must deserialize");
+        assert!((parsed.level - 0.72).abs() < 1e-6);
+        assert_eq!(parsed.pitch_semitones, 0.0);
+        assert_eq!(parsed.pitch_mode, SamplePitchMode::Varispeed);
+        assert_eq!(parsed.start_norm, 0.0);
+        assert_eq!(parsed.end_norm, 1.0);
+        assert!(!parsed.reverse);
+
+        // Verify clamping bounds
+        let clamped = LoopSlotParams {
+            pitch_semitones: 99.0,
+            start_norm: 0.99,
+            end_norm: 0.5,
+            ..LoopSlotParams::default()
+        }
+        .clamped();
+        assert_eq!(clamped.pitch_semitones, 12.0);
+        assert_eq!(clamped.start_norm, 0.95);
+        assert!((clamped.end_norm - 0.97).abs() < 1e-5);
+
+        // Backward-compatible TelemetrySnapshot missing Phase 5 resample fields
+        let legacy_snap = r#"{
+            "playing": false,
+            "current_step": 0,
+            "bass_step": 0,
+            "active_pattern": 0,
+            "bpm": 120.0,
+            "peak_left": 0.0,
+            "peak_right": 0.0,
+            "sidechain_gain": 1.0,
+            "fill_active": false,
+            "chain_pos": null,
+            "mix_in_loaded": false,
+            "mix_in_playing": false
+        }"#;
+        let snap: TelemetrySnapshot =
+            serde_json::from_str(legacy_snap).expect("legacy TelemetrySnapshot must deserialize");
+        assert_eq!(snap.resample_slot, None);
+        assert!(!snap.resample_recording);
+        assert_eq!(snap.resample_progress, 0.0);
+    }
+
+    #[test]
+    fn resampler_waits_for_bar_wrap_captures_one_bar_and_cancels_cleanly() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        // Cancel flow
+        engine.apply_command(EngineCommand::ArmSlotResample { slot: 2, bars: 1 });
+        assert_eq!(engine.telemetry().resample_slot, Some(2));
+        assert!(!engine.telemetry().resample_recording);
+        assert_eq!(engine.telemetry().resample_progress, 0.0);
+        engine.apply_command(EngineCommand::CancelSlotResample);
+        assert_eq!(engine.telemetry().resample_slot, None);
+        assert!(!engine.telemetry().resample_recording);
+        for _ in 0..96_010 {
+            engine.process_frame();
+        }
+        assert!(!engine.telemetry().loop_slot_loaded[2]);
+
+        // Quantized capture flow (1 bar = 96,000 samples @ 120 BPM / 48 kHz)
+        engine.apply_command(EngineCommand::ArmSlotResample { slot: 1, bars: 1 });
+        assert_eq!(engine.telemetry().resample_slot, Some(1));
+        assert!(!engine.telemetry().resample_recording);
+
+        // Advance to 1 sample before bar 2 wrap (we are at sample 10 of bar 2)
+        for _ in 0..95_989 {
+            engine.process_frame();
+        }
+        assert!(!engine.telemetry().resample_recording);
+        assert!(!engine.telemetry().loop_slot_loaded[1]);
+
+        // Exact bar wrap begins recording
+        engine.process_frame();
+        assert!(engine.telemetry().resample_recording);
+        assert_eq!(engine.telemetry().resample_slot, Some(1));
+
+        // Halfway progress
+        for _ in 0..48_000 {
+            engine.process_frame();
+        }
+        let mid_prog = engine.telemetry().resample_progress;
+        assert!(
+            (mid_prog - 0.5).abs() < 0.02,
+            "expected resample_progress ~0.5, got {mid_prog}"
+        );
+
+        // Finish capture -> auto-loads into slot 1
+        for _ in 0..48_000 {
+            engine.process_frame();
+        }
+        assert_eq!(engine.telemetry().resample_slot, None);
+        assert!(!engine.telemetry().resample_recording);
+        assert_eq!(engine.telemetry().resample_progress, 0.0);
+        assert!(engine.telemetry().loop_slot_loaded[1]);
+        let peaks = engine.slot_waveform_peaks(1, 64);
+        assert_eq!(peaks.len(), 64);
+        assert!(peaks.iter().any(|&p| p > 0.1), "captured waveform must be non-silent");
+    }
+
+    #[test]
+    fn resampler_starts_immediately_when_stopped() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::LoadMixIn {
+            samples_l: vec![0.4; 10_000],
+            samples_r: vec![0.4; 10_000],
+            looping: true,
+        });
+        engine.apply_command(EngineCommand::ArmSlotResample { slot: 3, bars: 1 });
+        assert_eq!(engine.telemetry().resample_slot, Some(3));
+        assert!(engine.telemetry().resample_recording);
+        for _ in 0..96_000 {
+            engine.process_frame();
+        }
+        assert_eq!(engine.telemetry().resample_slot, None);
+        assert!(!engine.telemetry().resample_recording);
+        assert!(engine.telemetry().loop_slot_loaded[3]);
+        assert!(engine.slot_waveform_peaks(3, 32).iter().any(|&p| p > 0.5));
+    }
+
+    #[test]
+    fn phase5_neutral_engine_telemetry_is_idle_and_pitch_play_commands_work() {
+        let mut engine = SynthEngine::new(48_000.0);
+        let snap = engine.telemetry();
+        assert_eq!(snap.resample_slot, None);
+        assert!(!snap.resample_recording);
+        assert_eq!(snap.resample_progress, 0.0);
+
+        let sine: Vec<f32> = (0..24_000)
+            .map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / 48_000.0).sin() * 0.6)
+            .collect();
+        engine.apply_command(EngineCommand::LoadLoopSlot {
+            slot: 0,
+            samples_l: sine.clone(),
+            samples_r: sine,
+            params: LoopSlotParams {
+                sidechain: 0.0,
+                level: 0.9,
+                ..LoopSlotParams::default()
+            },
+        });
+        engine.apply_command(EngineCommand::TriggerSlotPitchNote {
+            slot: 0,
+            semitones: 5.0,
+        });
+        let mut peak = 0.0_f32;
+        for _ in 0..2_000 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+            peak = peak.max(l.abs()).max(r.abs());
+        }
+        assert!(peak > 0.1, "engine Pitch Play must emit audio, peak={peak}");
+        engine.apply_command(EngineCommand::ReleaseSlotPitchNote { slot: 0 });
+        for _ in 0..1_000 {
+            engine.process_frame();
+        }
+        let (tail_l, tail_r) = engine.process_frame();
+        assert!(
+            tail_l.abs() < 1e-4 && tail_r.abs() < 1e-4,
+            "Pitch Play tail must reach silence after release ({tail_l}, {tail_r})"
+        );
     }
 }

@@ -41,6 +41,9 @@ pub struct AtomicTelemetry {
     loop_slot_playing_mask: AtomicU8,
     loop_slot_queued_mask: AtomicU8,
     loop_slot_phase_bits: [AtomicU32; NUM_LOOP_SLOTS],
+    resample_slot_plus_one: AtomicU8,
+    resample_recording: AtomicBool,
+    resample_progress_bits: AtomicU32,
 }
 
 fn pack_bool4(flags: [bool; NUM_LOOP_SLOTS]) -> u8 {
@@ -115,11 +118,20 @@ impl AtomicTelemetry {
         for (i, phase) in snap.loop_slot_phase.iter().enumerate() {
             self.loop_slot_phase_bits[i].store(phase.to_bits(), Ordering::Relaxed);
         }
+        self.resample_slot_plus_one.store(
+            snap.resample_slot.map(|s| s.saturating_add(1)).unwrap_or(0),
+            Ordering::Relaxed,
+        );
+        self.resample_recording
+            .store(snap.resample_recording, Ordering::Relaxed);
+        self.resample_progress_bits
+            .store(snap.resample_progress.to_bits(), Ordering::Relaxed);
     }
 
     pub fn load(&self) -> TelemetrySnapshot {
         let cp = self.chain_pos_plus_one.load(Ordering::Relaxed);
         let phrase = self.phrase_step.load(Ordering::Relaxed);
+        let rs = self.resample_slot_plus_one.load(Ordering::Relaxed);
         TelemetrySnapshot {
             playing: self.playing.load(Ordering::Relaxed),
             current_step: self.current_step.load(Ordering::Relaxed),
@@ -153,6 +165,9 @@ impl AtomicTelemetry {
             loop_slot_phase: std::array::from_fn(|i| {
                 f32::from_bits(self.loop_slot_phase_bits[i].load(Ordering::Relaxed))
             }),
+            resample_slot: if rs == 0 { None } else { Some(rs - 1) },
+            resample_recording: self.resample_recording.load(Ordering::Relaxed),
+            resample_progress: f32::from_bits(self.resample_progress_bits.load(Ordering::Relaxed)),
         }
     }
 }

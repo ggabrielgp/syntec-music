@@ -153,7 +153,11 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         | EngineCommand::SetLoopSlotParams { .. }
         | EngineCommand::TriggerLoopSlot { .. }
         | EngineCommand::StopLoopSlot { .. }
-        | EngineCommand::ClearLoopSlot { .. } => {}
+        | EngineCommand::ClearLoopSlot { .. }
+        | EngineCommand::TriggerSlotPitchNote { .. }
+        | EngineCommand::ReleaseSlotPitchNote { .. }
+        | EngineCommand::ArmSlotResample { .. }
+        | EngineCommand::CancelSlotResample => {}
     }
 }
 

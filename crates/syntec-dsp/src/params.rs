@@ -1350,6 +1350,15 @@ fn default_loop_slot_level() -> f32 {
     0.85
 }
 
+/// Pitch-shifting playback mode for Loop / Sampler slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SamplePitchMode {
+    #[default]
+    Varispeed,
+    TimeStretch,
+}
+
 /// Per-slot parameters for the 4-slot quantized Loop / Stem Deck.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct LoopSlotParams {
@@ -1365,6 +1374,16 @@ pub struct LoopSlotParams {
     pub muted: bool,
     #[serde(default = "default_true")]
     pub quantized_launch: bool,
+    #[serde(default)]
+    pub pitch_semitones: f32,
+    #[serde(default)]
+    pub pitch_mode: SamplePitchMode,
+    #[serde(default)]
+    pub start_norm: f32,
+    #[serde(default = "default_one")]
+    pub end_norm: f32,
+    #[serde(default)]
+    pub reverse: bool,
 }
 
 impl Default for LoopSlotParams {
@@ -1376,12 +1395,19 @@ impl Default for LoopSlotParams {
             sidechain: default_half(),
             muted: false,
             quantized_launch: true,
+            pitch_semitones: 0.0,
+            pitch_mode: SamplePitchMode::Varispeed,
+            start_norm: 0.0,
+            end_norm: default_one(),
+            reverse: false,
         }
     }
 }
 
 impl LoopSlotParams {
     pub fn clamped(self) -> Self {
+        let start_norm = self.start_norm.clamp(0.0, 0.95);
+        let end_norm = self.end_norm.clamp(start_norm + 0.02, 1.0);
         Self {
             level: self.level.clamp(0.0, 1.5),
             pan: self.pan.clamp(-1.0, 1.0),
@@ -1389,6 +1415,11 @@ impl LoopSlotParams {
             sidechain: self.sidechain.clamp(0.0, 1.0),
             muted: self.muted,
             quantized_launch: self.quantized_launch,
+            pitch_semitones: self.pitch_semitones.clamp(-12.0, 12.0),
+            pitch_mode: self.pitch_mode,
+            start_norm,
+            end_norm,
+            reverse: self.reverse,
         }
     }
 }
@@ -1453,6 +1484,10 @@ pub enum EngineCommand {
     TriggerLoopSlot { slot: usize },
     StopLoopSlot { slot: usize, immediate: bool },
     ClearLoopSlot { slot: usize },
+    TriggerSlotPitchNote { slot: usize, semitones: f32 },
+    ReleaseSlotPitchNote { slot: usize },
+    ArmSlotResample { slot: usize, bars: u8 },
+    CancelSlotResample,
 }
 
 fn default_phrase_step() -> u8 {
@@ -1528,6 +1563,15 @@ pub struct TelemetrySnapshot {
     /// Per-slot normalized playback phase (0.0..1.0) for the 4-slot Loop Deck.
     #[serde(default)]
     pub loop_slot_phase: [f32; NUM_LOOP_SLOTS],
+    /// Armed or actively resampling target slot index (0..3), or None when idle.
+    #[serde(default)]
+    pub resample_slot: Option<u8>,
+    /// True while the internal resampler is actively capturing samples.
+    #[serde(default)]
+    pub resample_recording: bool,
+    /// Normalized capture progress (0.0..=1.0) for the internal resampler.
+    #[serde(default)]
+    pub resample_progress: f32,
 }
 
 impl Default for TelemetrySnapshot {
@@ -1563,6 +1607,9 @@ impl Default for TelemetrySnapshot {
             loop_slot_playing: [false; NUM_LOOP_SLOTS],
             loop_slot_queued: [false; NUM_LOOP_SLOTS],
             loop_slot_phase: [0.0; NUM_LOOP_SLOTS],
+            resample_slot: None,
+            resample_recording: false,
+            resample_progress: 0.0,
         }
     }
 }

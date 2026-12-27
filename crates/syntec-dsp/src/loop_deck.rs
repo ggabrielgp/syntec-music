@@ -1,7 +1,9 @@
 use std::f32::consts::{PI, SQRT_2, TAU};
 use std::sync::Arc;
 
-use crate::params::{BuiltinLoopPreset, LoopSlotParams, ScaleLockParams, NUM_LOOP_SLOTS};
+use crate::params::{
+    BuiltinLoopPreset, LoopSlotParams, SamplePitchMode, ScaleLockParams, NUM_LOOP_SLOTS,
+};
 use crate::scale_lock::chord_notes_for_scale;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,16 +12,227 @@ enum QueuedAction {
     Stop,
 }
 
+#[inline]
+fn is_neutral_playback(params: &LoopSlotParams) -> bool {
+    params.pitch_semitones == 0.0
+        && !params.reverse
+        && params.start_norm == 0.0
+        && params.end_norm == 1.0
+}
+
+#[inline]
+fn active_window(len: usize, start_norm: f32, end_norm: f32) -> (usize, usize) {
+    if len == 0 {
+        return (0, 0);
+    }
+    let s = start_norm.clamp(0.0, 0.95);
+    let e = end_norm.clamp(s + 0.02, 1.0);
+    let start_idx = ((s * len as f32).round() as usize).min(len.saturating_sub(1));
+    let end_idx = ((e * len as f32).round() as usize).clamp(start_idx + 1, len);
+    (start_idx, end_idx)
+}
+
+#[inline]
+fn window_edge_taper(pos_f: f64, start_idx: usize, end_idx: usize, sr: f32) -> f32 {
+    let win_len = (end_idx - start_idx).max(1);
+    let xfade = ((sr * 0.004).round() as usize).min(win_len / 4).max(1);
+    let rel_idx = (pos_f - start_idx as f64)
+        .floor()
+        .clamp(0.0, (win_len - 1) as f64) as usize;
+    if rel_idx < xfade {
+        (rel_idx + 1) as f32 / xfade as f32
+    } else if rel_idx >= win_len - xfade {
+        (win_len - rel_idx) as f32 / xfade as f32
+    } else {
+        1.0
+    }
+}
+
+#[inline]
+fn sample_window_linear(
+    samples_l: &[f32],
+    samples_r: &[f32],
+    start_idx: usize,
+    end_idx: usize,
+    pos_in_win: f64,
+    wrap: bool,
+) -> (f32, f32) {
+    let win_len = (end_idx - start_idx).max(1);
+    let win_len_f = win_len as f64;
+    let p = if wrap {
+        pos_in_win.rem_euclid(win_len_f)
+    } else {
+        pos_in_win.clamp(0.0, (win_len - 1) as f64)
+    };
+    let i0_rel = (p.floor() as usize).min(win_len - 1);
+    let frac = (p - i0_rel as f64) as f32;
+    let i1_rel = if wrap {
+        (i0_rel + 1) % win_len
+    } else {
+        (i0_rel + 1).min(win_len - 1)
+    };
+    let i0 = start_idx + i0_rel;
+    let i1 = start_idx + i1_rel;
+    let l = samples_l[i0] + (samples_l[i1] - samples_l[i0]) * frac;
+    let r = samples_r[i0] + (samples_r[i1] - samples_r[i0]) * frac;
+    (l, r)
+}
+
+#[inline]
+fn advance_cursor(
+    pos_f: f64,
+    start_idx: usize,
+    end_idx: usize,
+    step: f64,
+    reverse: bool,
+    one_shot: bool,
+) -> Option<f64> {
+    let start_f = start_idx as f64;
+    let end_f = end_idx as f64;
+    let win_len = (end_idx - start_idx).max(1) as f64;
+    if reverse {
+        let next = pos_f - step;
+        if next < start_f {
+            if one_shot {
+                None
+            } else {
+                let overshoot = (start_f - next).rem_euclid(win_len);
+                let wrapped = if overshoot == 0.0 {
+                    end_f - 1.0
+                } else {
+                    (end_f - overshoot).clamp(start_f, end_f - 1e-6)
+                };
+                Some(wrapped)
+            }
+        } else {
+            Some(next)
+        }
+    } else {
+        let next = pos_f + step;
+        if next >= end_f {
+            if one_shot {
+                None
+            } else {
+                Some(start_f + (next - start_f).rem_euclid(win_len))
+            }
+        } else {
+            Some(next)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct GrainState {
+    phase: [f64; 2],
+    read_pos: [f64; 2],
+    primed: bool,
+}
+
+impl GrainState {
+    fn reset(&mut self) {
+        self.phase = [0.0, 0.5];
+        self.read_pos = [0.0, 0.0];
+        self.primed = false;
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn process(
+        &mut self,
+        samples_l: &[f32],
+        samples_r: &[f32],
+        start_idx: usize,
+        end_idx: usize,
+        rel_pos: f64,
+        dir: f64,
+        pitch_ratio: f64,
+        sample_rate: f32,
+        wrap: bool,
+    ) -> (f32, f32) {
+        let win_len = (end_idx - start_idx).max(1) as f64;
+        let grain_len = (0.040_f64 * sample_rate as f64).round().clamp(128.0, 4096.0);
+        let phase_inc = 1.0 / grain_len;
+        let half_drift = dir * (pitch_ratio - 1.0) * grain_len * 0.5;
+
+        if !self.primed {
+            self.phase[0] = 0.0;
+            self.phase[1] = 0.5;
+            let base0 = rel_pos - half_drift;
+            let base1 = rel_pos;
+            self.read_pos[0] = if wrap {
+                base0.rem_euclid(win_len)
+            } else {
+                base0.clamp(0.0, (win_len - 1.0).max(0.0))
+            };
+            self.read_pos[1] = if wrap {
+                base1.rem_euclid(win_len)
+            } else {
+                base1.clamp(0.0, (win_len - 1.0).max(0.0))
+            };
+            self.primed = true;
+        }
+
+        let mut sum_l = 0.0_f32;
+        let mut sum_r = 0.0_f32;
+        for k in 0..2 {
+            let u = self.phase[k];
+            let w = (0.5 * (1.0 - (std::f64::consts::TAU * u).cos())) as f32;
+            let (sl, sr) = sample_window_linear(
+                samples_l,
+                samples_r,
+                start_idx,
+                end_idx,
+                self.read_pos[k],
+                wrap,
+            );
+            sum_l += sl * w;
+            sum_r += sr * w;
+
+            let next_read = self.read_pos[k] + dir * pitch_ratio;
+            self.read_pos[k] = if wrap {
+                next_read.rem_euclid(win_len)
+            } else {
+                next_read.clamp(0.0, (win_len - 1.0).max(0.0))
+            };
+
+            let mut next_u = u + phase_inc;
+            if next_u >= 1.0 {
+                next_u -= 1.0;
+                let anchor = rel_pos - half_drift;
+                self.read_pos[k] = if wrap {
+                    anchor.rem_euclid(win_len)
+                } else {
+                    anchor.clamp(0.0, (win_len - 1.0).max(0.0))
+                };
+            }
+            self.phase[k] = next_u;
+        }
+        (sum_l, sum_r)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct PitchPlayVoice {
+    active: bool,
+    pos_f: f64,
+    pitch_semitones: f32,
+    env: f32,
+    releasing: bool,
+    grain: GrainState,
+}
+
 #[derive(Debug, Clone)]
 struct LoopSlot {
     samples_l: Arc<[f32]>,
     samples_r: Arc<[f32]>,
     params: LoopSlotParams,
     playing: bool,
-    pos: usize,
+    pos_f: f64,
     queued_action: Option<QueuedAction>,
     fade_env: f32,
     fading_out: bool,
+    grain: GrainState,
+    pitch_voice: PitchPlayVoice,
 }
 
 impl Default for LoopSlot {
@@ -29,10 +242,12 @@ impl Default for LoopSlot {
             samples_r: Arc::from([]),
             params: LoopSlotParams::default(),
             playing: false,
-            pos: 0,
+            pos_f: 0.0,
             queued_action: None,
             fade_env: 0.0,
             fading_out: false,
+            grain: GrainState::default(),
+            pitch_voice: PitchPlayVoice::default(),
         }
     }
 }
@@ -43,11 +258,18 @@ impl LoopSlot {
     }
 
     fn start_now(&mut self) {
+        let (start_idx, end_idx) =
+            active_window(self.samples_l.len(), self.params.start_norm, self.params.end_norm);
         self.playing = true;
         self.fading_out = false;
-        self.pos = 0;
+        self.pos_f = if self.params.reverse && end_idx > start_idx {
+            (end_idx - 1) as f64
+        } else {
+            start_idx as f64
+        };
         self.fade_env = 0.0;
         self.queued_action = None;
+        self.grain.reset();
     }
 
     fn stop_with_fade(&mut self) {
@@ -385,10 +607,12 @@ impl LoopDeck {
         target.samples_r = Arc::from(&samples_r[..len]);
         target.params = params.clamped();
         target.playing = false;
-        target.pos = 0;
+        target.pos_f = 0.0;
         target.queued_action = None;
         target.fade_env = 0.0;
         target.fading_out = false;
+        target.grain.reset();
+        target.pitch_voice = PitchPlayVoice::default();
     }
 
     pub fn load_builtin(
@@ -418,6 +642,7 @@ impl LoopDeck {
                         sidechain: 0.6,
                         muted: false,
                         quantized_launch: true,
+                        ..LoopSlotParams::default()
                     },
                 )
             }
@@ -433,6 +658,7 @@ impl LoopDeck {
                         sidechain: 0.45,
                         muted: false,
                         quantized_launch: true,
+                        ..LoopSlotParams::default()
                     },
                 )
             }
@@ -448,6 +674,7 @@ impl LoopDeck {
                         sidechain: 0.35,
                         muted: false,
                         quantized_launch: true,
+                        ..LoopSlotParams::default()
                     },
                 )
             }
@@ -463,6 +690,7 @@ impl LoopDeck {
                         sidechain: 0.2,
                         muted: false,
                         quantized_launch: true,
+                        ..LoopSlotParams::default()
                     },
                 )
             }
@@ -529,6 +757,82 @@ impl LoopDeck {
         }
     }
 
+    /// Triggers a slot's dedicated Pitch Play voice without interrupting looping slots.
+    pub fn trigger_pitch_note(&mut self, slot: usize, semitones: f32) {
+        let Some(target) = self.slots.get_mut(slot) else {
+            return;
+        };
+        if !target.is_loaded() {
+            return;
+        }
+        let (start_idx, end_idx) = active_window(
+            target.samples_l.len(),
+            target.params.start_norm,
+            target.params.end_norm,
+        );
+        target.pitch_voice.active = true;
+        target.pitch_voice.releasing = false;
+        target.pitch_voice.env = 0.0;
+        target.pitch_voice.pitch_semitones =
+            (target.params.pitch_semitones + semitones).clamp(-24.0, 24.0);
+        target.pitch_voice.pos_f = if target.params.reverse && end_idx > start_idx {
+            (end_idx - 1) as f64
+        } else {
+            start_idx as f64
+        };
+        target.pitch_voice.grain.reset();
+    }
+
+    /// Initiates a smooth 15ms release fade on the slot's dedicated Pitch Play voice.
+    pub fn release_pitch_note(&mut self, slot: usize) {
+        let Some(target) = self.slots.get_mut(slot) else {
+            return;
+        };
+        if target.pitch_voice.active {
+            target.pitch_voice.releasing = true;
+        }
+    }
+
+    /// Computes normalized `[0.0..=1.0]` peak waveform bins for the loaded slot buffer.
+    pub fn slot_waveform_peaks(&self, slot: usize, bins: usize) -> Vec<f32> {
+        let Some(s) = self.slots.get(slot) else {
+            return Vec::new();
+        };
+        let len = s.samples_l.len();
+        if len == 0 {
+            return Vec::new();
+        }
+        let count = bins.clamp(8, 256);
+        let mut peaks = Vec::with_capacity(count);
+        let mut max_peak = 0.0_f32;
+        for b in 0..count {
+            let i0 = (b * len) / count;
+            let i1 = (((b + 1) * len) / count).max(i0 + 1).min(len);
+            let mut peak = 0.0_f32;
+            for i in i0..i1 {
+                let l = s.samples_l[i];
+                let r = s.samples_r[i];
+                if l.is_finite() {
+                    peak = peak.max(l.abs());
+                }
+                if r.is_finite() {
+                    peak = peak.max(r.abs());
+                }
+            }
+            max_peak = max_peak.max(peak);
+            peaks.push(peak);
+        }
+        if max_peak > 1e-6 {
+            let inv = 1.0 / max_peak;
+            for p in &mut peaks {
+                *p = (*p * inv).clamp(0.0, 1.0);
+            }
+        } else {
+            peaks.fill(0.0);
+        }
+        peaks
+    }
+
     pub fn on_bar_wrapped(&mut self) {
         for slot in &mut self.slots {
             if let Some(action) = slot.queued_action.take() {
@@ -542,67 +846,256 @@ impl LoopDeck {
     }
 
     pub fn process_frame(&mut self, sc_env: f32, sample_rate: f32) -> (f32, f32) {
-        if !self.slots.iter().any(|s| s.playing && s.is_loaded()) {
+        if !self
+            .slots
+            .iter()
+            .any(|s| (s.playing || s.pitch_voice.active) && s.is_loaded())
+        {
             return (0.0, 0.0);
         }
 
         let sr = sample_rate.max(8_000.0);
         let fade_step = 1.0 / (sr * 0.004).max(1.0);
+        let release_step = 1.0 / (sr * 0.015).max(1.0);
         let sc = sc_env.clamp(0.0, 1.0);
         let mut out_l = 0.0_f32;
         let mut out_r = 0.0_f32;
 
         for slot in &mut self.slots {
-            if !slot.playing {
-                continue;
-            }
             let len = slot.samples_l.len();
             if len == 0 {
                 slot.playing = false;
-                slot.pos = 0;
+                slot.pos_f = 0.0;
                 slot.fading_out = false;
                 slot.fade_env = 0.0;
+                slot.pitch_voice.active = false;
                 continue;
             }
 
-            if slot.fading_out {
-                slot.fade_env = (slot.fade_env - fade_step).max(0.0);
-            } else {
-                slot.fade_env = (slot.fade_env + fade_step).min(1.0);
-            }
+            let duck = (1.0 - sc * slot.params.sidechain.clamp(0.0, 1.0) * 0.88).clamp(0.0, 1.0);
+            let angle = (slot.params.pan.clamp(-1.0, 1.0) + 1.0) * 0.25 * PI;
+            let pan_l = angle.cos() * SQRT_2;
+            let pan_r = angle.sin() * SQRT_2;
+            let base_gain = slot.params.level.clamp(0.0, 1.5) * duck;
+            let (start_idx, end_idx) =
+                active_window(len, slot.params.start_norm, slot.params.end_norm);
+            let dir = if slot.params.reverse { -1.0 } else { 1.0 };
 
-            let xfade = ((sr * 0.004).round() as usize).min(len / 4).max(1);
-            let edge = if slot.pos < xfade {
-                (slot.pos + 1) as f32 / xfade as f32
-            } else if slot.pos >= len - xfade {
-                (len - slot.pos) as f32 / xfade as f32
-            } else {
-                1.0
-            };
-
-            if !slot.params.muted {
-                let duck = (1.0 - sc * slot.params.sidechain.clamp(0.0, 1.0) * 0.88).clamp(0.0, 1.0);
-                let gain = slot.params.level.clamp(0.0, 1.5) * duck * slot.fade_env * edge;
-                let angle = (slot.params.pan.clamp(-1.0, 1.0) + 1.0) * 0.25 * PI;
-                let pan_l = angle.cos() * SQRT_2;
-                let pan_r = angle.sin() * SQRT_2;
-                out_l += slot.samples_l[slot.pos] * pan_l * gain;
-                out_r += slot.samples_r[slot.pos] * pan_r * gain;
-            }
-
-            slot.pos += 1;
-            if slot.fading_out && slot.fade_env <= 0.0 {
-                slot.playing = false;
-                slot.pos = 0;
-                slot.fading_out = false;
-            } else if slot.pos >= len {
-                if slot.params.one_shot {
-                    slot.playing = false;
-                    slot.pos = 0;
-                    slot.fade_env = 0.0;
-                    slot.fading_out = false;
+            // Main loop/one-shot playback
+            if slot.playing {
+                if slot.fading_out {
+                    slot.fade_env = (slot.fade_env - fade_step).max(0.0);
                 } else {
-                    slot.pos = 0;
+                    slot.fade_env = (slot.fade_env + fade_step).min(1.0);
+                }
+
+                if is_neutral_playback(&slot.params) {
+                    // Bit-identical Phase 3/4 fast path
+                    let idx = (slot.pos_f as usize).min(len - 1);
+                    let xfade = ((sr * 0.004).round() as usize).min(len / 4).max(1);
+                    let edge = if idx < xfade {
+                        (idx + 1) as f32 / xfade as f32
+                    } else if idx >= len - xfade {
+                        (len - idx) as f32 / xfade as f32
+                    } else {
+                        1.0
+                    };
+
+                    if !slot.params.muted {
+                        let gain = base_gain * slot.fade_env * edge;
+                        out_l += slot.samples_l[idx] * pan_l * gain;
+                        out_r += slot.samples_r[idx] * pan_r * gain;
+                    }
+
+                    slot.pos_f = (idx + 1) as f64;
+                    if slot.fading_out && slot.fade_env <= 0.0 {
+                        slot.playing = false;
+                        slot.pos_f = 0.0;
+                        slot.fading_out = false;
+                    } else if idx + 1 >= len {
+                        if slot.params.one_shot {
+                            slot.playing = false;
+                            slot.pos_f = 0.0;
+                            slot.fade_env = 0.0;
+                            slot.fading_out = false;
+                        } else {
+                            slot.pos_f = 0.0;
+                        }
+                    }
+                } else {
+                    // Clamp cursor into trimmed window if handles moved while playing
+                    let clamped_pos = slot.pos_f.clamp(start_idx as f64, (end_idx - 1) as f64);
+                    slot.pos_f = clamped_pos;
+                    let rel_pos = clamped_pos - start_idx as f64;
+                    let wrap = !slot.params.one_shot;
+                    let edge = window_edge_taper(clamped_pos, start_idx, end_idx, sr);
+
+                    let (sl, sr_samp, step) = match slot.params.pitch_mode {
+                        SamplePitchMode::TimeStretch if slot.params.pitch_semitones.abs() > 0.01 => {
+                            let ratio = 2.0_f64.powf(slot.params.pitch_semitones as f64 / 12.0);
+                            let (l, r) = slot.grain.process(
+                                &slot.samples_l,
+                                &slot.samples_r,
+                                start_idx,
+                                end_idx,
+                                rel_pos,
+                                dir,
+                                ratio,
+                                sr,
+                                wrap,
+                            );
+                            (l, r, 1.0)
+                        }
+                        SamplePitchMode::TimeStretch => {
+                            slot.grain.primed = false;
+                            let (l, r) = sample_window_linear(
+                                &slot.samples_l,
+                                &slot.samples_r,
+                                start_idx,
+                                end_idx,
+                                rel_pos,
+                                wrap,
+                            );
+                            (l, r, 1.0)
+                        }
+                        SamplePitchMode::Varispeed => {
+                            slot.grain.primed = false;
+                            let rate = 2.0_f64.powf(slot.params.pitch_semitones as f64 / 12.0);
+                            let (l, r) = sample_window_linear(
+                                &slot.samples_l,
+                                &slot.samples_r,
+                                start_idx,
+                                end_idx,
+                                rel_pos,
+                                wrap,
+                            );
+                            (l, r, rate)
+                        }
+                    };
+
+                    if !slot.params.muted {
+                        let gain = base_gain * slot.fade_env * edge;
+                        out_l += sl * pan_l * gain;
+                        out_r += sr_samp * pan_r * gain;
+                    }
+
+                    if slot.fading_out && slot.fade_env <= 0.0 {
+                        slot.playing = false;
+                        slot.pos_f = if slot.params.reverse {
+                            (end_idx - 1) as f64
+                        } else {
+                            start_idx as f64
+                        };
+                        slot.fading_out = false;
+                        slot.grain.reset();
+                    } else if let Some(next_pos) = advance_cursor(
+                        clamped_pos,
+                        start_idx,
+                        end_idx,
+                        step,
+                        slot.params.reverse,
+                        slot.params.one_shot,
+                    ) {
+                        slot.pos_f = next_pos;
+                    } else {
+                        slot.playing = false;
+                        slot.pos_f = if slot.params.reverse {
+                            (end_idx - 1) as f64
+                        } else {
+                            start_idx as f64
+                        };
+                        slot.fade_env = 0.0;
+                        slot.fading_out = false;
+                        slot.grain.reset();
+                    }
+                }
+            }
+
+            // Dedicated Pitch Play voice (playable independently of slot looping)
+            if slot.pitch_voice.active {
+                if slot.pitch_voice.releasing {
+                    slot.pitch_voice.env = (slot.pitch_voice.env - release_step).max(0.0);
+                } else {
+                    slot.pitch_voice.env = (slot.pitch_voice.env + fade_step).min(1.0);
+                }
+
+                let pv_pos = slot
+                    .pitch_voice
+                    .pos_f
+                    .clamp(start_idx as f64, (end_idx - 1) as f64);
+                slot.pitch_voice.pos_f = pv_pos;
+                let rel_pos = pv_pos - start_idx as f64;
+                let wrap = !slot.params.one_shot;
+                let edge = window_edge_taper(pv_pos, start_idx, end_idx, sr);
+                let pitch_st = slot.pitch_voice.pitch_semitones;
+
+                let (pl, pr, step) = match slot.params.pitch_mode {
+                    SamplePitchMode::TimeStretch if pitch_st.abs() > 0.01 => {
+                        let ratio = 2.0_f64.powf(pitch_st as f64 / 12.0);
+                        let (l, r) = slot.pitch_voice.grain.process(
+                            &slot.samples_l,
+                            &slot.samples_r,
+                            start_idx,
+                            end_idx,
+                            rel_pos,
+                            dir,
+                            ratio,
+                            sr,
+                            wrap,
+                        );
+                        (l, r, 1.0)
+                    }
+                    SamplePitchMode::TimeStretch => {
+                        slot.pitch_voice.grain.primed = false;
+                        let (l, r) = sample_window_linear(
+                            &slot.samples_l,
+                            &slot.samples_r,
+                            start_idx,
+                            end_idx,
+                            rel_pos,
+                            wrap,
+                        );
+                        (l, r, 1.0)
+                    }
+                    SamplePitchMode::Varispeed => {
+                        slot.pitch_voice.grain.primed = false;
+                        let rate = 2.0_f64.powf(pitch_st as f64 / 12.0);
+                        let (l, r) = sample_window_linear(
+                            &slot.samples_l,
+                            &slot.samples_r,
+                            start_idx,
+                            end_idx,
+                            rel_pos,
+                            wrap,
+                        );
+                        (l, r, rate)
+                    }
+                };
+
+                if !slot.params.muted {
+                    let gain = base_gain * slot.pitch_voice.env * edge;
+                    out_l += pl * pan_l * gain;
+                    out_r += pr * pan_r * gain;
+                }
+
+                if slot.pitch_voice.releasing && slot.pitch_voice.env <= 0.0 {
+                    slot.pitch_voice.active = false;
+                    slot.pitch_voice.releasing = false;
+                    slot.pitch_voice.grain.reset();
+                } else if let Some(next_pos) = advance_cursor(
+                    pv_pos,
+                    start_idx,
+                    end_idx,
+                    step,
+                    slot.params.reverse,
+                    slot.params.one_shot,
+                ) {
+                    slot.pitch_voice.pos_f = next_pos;
+                } else {
+                    slot.pitch_voice.active = false;
+                    slot.pitch_voice.env = 0.0;
+                    slot.pitch_voice.releasing = false;
+                    slot.pitch_voice.grain.reset();
                 }
             }
         }
@@ -628,7 +1121,7 @@ impl LoopDeck {
             if !s.playing || s.samples_l.is_empty() {
                 0.0
             } else {
-                (s.pos as f32 / s.samples_l.len() as f32).clamp(0.0, 0.999_999)
+                (s.pos_f as f32 / s.samples_l.len() as f32).clamp(0.0, 0.999_999)
             }
         })
     }
@@ -812,5 +1305,313 @@ mod tests {
             deck.process_frame(0.0, 48_000.0);
         }
         assert!(!deck.playing_flags()[0]);
+    }
+
+    fn sine_buffer(sr: f32, freq: f32, len: usize) -> Vec<f32> {
+        (0..len)
+            .map(|i| (TAU * freq * (i as f32) / sr).sin() * 0.7)
+            .collect()
+    }
+
+    fn count_upward_zero_crossings(samples: &[f32]) -> usize {
+        samples
+            .windows(2)
+            .filter(|w| w[0] <= 0.0 && w[1] > 0.0)
+            .count()
+    }
+
+    #[test]
+    fn varispeed_pitch_doubles_and_halves_playback_rate_and_frequency() {
+        let sr = 48_000.0_f32;
+        let len = 48_000;
+        let buf = sine_buffer(sr, 440.0, len);
+
+        let render = |semitones: f32| -> (Vec<f32>, f32) {
+            let mut deck = LoopDeck::new();
+            deck.load_slot(
+                0,
+                buf.clone(),
+                buf.clone(),
+                LoopSlotParams {
+                    quantized_launch: false,
+                    sidechain: 0.0,
+                    level: 1.0,
+                    pitch_semitones: semitones,
+                    pitch_mode: crate::params::SamplePitchMode::Varispeed,
+                    ..LoopSlotParams::default()
+                },
+            );
+            deck.trigger_slot(0, false);
+            let mut out = Vec::with_capacity(4_800);
+            for _ in 0..4_800 {
+                let (l, r) = deck.process_frame(0.0, sr);
+                assert!(l.is_finite() && r.is_finite());
+                out.push(l);
+            }
+            (out, deck.phases()[0])
+        };
+
+        let (base, phase_base) = render(0.0);
+        let (up, phase_up) = render(12.0);
+        let (down, phase_down) = render(-12.0);
+
+        assert!(
+            (phase_up - phase_base * 2.0).abs() < 0.005,
+            "+12 st should double phase rate (base={phase_base}, up={phase_up})"
+        );
+        assert!(
+            (phase_down - phase_base * 0.5).abs() < 0.005,
+            "-12 st should halve phase rate (base={phase_base}, down={phase_down})"
+        );
+
+        let zc_base = count_upward_zero_crossings(&base[400..]);
+        let zc_up = count_upward_zero_crossings(&up[400..]);
+        let zc_down = count_upward_zero_crossings(&down[400..]);
+        assert!(
+            (zc_up as f32 / zc_base as f32 - 2.0).abs() < 0.15,
+            "+12 st should double frequency (base={zc_base}, up={zc_up})"
+        );
+        assert!(
+            (zc_down as f32 / zc_base as f32 - 0.5).abs() < 0.15,
+            "-12 st should halve frequency (base={zc_base}, down={zc_down})"
+        );
+    }
+
+    #[test]
+    fn time_stretch_preserves_loop_phase_rate_and_shifts_pitch() {
+        let sr = 48_000.0_f32;
+        let bar_len = 24_000;
+        let buf = sine_buffer(sr, 440.0, bar_len);
+
+        let mut deck_base = LoopDeck::new();
+        deck_base.load_slot(
+            0,
+            buf.clone(),
+            buf.clone(),
+            LoopSlotParams {
+                quantized_launch: false,
+                sidechain: 0.0,
+                level: 1.0,
+                pitch_semitones: 0.0,
+                pitch_mode: crate::params::SamplePitchMode::TimeStretch,
+                ..LoopSlotParams::default()
+            },
+        );
+        deck_base.trigger_slot(0, false);
+
+        let mut deck_shift = LoopDeck::new();
+        deck_shift.load_slot(
+            0,
+            buf.clone(),
+            buf.clone(),
+            LoopSlotParams {
+                quantized_launch: false,
+                sidechain: 0.0,
+                level: 1.0,
+                pitch_semitones: 7.0,
+                pitch_mode: crate::params::SamplePitchMode::TimeStretch,
+                ..LoopSlotParams::default()
+            },
+        );
+        deck_shift.trigger_slot(0, false);
+
+        let mut out_base = Vec::with_capacity(12_000);
+        let mut out_shift = Vec::with_capacity(12_000);
+        let mut rms_sq = 0.0_f64;
+        for _ in 0..12_000 {
+            let (bl, br) = deck_base.process_frame(0.0, sr);
+            let (sl, sr_out) = deck_shift.process_frame(0.0, sr);
+            assert!(sl.is_finite() && sr_out.is_finite());
+            out_base.push(bl);
+            out_shift.push(sl);
+            rms_sq += (sl as f64) * (sl as f64) + (sr_out as f64) * (sr_out as f64);
+            let _ = br;
+        }
+        let rms = (rms_sq / (12_000.0 * 2.0)).sqrt();
+        assert!(rms > 0.1, "time-stretch output should be audible, rms={rms}");
+        assert!(
+            (deck_shift.phases()[0] - 0.5).abs() < 0.005,
+            "time-stretch must preserve 1.0x loop phase rate, got {}",
+            deck_shift.phases()[0]
+        );
+        let zc_base = count_upward_zero_crossings(&out_base[2_000..]);
+        let zc_shift = count_upward_zero_crossings(&out_shift[2_000..]);
+        assert!(
+            zc_shift as f32 > zc_base as f32 * 1.25,
+            "time-stretch +7 st should raise pitch (base={zc_base}, shift={zc_shift})"
+        );
+    }
+
+    #[test]
+    fn trim_window_restricts_playback_and_reverse_reads_backward() {
+        let sr = 48_000.0_f32;
+        let len = 4_000;
+        let ramp: Vec<f32> = (0..len).map(|i| i as f32 / len as f32).collect();
+
+        // Forward trimmed [0.25, 0.75]
+        let mut fwd = LoopDeck::new();
+        fwd.load_slot(
+            0,
+            ramp.clone(),
+            ramp.clone(),
+            LoopSlotParams {
+                quantized_launch: false,
+                sidechain: 0.0,
+                level: 1.0,
+                start_norm: 0.25,
+                end_norm: 0.75,
+                reverse: false,
+                ..LoopSlotParams::default()
+            },
+        );
+        fwd.trigger_slot(0, false);
+        for i in 0..2_500 {
+            let (l, r) = fwd.process_frame(0.0, sr);
+            assert!(l.is_finite() && r.is_finite());
+            let phase = fwd.phases()[0];
+            assert!(
+                (0.249..=0.751).contains(&phase),
+                "forward phase {phase} escaped trim window at sample {i}"
+            );
+            if i == 300 {
+                assert!(
+                    (l - 0.325).abs() < 0.02,
+                    "forward trimmed sample at +300 should be ~0.325, got {l}"
+                );
+            }
+        }
+
+        // Reverse trimmed [0.25, 0.75]
+        let mut rev = LoopDeck::new();
+        rev.load_slot(
+            0,
+            ramp.clone(),
+            ramp.clone(),
+            LoopSlotParams {
+                quantized_launch: false,
+                sidechain: 0.0,
+                level: 1.0,
+                start_norm: 0.25,
+                end_norm: 0.75,
+                reverse: true,
+                ..LoopSlotParams::default()
+            },
+        );
+        rev.trigger_slot(0, false);
+        let mut early = 0.0_f32;
+        let mut mid = 0.0_f32;
+        for i in 0..2_500 {
+            let (l, r) = rev.process_frame(0.0, sr);
+            assert!(l.is_finite() && r.is_finite());
+            let phase = rev.phases()[0];
+            assert!(
+                (0.249..=0.751).contains(&phase),
+                "reverse phase {phase} escaped trim window at sample {i}"
+            );
+            if i == 300 {
+                early = l;
+            }
+            if i == 1_200 {
+                mid = l;
+            }
+        }
+        assert!(
+            early > mid + 0.15,
+            "reverse ramp should descend over time (early={early}, mid={mid})"
+        );
+    }
+
+    #[test]
+    fn pitch_play_voice_plays_independent_of_loops_and_fades_out_on_release() {
+        let sr = 48_000.0_f32;
+        let sine = sine_buffer(sr, 440.0, 24_000);
+        let mut deck = LoopDeck::new();
+        deck.load_slot(
+            0,
+            sine.clone(),
+            sine,
+            LoopSlotParams {
+                quantized_launch: false,
+                sidechain: 0.0,
+                level: 0.9,
+                one_shot: false,
+                ..LoopSlotParams::default()
+            },
+        );
+        deck.load_slot(
+            1,
+            vec![0.25; 24_000],
+            vec![0.25; 24_000],
+            LoopSlotParams {
+                quantized_launch: false,
+                sidechain: 0.0,
+                level: 1.0,
+                one_shot: false,
+                ..LoopSlotParams::default()
+            },
+        );
+        deck.trigger_slot(1, false);
+        for _ in 0..1_000 {
+            deck.process_frame(0.0, sr);
+        }
+        let slot1_phase_before = deck.phases()[1];
+        let (baseline_l, _) = deck.process_frame(0.0, sr);
+
+        deck.trigger_pitch_note(0, 12.0);
+        assert!(!deck.playing_flags()[0], "Pitch Play must not toggle slot 0 loop playback");
+        assert!(deck.playing_flags()[1], "Pitch Play must not interrupt slot 1");
+
+        let mut note_samples = Vec::with_capacity(4_800);
+        for _ in 0..4_800 {
+            let (l, r) = deck.process_frame(0.0, sr);
+            assert!(l.is_finite() && r.is_finite());
+            note_samples.push(l - baseline_l);
+        }
+        assert!(
+            deck.phases()[1] > slot1_phase_before,
+            "slot 1 loop phase must keep advancing uninterrupted"
+        );
+        let note_energy: f32 = note_samples.iter().map(|s| s.abs()).sum();
+        assert!(note_energy > 200.0, "Pitch Play note must be audible, energy={note_energy}");
+        let zc = count_upward_zero_crossings(&note_samples[400..]);
+        assert!(
+            zc > 65,
+            "Pitch Play +12 st on 440 Hz should produce ~880 Hz (zc={zc})"
+        );
+
+        // Release triggers 15ms fade to silence
+        deck.release_pitch_note(0);
+        for _ in 0..900 {
+            deck.process_frame(0.0, sr);
+        }
+        let (after_l, _) = deck.process_frame(0.0, sr);
+        assert!(
+            (after_l - baseline_l).abs() < 1e-4,
+            "Pitch Play voice must fade cleanly to silence after release (baseline={baseline_l}, after={after_l})"
+        );
+    }
+
+    #[test]
+    fn slot_waveform_peaks_normalizes_and_clamps_bins() {
+        let mut deck = LoopDeck::new();
+        assert!(deck.slot_waveform_peaks(0, 64).is_empty());
+        assert!(deck.slot_waveform_peaks(99, 64).is_empty());
+
+        let mut buf = vec![0.0_f32; 1_000];
+        buf[100] = 0.25;
+        buf[500] = -0.5;
+        deck.load_slot(0, buf.clone(), vec![0.0; 1_000], LoopSlotParams::default());
+
+        assert_eq!(deck.slot_waveform_peaks(0, 2).len(), 8);
+        assert_eq!(deck.slot_waveform_peaks(0, 1024).len(), 256);
+        let peaks = deck.slot_waveform_peaks(0, 16);
+        assert_eq!(peaks.len(), 16);
+        assert!(peaks.iter().all(|&p| p.is_finite() && (0.0..=1.0).contains(&p)));
+        let max_peak = peaks.iter().copied().fold(0.0_f32, f32::max);
+        assert!((max_peak - 1.0).abs() < 1e-5, "peaks must normalize max to 1.0, got {max_peak}");
+
+        // Silent buffer stays all zeros
+        deck.load_slot(1, vec![0.0; 512], vec![0.0; 512], LoopSlotParams::default());
+        assert!(deck.slot_waveform_peaks(1, 16).iter().all(|&p| p == 0.0));
     }
 }
