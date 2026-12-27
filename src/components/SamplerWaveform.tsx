@@ -52,9 +52,8 @@ export const SamplerWaveform: React.FC<SamplerWaveformProps> = ({
   const startPct = safeStart * 100;
   const endPct = safeEnd * 100;
 
-  const clampedPhase = clamp(phase, 0, 1);
-  const windowPos = reverse ? safeEnd - clampedPhase * (safeEnd - safeStart) : safeStart + clampedPhase * (safeEnd - safeStart);
-  const playheadPct = clamp(windowPos, safeStart, safeEnd) * 100;
+  // DSP `loop_slot_phase` is already buffer-absolute in [safeStart, safeEnd] and descends when reversed.
+  const playheadPct = clamp(phase, safeStart, safeEnd) * 100;
 
   const updateFromClientX = (clientX: number, handle: "start" | "end") => {
     const rect = containerRef.current?.getBoundingClientRect();

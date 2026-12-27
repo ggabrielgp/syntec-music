@@ -1407,7 +1407,8 @@ impl Default for LoopSlotParams {
 impl LoopSlotParams {
     pub fn clamped(self) -> Self {
         let start_norm = self.start_norm.clamp(0.0, 0.95);
-        let end_norm = self.end_norm.clamp(start_norm + 0.02, 1.0);
+        let min_end = 0.05_f32.max(start_norm + 0.02);
+        let end_norm = self.end_norm.clamp(min_end, 1.0);
         Self {
             level: self.level.clamp(0.0, 1.5),
             pan: self.pan.clamp(-1.0, 1.0),

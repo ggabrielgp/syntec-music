@@ -193,4 +193,44 @@ mod tests {
         assert!(tel.get("resample_recording").is_some());
         assert!(tel.get("resample_progress").is_some());
     }
+
+    #[test]
+    fn wasm_loop_slot_phase_is_buffer_absolute_and_descends_in_reverse() {
+        let mut engine = WasmT8Engine::new(48_000.0);
+        let ramp: Vec<f32> = (0..10_000).map(|i| i as f32 / 10_000.0).collect();
+        let load = serde_json::json!({
+            "type": "load_loop_slot",
+            "slot": 0,
+            "samples_l": ramp,
+            "samples_r": ramp,
+            "params": {
+                "level": 1.0, "pan": 0.0, "one_shot": false, "sidechain": 0.0,
+                "muted": false, "quantized_launch": false,
+                "pitch_semitones": 0.0, "pitch_mode": "varispeed",
+                "start_norm": 0.25, "end_norm": 0.75, "reverse": true
+            }
+        });
+        engine.apply_command_json(&load.to_string()).unwrap();
+        engine
+            .apply_command_json(r#"{"type":"trigger_loop_slot","slot":0}"#)
+            .unwrap();
+
+        let (mut l, mut r) = ([0.0_f32; 128], [0.0_f32; 128]);
+        engine.process_block(&mut l, &mut r);
+        let tel1: serde_json::Value =
+            serde_json::from_str(&engine.get_telemetry_json().unwrap()).unwrap();
+        let p1 = tel1["loop_slot_phase"][0].as_f64().unwrap();
+        for _ in 0..15 {
+            engine.process_block(&mut l, &mut r);
+        }
+        let tel2: serde_json::Value =
+            serde_json::from_str(&engine.get_telemetry_json().unwrap()).unwrap();
+        let p2 = tel2["loop_slot_phase"][0].as_f64().unwrap();
+
+        assert!((0.25..=0.75).contains(&p1) && (0.25..=0.75).contains(&p2));
+        assert!(
+            p2 < p1 - 0.1,
+            "reverse phase must descend within [0.25, 0.75] (p1={p1}, p2={p2})"
+        );
+    }
 }

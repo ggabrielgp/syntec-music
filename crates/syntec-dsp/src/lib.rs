@@ -2789,4 +2789,30 @@ mod tests {
             "Pitch Play tail must reach silence after release ({tail_l}, {tail_r})"
         );
     }
+
+    #[test]
+    fn phase5_end_norm_floor_pitch_play_and_resample_2b_invariants() {
+        let low = LoopSlotParams {
+            start_norm: 0.0,
+            end_norm: 0.01,
+            ..LoopSlotParams::default()
+        }
+        .clamped();
+        assert!(
+            (low.end_norm - 0.05).abs() < 1e-6,
+            "end_norm floor must be 0.05, got {}",
+            low.end_norm
+        );
+
+        let high = LoopSlotParams {
+            start_norm: 0.99,
+            end_norm: 0.01,
+            pitch_semitones: -99.0,
+            ..LoopSlotParams::default()
+        }
+        .clamped();
+        assert_eq!(high.start_norm, 0.95);
+        assert!((high.end_norm - 0.97).abs() < 1e-6);
+        assert_eq!(high.pitch_semitones, -12.0);
+    }
 }

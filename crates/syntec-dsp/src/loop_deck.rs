@@ -26,7 +26,8 @@ fn active_window(len: usize, start_norm: f32, end_norm: f32) -> (usize, usize) {
         return (0, 0);
     }
     let s = start_norm.clamp(0.0, 0.95);
-    let e = end_norm.clamp(s + 0.02, 1.0);
+    let min_end = 0.05_f32.max(s + 0.02);
+    let e = end_norm.clamp(min_end, 1.0);
     let start_idx = ((s * len as f32).round() as usize).min(len.saturating_sub(1));
     let end_idx = ((e * len as f32).round() as usize).clamp(start_idx + 1, len);
     (start_idx, end_idx)
