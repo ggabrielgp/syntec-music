@@ -14,6 +14,9 @@ import {
 const STORAGE_KEY = "syntec_t8_live_midi_map_v1";
 
 const VALID_TARGET_IDS = new Set<MidiTargetId>(MIDI_TARGETS.map((t) => t.id));
+const TARGET_CATEGORY = new Map<MidiTargetId, "cc" | "trigger">(
+  MIDI_TARGETS.map((t) => [t.id, t.category])
+);
 
 const MOMENTARY_PUNCH_TARGETS: Partial<Record<MidiTargetId, "beat_repeat_eighth" | "noise_riser">> = {
   punch_stutter: "beat_repeat_eighth",
@@ -46,7 +49,8 @@ export interface UseWebMidiResult {
 
 interface ActiveMidiPunch {
   target: MidiTargetId;
-  note: number;
+  kind: "note" | "cc";
+  number: number;
   channel: number;
 }
 
@@ -222,9 +226,76 @@ export function useWebMidi({ actions }: UseWebMidiOptions): UseWebMidiResult {
   const accessRef = useRef<MIDIAccess | null>(null);
   const attachedInputsRef = useRef<MIDIInput[]>([]);
   const pendingCcRef = useRef<Map<MidiTargetId, number>>(new Map());
+  const ccButtonHeldRef = useRef<Set<string>>(new Set());
   const rafIdRef = useRef<number | null>(null);
   const activeMidiPunchRef = useRef<ActiveMidiPunch | null>(null);
   const mountedRef = useRef(true);
+
+  const fireTriggerPress = useCallback(
+    (
+      target: MidiTargetId,
+      kind: "note" | "cc",
+      channel: number,
+      number: number
+    ) => {
+      const currentActions = actionsRef.current;
+      const slotIdx = SLOT_TARGET_INDEX[target];
+      if (slotIdx !== undefined) {
+        currentActions.smartTriggerSlot(slotIdx);
+        return;
+      }
+
+      const punchFx = MOMENTARY_PUNCH_TARGETS[target];
+      if (punchFx) {
+        activeMidiPunchRef.current = { target, kind, number, channel };
+        currentActions.setPunchInFx(punchFx);
+        return;
+      }
+
+      switch (target) {
+        case "drop_bar_1":
+          if (currentActions.snapbackArmed) {
+            currentActions.cancelDropSnapback();
+          } else {
+            currentActions.armDropSnapback(true);
+          }
+          break;
+        case "freeze_1b":
+          currentActions.toggleTransitionFreeze(1);
+          break;
+        case "kill_low":
+          currentActions.updateMasterDj({
+            kill_low: !currentActions.masterDj.kill_low,
+          });
+          break;
+        default:
+          break;
+      }
+    },
+    []
+  );
+
+  const releaseMomentaryIfMatching = useCallback(
+    (
+      kind: "note" | "cc",
+      channel: number,
+      number: number,
+      targets: MidiTargetId[]
+    ) => {
+      const activePunch = activeMidiPunchRef.current;
+      if (
+        activePunch !== null &&
+        activePunch.kind === kind &&
+        activePunch.number === number &&
+        activePunch.channel === channel &&
+        targets.includes(activePunch.target)
+      ) {
+        activeMidiPunchRef.current = null;
+        actionsRef.current.setPunchInFx("off");
+      }
+    },
+    []
+  );
 
   const flushPendingCc = useCallback(() => {
     rafIdRef.current = null;
@@ -293,10 +364,31 @@ export function useWebMidi({ actions }: UseWebMidiOptions): UseWebMidiResult {
         const targets = findMatchingTargets(mappingRef.current, "cc", channel, number);
         if (targets.length > 0) {
           const norm = clamp01(value / 127);
-          for (const target of targets) {
-            pendingCcRef.current.set(target, norm);
+          const ccKey = `${channel}:${number}`;
+          const isPressed = value >= 64;
+          const wasPressed = ccButtonHeldRef.current.has(ccKey);
+          if (isPressed) {
+            ccButtonHeldRef.current.add(ccKey);
+          } else {
+            ccButtonHeldRef.current.delete(ccKey);
           }
-          scheduleCcFlush();
+
+          let hasContinuous = false;
+          for (const target of targets) {
+            if (TARGET_CATEGORY.get(target) === "trigger") {
+              if (isPressed && !wasPressed) {
+                fireTriggerPress(target, "cc", channel, number);
+              } else if (!isPressed && wasPressed) {
+                releaseMomentaryIfMatching("cc", channel, number, targets);
+              }
+            } else {
+              pendingCcRef.current.set(target, norm);
+              hasContinuous = true;
+            }
+          }
+          if (hasContinuous) {
+            scheduleCcFlush();
+          }
         }
 
         if (mountedRef.current) {
@@ -318,6 +410,10 @@ export function useWebMidi({ actions }: UseWebMidiOptions): UseWebMidiResult {
       if (isNoteOn) {
         const learning = learningTargetRef.current;
         if (learning !== null) {
+          // Continuous CC knob targets require CC messages; ignore Notes during CC learn so no dead binding is created.
+          if (TARGET_CATEGORY.get(learning) !== "trigger") {
+            return;
+          }
           const nextBinding: MidiBinding = { kind: "note", channel: null, number };
           const nextMapping: MidiMapping = {
             ...mappingRef.current,
@@ -342,40 +438,8 @@ export function useWebMidi({ actions }: UseWebMidiOptions): UseWebMidiResult {
         }
 
         const targets = findMatchingTargets(mappingRef.current, "note", channel, number);
-        const currentActions = actionsRef.current;
         for (const target of targets) {
-          const slotIdx = SLOT_TARGET_INDEX[target];
-          if (slotIdx !== undefined) {
-            currentActions.smartTriggerSlot(slotIdx);
-            continue;
-          }
-
-          const punchFx = MOMENTARY_PUNCH_TARGETS[target];
-          if (punchFx) {
-            activeMidiPunchRef.current = { target, note: number, channel };
-            currentActions.setPunchInFx(punchFx);
-            continue;
-          }
-
-          switch (target) {
-            case "drop_bar_1":
-              if (currentActions.snapbackArmed) {
-                currentActions.cancelDropSnapback();
-              } else {
-                currentActions.armDropSnapback(true);
-              }
-              break;
-            case "freeze_1b":
-              currentActions.toggleTransitionFreeze(1);
-              break;
-            case "kill_low":
-              currentActions.updateMasterDj({
-                kill_low: !currentActions.masterDj.kill_low,
-              });
-              break;
-            default:
-              break;
-          }
+          fireTriggerPress(target, "note", channel, number);
         }
 
         if (mountedRef.current) {
@@ -392,18 +456,8 @@ export function useWebMidi({ actions }: UseWebMidiOptions): UseWebMidiResult {
       }
 
       if (isNoteOff) {
-        const activePunch = activeMidiPunchRef.current;
         const targets = findMatchingTargets(mappingRef.current, "note", channel, number);
-
-        if (
-          activePunch !== null &&
-          activePunch.note === number &&
-          activePunch.channel === channel &&
-          targets.includes(activePunch.target)
-        ) {
-          activeMidiPunchRef.current = null;
-          actionsRef.current.setPunchInFx("off");
-        }
+        releaseMomentaryIfMatching("note", channel, number, targets);
 
         if (mountedRef.current) {
           setLastMessage({
@@ -417,11 +471,12 @@ export function useWebMidi({ actions }: UseWebMidiOptions): UseWebMidiResult {
         }
       }
     },
-    [scheduleCcFlush]
+    [fireTriggerPress, releaseMomentaryIfMatching, scheduleCcFlush]
   );
 
   const syncAccessPorts = useCallback(
     (access: MIDIAccess) => {
+      const prevIds = new Set(attachedInputsRef.current.map((input) => input.id));
       detachInputs();
 
       const nextInputs: MIDIInput[] = [];
@@ -437,6 +492,16 @@ export function useWebMidi({ actions }: UseWebMidiOptions): UseWebMidiResult {
           manufacturer: input.manufacturer || "",
         });
       });
+
+      const nextIds = new Set(nextInputs.map((input) => input.id));
+      const anyDisconnected = Array.from(prevIds).some((id) => !nextIds.has(id));
+      if (anyDisconnected) {
+        ccButtonHeldRef.current.clear();
+        if (activeMidiPunchRef.current !== null) {
+          activeMidiPunchRef.current = null;
+          actionsRef.current.setPunchInFx("off");
+        }
+      }
 
       attachedInputsRef.current = nextInputs;
       if (mountedRef.current) {
