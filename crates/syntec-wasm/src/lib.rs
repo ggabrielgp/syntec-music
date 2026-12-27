@@ -315,4 +315,42 @@ mod tests {
             serde_json::from_str(&engine.get_telemetry_json().unwrap()).unwrap();
         assert_eq!(tel["loop_slot_loaded"][0], serde_json::Value::Bool(false));
     }
+
+    #[test]
+    fn wasm_load_loop_slot_pcm_supports_sculpt_fields_and_legacy_defaults() {
+        let mut engine = WasmT8Engine::new(48_000.0);
+        let samples: Vec<f32> = (0..1_024)
+            .map(|i| (i as f32 * 0.08).sin() * 0.3)
+            .collect();
+
+        // Legacy JSON omitting drive, filter, fx_send, level must deserialize with neutral defaults
+        let legacy_params = r#"{"pan":0.0,"one_shot":true,"sidechain":0.0,"muted":false,"quantized_launch":false}"#;
+        engine
+            .load_loop_slot_pcm(0, &samples, &samples, legacy_params)
+            .expect("legacy LoopSlotParams JSON should deserialize with defaults");
+        let parsed_legacy: LoopSlotParams = serde_json::from_str(legacy_params).unwrap();
+        assert_eq!(parsed_legacy.level, 0.85);
+        assert_eq!(parsed_legacy.drive, 0.0);
+        assert_eq!(parsed_legacy.filter, 0.0);
+        assert_eq!(parsed_legacy.fx_send, 0.0);
+
+        // New JSON with level > 1.5, drive, filter, fx_send must deserialize and render cleanly
+        let sculpt_params = r#"{"level":2.5,"pan":0.0,"one_shot":true,"sidechain":0.0,"muted":false,"quantized_launch":false,"drive":0.6,"filter":0.25,"fx_send":0.4}"#;
+        engine
+            .load_loop_slot_pcm(1, &samples, &samples, sculpt_params)
+            .expect("sculpt LoopSlotParams JSON should load");
+        engine
+            .apply_command_json(r#"{"type":"trigger_loop_slot","slot":1}"#)
+            .unwrap();
+        let (mut l, mut r) = ([0.0_f32; 128], [0.0_f32; 128]);
+        let mut peak = 0.0_f32;
+        for _ in 0..8 {
+            engine.process_block(&mut l, &mut r);
+            for (&sl, &sr) in l.iter().zip(r.iter()) {
+                assert!(sl.is_finite() && sr.is_finite());
+                peak = peak.max(sl.abs()).max(sr.abs());
+            }
+        }
+        assert!(peak > 0.2, "sculpted PCM slot should emit audible output (peak={peak})");
+    }
 }

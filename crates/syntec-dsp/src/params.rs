@@ -1384,6 +1384,12 @@ pub struct LoopSlotParams {
     pub end_norm: f32,
     #[serde(default)]
     pub reverse: bool,
+    #[serde(default)]
+    pub drive: f32,
+    #[serde(default)]
+    pub filter: f32,
+    #[serde(default)]
+    pub fx_send: f32,
 }
 
 impl Default for LoopSlotParams {
@@ -1400,6 +1406,9 @@ impl Default for LoopSlotParams {
             start_norm: 0.0,
             end_norm: default_one(),
             reverse: false,
+            drive: 0.0,
+            filter: 0.0,
+            fx_send: 0.0,
         }
     }
 }
@@ -1410,7 +1419,7 @@ impl LoopSlotParams {
         let min_end = 0.05_f32.max(start_norm + 0.02);
         let end_norm = self.end_norm.clamp(min_end, 1.0);
         Self {
-            level: self.level.clamp(0.0, 1.5),
+            level: self.level.clamp(0.0, 3.0),
             pan: self.pan.clamp(-1.0, 1.0),
             one_shot: self.one_shot,
             sidechain: self.sidechain.clamp(0.0, 1.0),
@@ -1421,6 +1430,9 @@ impl LoopSlotParams {
             start_norm,
             end_norm,
             reverse: self.reverse,
+            drive: self.drive.clamp(0.0, 1.0),
+            filter: self.filter.clamp(-1.0, 1.0),
+            fx_send: self.fx_send.clamp(0.0, 1.0),
         }
     }
 }

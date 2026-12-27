@@ -1,10 +1,58 @@
 use std::f32::consts::{PI, SQRT_2, TAU};
 use std::sync::Arc;
 
+use crate::dj_fx::SvfFilter;
 use crate::params::{
     BuiltinLoopPreset, LoopSlotParams, SamplePitchMode, ScaleLockParams, NUM_LOOP_SLOTS,
 };
 use crate::scale_lock::chord_notes_for_scale;
+
+#[inline]
+fn apply_slot_drive(x: f32, drive: f32) -> f32 {
+    if drive <= 0.0 {
+        return x;
+    }
+    // Smooth pre-gain up to ~4.0x (+12 dB) with gentle asymmetric tanh soft-clip
+    // strictly bounded in (-1.0, 1.0) and zero DC offset.
+    let gain = 1.0 + drive * 3.15;
+    let bias = 0.04 * drive;
+    let bias_t = bias.tanh();
+    let norm = 1.0 / (1.0 + bias_t);
+    ((x * gain + bias).tanh() - bias_t) * norm
+}
+
+#[inline]
+fn apply_slot_filter(
+    l: f32,
+    r: f32,
+    filter: f32,
+    fl: &mut SvfFilter,
+    fr: &mut SvfFilter,
+    sr: f32,
+) -> (f32, f32) {
+    const SLOT_FILTER_Q: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let abs_f = filter.abs();
+    if abs_f <= 0.01 {
+        fl.reset();
+        fr.reset();
+        return (l, r);
+    }
+    let amt = ((abs_f - 0.01) / 0.99).clamp(0.0, 1.0);
+    let blend = ((abs_f - 0.01) / 0.03).clamp(0.0, 1.0);
+    if filter < 0.0 {
+        // Exponential LPF sweep: 16 kHz -> 160 Hz
+        let cutoff = 16_000.0 * (160.0_f32 / 16_000.0).powf(amt);
+        let (lp_l, _, _) = fl.process(l, cutoff, SLOT_FILTER_Q, sr);
+        let (lp_r, _, _) = fr.process(r, cutoff, SLOT_FILTER_Q, sr);
+        (l + (lp_l - l) * blend, r + (lp_r - r) * blend)
+    } else {
+        // Exponential HPF sweep: 45 Hz -> 4.5 kHz
+        let cutoff = 45.0 * (4_500.0_f32 / 45.0).powf(amt);
+        let (_, _, hp_l) = fl.process(l, cutoff, SLOT_FILTER_Q, sr);
+        let (_, _, hp_r) = fr.process(r, cutoff, SLOT_FILTER_Q, sr);
+        (l + (hp_l - l) * blend, r + (hp_r - r) * blend)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum QueuedAction {
@@ -234,6 +282,8 @@ struct LoopSlot {
     fading_out: bool,
     grain: GrainState,
     pitch_voice: PitchPlayVoice,
+    filter_l: SvfFilter,
+    filter_r: SvfFilter,
 }
 
 impl Default for LoopSlot {
@@ -249,6 +299,8 @@ impl Default for LoopSlot {
             fading_out: false,
             grain: GrainState::default(),
             pitch_voice: PitchPlayVoice::default(),
+            filter_l: SvfFilter::default(),
+            filter_r: SvfFilter::default(),
         }
     }
 }
@@ -271,6 +323,8 @@ impl LoopSlot {
         self.fade_env = 0.0;
         self.queued_action = None;
         self.grain.reset();
+        self.filter_l.reset();
+        self.filter_r.reset();
     }
 
     fn stop_with_fade(&mut self) {
@@ -614,6 +668,8 @@ impl LoopDeck {
         target.fading_out = false;
         target.grain.reset();
         target.pitch_voice = PitchPlayVoice::default();
+        target.filter_l.reset();
+        target.filter_r.reset();
     }
 
     pub fn load_builtin(
@@ -847,12 +903,23 @@ impl LoopDeck {
     }
 
     pub fn process_frame(&mut self, sc_env: f32, sample_rate: f32) -> (f32, f32) {
+        let (l, r, _, _) = self.process_frame_with_sends(sc_env, sample_rate);
+        (l, r)
+    }
+
+    /// Renders one stereo frame of dry output and post-sculpt FX send `(dry_l, dry_r, fx_l, fx_r)`.
+    /// Performs zero heap allocations.
+    pub fn process_frame_with_sends(
+        &mut self,
+        sc_env: f32,
+        sample_rate: f32,
+    ) -> (f32, f32, f32, f32) {
         if !self
             .slots
             .iter()
             .any(|s| (s.playing || s.pitch_voice.active) && s.is_loaded())
         {
-            return (0.0, 0.0);
+            return (0.0, 0.0, 0.0, 0.0);
         }
 
         let sr = sample_rate.max(8_000.0);
@@ -861,6 +928,8 @@ impl LoopDeck {
         let sc = sc_env.clamp(0.0, 1.0);
         let mut out_l = 0.0_f32;
         let mut out_r = 0.0_f32;
+        let mut fx_l = 0.0_f32;
+        let mut fx_r = 0.0_f32;
 
         for slot in &mut self.slots {
             let len = slot.samples_l.len();
@@ -870,6 +939,8 @@ impl LoopDeck {
                 slot.fading_out = false;
                 slot.fade_env = 0.0;
                 slot.pitch_voice.active = false;
+                slot.filter_l.reset();
+                slot.filter_r.reset();
                 continue;
             }
 
@@ -877,7 +948,18 @@ impl LoopDeck {
             let angle = (slot.params.pan.clamp(-1.0, 1.0) + 1.0) * 0.25 * PI;
             let pan_l = angle.cos() * SQRT_2;
             let pan_r = angle.sin() * SQRT_2;
-            let base_gain = slot.params.level.clamp(0.0, 1.5) * duck;
+            let base_gain = slot.params.level.clamp(0.0, 3.0) * duck;
+            let drive = slot.params.drive.clamp(0.0, 1.0);
+            let filter = slot.params.filter.clamp(-1.0, 1.0);
+            let fx_send = slot.params.fx_send.clamp(0.0, 1.0);
+            let needs_sculpt = drive > 0.0 || filter.abs() > 0.01;
+            let track_slot = needs_sculpt || fx_send > 0.0;
+            if filter.abs() <= 0.01 || slot.params.muted {
+                slot.filter_l.reset();
+                slot.filter_r.reset();
+            }
+            let mut slot_l = 0.0_f32;
+            let mut slot_r = 0.0_f32;
             let (start_idx, end_idx) =
                 active_window(len, slot.params.start_norm, slot.params.end_norm);
             let dir = if slot.params.reverse { -1.0 } else { 1.0 };
@@ -903,9 +985,22 @@ impl LoopDeck {
                     };
 
                     if !slot.params.muted {
-                        let gain = base_gain * slot.fade_env * edge;
-                        out_l += slot.samples_l[idx] * pan_l * gain;
-                        out_r += slot.samples_r[idx] * pan_r * gain;
+                        if needs_sculpt {
+                            let env = slot.fade_env * edge;
+                            slot_l += slot.samples_l[idx] * env;
+                            slot_r += slot.samples_r[idx] * env;
+                        } else {
+                            let gain = base_gain * slot.fade_env * edge;
+                            let dl = slot.samples_l[idx] * pan_l * gain;
+                            let dr = slot.samples_r[idx] * pan_r * gain;
+                            if track_slot {
+                                slot_l += dl;
+                                slot_r += dr;
+                            } else {
+                                out_l += dl;
+                                out_r += dr;
+                            }
+                        }
                     }
 
                     slot.pos_f = (idx + 1) as f64;
@@ -975,9 +1070,22 @@ impl LoopDeck {
                     };
 
                     if !slot.params.muted {
-                        let gain = base_gain * slot.fade_env * edge;
-                        out_l += sl * pan_l * gain;
-                        out_r += sr_samp * pan_r * gain;
+                        if needs_sculpt {
+                            let env = slot.fade_env * edge;
+                            slot_l += sl * env;
+                            slot_r += sr_samp * env;
+                        } else {
+                            let gain = base_gain * slot.fade_env * edge;
+                            let dl = sl * pan_l * gain;
+                            let dr = sr_samp * pan_r * gain;
+                            if track_slot {
+                                slot_l += dl;
+                                slot_r += dr;
+                            } else {
+                                out_l += dl;
+                                out_r += dr;
+                            }
+                        }
                     }
 
                     if slot.fading_out && slot.fade_env <= 0.0 {
@@ -1074,9 +1182,22 @@ impl LoopDeck {
                 };
 
                 if !slot.params.muted {
-                    let gain = base_gain * slot.pitch_voice.env * edge;
-                    out_l += pl * pan_l * gain;
-                    out_r += pr * pan_r * gain;
+                    if needs_sculpt {
+                        let env = slot.pitch_voice.env * edge;
+                        slot_l += pl * env;
+                        slot_r += pr * env;
+                    } else {
+                        let gain = base_gain * slot.pitch_voice.env * edge;
+                        let dl = pl * pan_l * gain;
+                        let dr = pr * pan_r * gain;
+                        if track_slot {
+                            slot_l += dl;
+                            slot_r += dr;
+                        } else {
+                            out_l += dl;
+                            out_r += dr;
+                        }
+                    }
                 }
 
                 if slot.pitch_voice.releasing && slot.pitch_voice.env <= 0.0 {
@@ -1099,9 +1220,33 @@ impl LoopDeck {
                     slot.pitch_voice.grain.reset();
                 }
             }
+
+            if track_slot && !slot.params.muted {
+                let (dry_l, dry_r) = if needs_sculpt {
+                    let mut sl = apply_slot_drive(slot_l, drive);
+                    let mut sr_out = apply_slot_drive(slot_r, drive);
+                    (sl, sr_out) = apply_slot_filter(
+                        sl,
+                        sr_out,
+                        filter,
+                        &mut slot.filter_l,
+                        &mut slot.filter_r,
+                        sr,
+                    );
+                    (sl * pan_l * base_gain, sr_out * pan_r * base_gain)
+                } else {
+                    (slot_l, slot_r)
+                };
+                out_l += dry_l;
+                out_r += dry_r;
+                if fx_send > 0.0 {
+                    fx_l += dry_l * fx_send;
+                    fx_r += dry_r * fx_send;
+                }
+            }
         }
 
-        (out_l, out_r)
+        (out_l, out_r, fx_l, fx_r)
     }
 
     pub fn loaded_flags(&self) -> [bool; NUM_LOOP_SLOTS] {
@@ -1614,5 +1759,387 @@ mod tests {
         // Silent buffer stays all zeros
         deck.load_slot(1, vec![0.0; 512], vec![0.0; 512], LoopSlotParams::default());
         assert!(deck.slot_waveform_peaks(1, 16).iter().all(|&p| p == 0.0));
+    }
+
+    #[test]
+    fn loop_slot_level_clamps_up_to_300_percent_and_scales_output() {
+        let clamped = LoopSlotParams {
+            level: 5.0,
+            drive: 2.0,
+            filter: -2.0,
+            fx_send: 2.0,
+            ..LoopSlotParams::default()
+        }
+        .clamped();
+        assert_eq!(clamped.level, 3.0);
+        assert_eq!(clamped.drive, 1.0);
+        assert_eq!(clamped.filter, -1.0);
+        assert_eq!(clamped.fx_send, 1.0);
+
+        let clamped_low = LoopSlotParams {
+            level: -1.0,
+            drive: -1.0,
+            filter: 2.0,
+            fx_send: -1.0,
+            ..LoopSlotParams::default()
+        }
+        .clamped();
+        assert_eq!(clamped_low.level, 0.0);
+        assert_eq!(clamped_low.drive, 0.0);
+        assert_eq!(clamped_low.filter, 1.0);
+        assert_eq!(clamped_low.fx_send, 0.0);
+
+        let sr = 48_000.0_f32;
+        let render_peak = |level: f32| -> f32 {
+            let mut deck = LoopDeck::new();
+            deck.load_slot(
+                0,
+                vec![0.4; 4_000],
+                vec![0.4; 4_000],
+                LoopSlotParams {
+                    level,
+                    sidechain: 0.0,
+                    quantized_launch: false,
+                    ..LoopSlotParams::default()
+                },
+            );
+            deck.trigger_slot(0, false);
+            for _ in 0..500 {
+                deck.process_frame(0.0, sr);
+            }
+            deck.process_frame(0.0, sr).0
+        };
+
+        let p1 = render_peak(1.0);
+        let p3 = render_peak(3.0);
+        assert!(
+            (p3 / p1 - 3.0).abs() < 0.02,
+            "level 3.0 should output ~3x level 1.0 (p1={p1}, p3={p3})"
+        );
+    }
+
+    #[test]
+    fn loop_slot_drive_boosts_quiet_signal_and_soft_limits_loud_signal() {
+        let sr = 48_000.0_f32;
+        let render_rms_and_peak = |amp: f32, drive: f32| -> (f32, f32) {
+            let buf = (0..4_000)
+                .map(|i| (TAU * 300.0 * i as f32 / sr).sin() * amp)
+                .collect::<Vec<_>>();
+            let mut deck = LoopDeck::new();
+            deck.load_slot(
+                0,
+                buf.clone(),
+                buf,
+                LoopSlotParams {
+                    level: 1.0,
+                    drive,
+                    sidechain: 0.0,
+                    quantized_launch: false,
+                    ..LoopSlotParams::default()
+                },
+            );
+            deck.trigger_slot(0, false);
+            let mut sum_sq = 0.0_f64;
+            let mut peak = 0.0_f32;
+            let count = 2_000;
+            for i in 0..3_000 {
+                let (l, r) = deck.process_frame(0.0, sr);
+                assert!(l.is_finite() && r.is_finite());
+                if i >= 1_000 {
+                    sum_sq += (l as f64) * (l as f64);
+                    peak = peak.max(l.abs()).max(r.abs());
+                }
+            }
+            ((sum_sq / count as f64).sqrt() as f32, peak)
+        };
+
+        let (quiet_dry_rms, _) = render_rms_and_peak(0.05, 0.0);
+        let (quiet_wet_rms, _) = render_rms_and_peak(0.05, 1.0);
+        let boost_ratio = quiet_wet_rms / quiet_dry_rms;
+        assert!(
+            boost_ratio > 3.2 && boost_ratio < 4.5,
+            "full drive should boost quiet signal by ~+12 dB (ratio={boost_ratio})"
+        );
+
+        let (_, loud_wet_peak) = render_rms_and_peak(0.95, 1.0);
+        assert!(
+            loud_wet_peak <= 1.0,
+            "full drive must soft-limit loud signal without harsh digital clip (peak={loud_wet_peak})"
+        );
+    }
+
+    #[test]
+    fn loop_slot_drive_works_with_level_fader_and_pitch_play_voice() {
+        let sr = 48_000.0_f32;
+        let buf = sine_buffer(sr, 440.0, 24_000);
+        let render_pitch_rms = |drive: f32, level: f32| -> f32 {
+            let mut deck = LoopDeck::new();
+            deck.load_slot(
+                0,
+                buf.clone(),
+                buf.clone(),
+                LoopSlotParams {
+                    level,
+                    drive,
+                    sidechain: 0.0,
+                    quantized_launch: false,
+                    ..LoopSlotParams::default()
+                },
+            );
+            deck.trigger_pitch_note(0, 0.0);
+            let mut sum_sq = 0.0_f64;
+            for i in 0..3_000 {
+                let (l, _) = deck.process_frame(0.0, sr);
+                if i >= 1_000 {
+                    sum_sq += (l as f64) * (l as f64);
+                }
+            }
+            (sum_sq / 2_000.0).sqrt() as f32
+        };
+
+        let dry = render_pitch_rms(0.0, 1.0);
+        let driven_1x = render_pitch_rms(1.0, 1.0);
+        let driven_2x = render_pitch_rms(1.0, 2.0);
+        assert!(
+            driven_1x > dry * 1.2,
+            "drive must process Pitch Play voice (dry={dry}, driven={driven_1x})"
+        );
+        assert!(
+            (driven_2x / driven_1x - 2.0).abs() < 0.05,
+            "level fader must still scale cleanly above 1.0 when drive is active (1x={driven_1x}, 2x={driven_2x})"
+        );
+    }
+
+    #[test]
+    fn loop_slot_bipolar_filter_attenuates_highs_in_lpf_and_lows_in_hpf_and_bypasses_deadzone() {
+        let sr = 48_000.0_f32;
+        let measure_rms = |freq: f32, filter: f32| -> f32 {
+            let buf = sine_buffer(sr, freq, 24_000);
+            let mut deck = LoopDeck::new();
+            deck.load_slot(
+                0,
+                buf.clone(),
+                buf,
+                LoopSlotParams {
+                    level: 1.0,
+                    filter,
+                    sidechain: 0.0,
+                    quantized_launch: false,
+                    ..LoopSlotParams::default()
+                },
+            );
+            deck.trigger_slot(0, false);
+            let mut sum_sq = 0.0_f64;
+            let mut n = 0;
+            for i in 0..8_000 {
+                let (l, r) = deck.process_frame(0.0, sr);
+                assert!(l.is_finite() && r.is_finite());
+                if i >= 4_000 {
+                    sum_sq += (l as f64) * (l as f64);
+                    n += 1;
+                }
+            }
+            (sum_sq / n as f64).sqrt() as f32
+        };
+
+        // LPF (-1.0) attenuates 4 kHz strongly while preserving 100 Hz
+        let high_dry = measure_rms(4_000.0, 0.0);
+        let high_lpf = measure_rms(4_000.0, -1.0);
+        let low_dry = measure_rms(100.0, 0.0);
+        let low_lpf = measure_rms(100.0, -1.0);
+        assert!(
+            high_lpf < high_dry * 0.05,
+            "LPF should strongly attenuate 4 kHz (dry={high_dry}, lpf={high_lpf})"
+        );
+        assert!(
+            low_lpf > low_dry * 0.7,
+            "LPF should pass 100 Hz cleanly (dry={low_dry}, lpf={low_lpf})"
+        );
+
+        // HPF (+1.0) attenuates 100 Hz strongly while preserving 6 kHz
+        let low_hpf = measure_rms(100.0, 1.0);
+        let vhigh_dry = measure_rms(6_000.0, 0.0);
+        let vhigh_hpf = measure_rms(6_000.0, 1.0);
+        assert!(
+            low_hpf < low_dry * 0.05,
+            "HPF should strongly attenuate 100 Hz (dry={low_dry}, hpf={low_hpf})"
+        );
+        assert!(
+            vhigh_hpf > vhigh_dry * 0.7,
+            "HPF should pass 6 kHz cleanly (dry={vhigh_dry}, hpf={vhigh_hpf})"
+        );
+
+        // Deadzone |filter| <= 0.01 must be bit-identical to filter == 0.0
+        let buf = sine_buffer(sr, 440.0, 4_000);
+        let render_vec = |filter: f32| -> Vec<(f32, f32)> {
+            let mut deck = LoopDeck::new();
+            deck.load_slot(
+                0,
+                buf.clone(),
+                buf.clone(),
+                LoopSlotParams {
+                    level: 1.0,
+                    filter,
+                    sidechain: 0.0,
+                    quantized_launch: false,
+                    ..LoopSlotParams::default()
+                },
+            );
+            deck.trigger_slot(0, false);
+            (0..512).map(|_| deck.process_frame(0.0, sr)).collect()
+        };
+        let zero = render_vec(0.0);
+        for f in [-0.01_f32, 0.01_f32] {
+            let dz = render_vec(f);
+            for (i, (a, b)) in zero.iter().zip(dz.iter()).enumerate() {
+                assert_eq!(
+                    (a.0.to_bits(), a.1.to_bits()),
+                    (b.0.to_bits(), b.1.to_bits()),
+                    "deadzone filter={f} diverged at frame {i}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn loop_slot_process_frame_with_sends_matches_dry_and_emits_zero_when_fx_send_zero() {
+        let sr = 48_000.0_f32;
+        let buf = sine_buffer(sr, 440.0, 4_000);
+        let mut deck_neutral = LoopDeck::new();
+        let mut deck_send = LoopDeck::new();
+        deck_neutral.load_slot(
+            0,
+            buf.clone(),
+            buf.clone(),
+            LoopSlotParams {
+                level: 1.0,
+                drive: 0.0,
+                filter: 0.0,
+                fx_send: 0.0,
+                sidechain: 0.0,
+                quantized_launch: false,
+                ..LoopSlotParams::default()
+            },
+        );
+        deck_send.load_slot(
+            0,
+            buf.clone(),
+            buf,
+            LoopSlotParams {
+                level: 1.0,
+                drive: 0.0,
+                filter: 0.0,
+                fx_send: 0.5,
+                sidechain: 0.0,
+                quantized_launch: false,
+                ..LoopSlotParams::default()
+            },
+        );
+        deck_neutral.trigger_slot(0, false);
+        deck_send.trigger_slot(0, false);
+
+        for i in 0..1_000 {
+            let (dl, dr, fl, fr) = deck_neutral.process_frame_with_sends(0.0, sr);
+            assert_eq!((fl, fr), (0.0, 0.0), "fx_send=0 must emit exact zero send");
+            let (sdl, sdr, sfl, sfr) = deck_send.process_frame_with_sends(0.0, sr);
+            assert_eq!(
+                (dl.to_bits(), dr.to_bits()),
+                (sdl.to_bits(), sdr.to_bits()),
+                "fx_send must not alter dry output at frame {i}"
+            );
+            assert!(
+                (sfl - dl * 0.5).abs() < 1e-6 && (sfr - dr * 0.5).abs() < 1e-6,
+                "fx_send=0.5 must scale dry stereo signal by 0.5 at frame {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn loop_slot_filter_state_resets_on_trigger_clear_and_load() {
+        let sr = 48_000.0_f32;
+        let buf = vec![0.8_f32; 2_000];
+        let mut deck_a = LoopDeck::new();
+        deck_a.load_slot(
+            0,
+            buf.clone(),
+            buf.clone(),
+            LoopSlotParams {
+                level: 1.0,
+                filter: -0.9,
+                sidechain: 0.0,
+                quantized_launch: false,
+                ..LoopSlotParams::default()
+            },
+        );
+        deck_a.trigger_slot(0, false);
+        for _ in 0..500 {
+            deck_a.process_frame(0.0, sr);
+        }
+        // Re-triggering (stop + start_now) must match a brand-new deck bit-for-bit
+        deck_a.stop_slot(0, true, false);
+        deck_a.trigger_slot(0, false);
+
+        let mut deck_b = LoopDeck::new();
+        deck_b.load_slot(
+            0,
+            buf.clone(),
+            buf.clone(),
+            LoopSlotParams {
+                level: 1.0,
+                filter: -0.9,
+                sidechain: 0.0,
+                quantized_launch: false,
+                ..LoopSlotParams::default()
+            },
+        );
+        deck_b.trigger_slot(0, false);
+        for i in 0..64 {
+            let a = deck_a.process_frame(0.0, sr);
+            let b = deck_b.process_frame(0.0, sr);
+            assert_eq!(
+                (a.0.to_bits(), a.1.to_bits()),
+                (b.0.to_bits(), b.1.to_bits()),
+                "filter state leaked across retrigger at sample {i}"
+            );
+        }
+
+        // clear_slot followed by load_slot also resets filter state cleanly
+        deck_a.clear_slot(0);
+        deck_a.load_slot(
+            0,
+            buf.clone(),
+            buf,
+            LoopSlotParams {
+                level: 1.0,
+                filter: -0.9,
+                sidechain: 0.0,
+                quantized_launch: false,
+                ..LoopSlotParams::default()
+            },
+        );
+        deck_a.trigger_slot(0, false);
+        let mut deck_c = LoopDeck::new();
+        deck_c.load_slot(
+            0,
+            vec![0.8_f32; 2_000],
+            vec![0.8_f32; 2_000],
+            LoopSlotParams {
+                level: 1.0,
+                filter: -0.9,
+                sidechain: 0.0,
+                quantized_launch: false,
+                ..LoopSlotParams::default()
+            },
+        );
+        deck_c.trigger_slot(0, false);
+        for i in 0..64 {
+            let a = deck_a.process_frame(0.0, sr);
+            let c = deck_c.process_frame(0.0, sr);
+            assert_eq!(
+                (a.0.to_bits(), a.1.to_bits()),
+                (c.0.to_bits(), c.1.to_bits()),
+                "filter state leaked across clear/load at sample {i}"
+            );
+        }
     }
 }

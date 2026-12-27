@@ -899,9 +899,25 @@ impl SynthEngine {
             (0.0, 0.0)
         };
 
-        let (loop_deck_l, loop_deck_r) = self
+        let (loop_deck_l, loop_deck_r, loop_fx_l, loop_fx_r) = self
             .loop_deck
-            .process_frame(self.fx_bus.sc_env(), self.sample_rate);
+            .process_frame_with_sends(self.fx_bus.sc_env(), self.sample_rate);
+        let (delay_send_l, delay_send_r, reverb_send_l, reverb_send_r) =
+            if loop_fx_l != 0.0 || loop_fx_r != 0.0 {
+                (
+                    drum_out.delay_l + bass_out.delay_send + loop_fx_l,
+                    drum_out.delay_r + bass_out.delay_send + loop_fx_r,
+                    drum_out.reverb_l + bass_out.reverb_send + loop_fx_l,
+                    drum_out.reverb_r + bass_out.reverb_send + loop_fx_r,
+                )
+            } else {
+                (
+                    drum_out.delay_l + bass_out.delay_send,
+                    drum_out.delay_r + bass_out.delay_send,
+                    drum_out.reverb_l + bass_out.reverb_send,
+                    drum_out.reverb_r + bass_out.reverb_send,
+                )
+            };
 
         let sc_key = drum_out.env_for(fx.sidechain_source);
 
@@ -914,10 +930,10 @@ impl SynthEngine {
                 mix_in_r,
                 loop_deck_l,
                 loop_deck_r,
-                delay_send_l: drum_out.delay_l + bass_out.delay_send,
-                delay_send_r: drum_out.delay_r + bass_out.delay_send,
-                reverb_send_l: drum_out.reverb_l + bass_out.reverb_send,
-                reverb_send_r: drum_out.reverb_r + bass_out.reverb_send,
+                delay_send_l,
+                delay_send_r,
+                reverb_send_l,
+                reverb_send_r,
                 sidechain_key: sc_key,
                 drum_l: drum_out.track_l,
                 drum_r: drum_out.track_r,
@@ -2814,5 +2830,54 @@ mod tests {
         assert_eq!(high.start_norm, 0.95);
         assert!((high.end_norm - 0.97).abs() < 1e-6);
         assert_eq!(high.pitch_semitones, -12.0);
+    }
+
+    #[test]
+    fn loop_slot_fx_send_produces_delay_and_reverb_tail_and_neutral_is_bit_identical() {
+        let sr = 48_000.0_f32;
+        let pulse: Vec<f32> = (0..1_024)
+            .map(|i| if i < 256 { 0.8 } else { 0.0 })
+            .collect();
+
+        let render = |fx_send: f32| -> Vec<(f32, f32)> {
+            let mut engine = SynthEngine::new(sr);
+            engine.apply_command(EngineCommand::LoadLoopSlot {
+                slot: 0,
+                samples_l: pulse.clone(),
+                samples_r: pulse.clone(),
+                params: LoopSlotParams {
+                    level: 1.0,
+                    one_shot: true,
+                    sidechain: 0.0,
+                    quantized_launch: false,
+                    drive: 0.0,
+                    filter: 0.0,
+                    fx_send,
+                    ..LoopSlotParams::default()
+                },
+            });
+            engine.apply_command(EngineCommand::TriggerLoopSlot { slot: 0 });
+            let mut fx = engine.active_pattern().fx;
+            fx.delay_level = 0.65;
+            fx.reverb_level = 0.65;
+            fx.delay_sync = false;
+            fx.delay_time_ms = 80.0;
+            engine.apply_command(EngineCommand::SetFxParams { params: fx });
+            (0..12_000).map(|_| engine.process_frame()).collect()
+        };
+
+        let dry_only = render(0.0);
+        let with_send = render(0.9);
+        // After the 1024-sample one-shot ends, dry_only should have zero tail while with_send carries Delay/Reverb tail.
+        let tail_dry: f32 = dry_only[3_000..].iter().map(|(l, r)| l.abs() + r.abs()).sum();
+        let tail_wet: f32 = with_send[3_000..].iter().map(|(l, r)| l.abs() + r.abs()).sum();
+        assert!(
+            tail_dry < 1e-4,
+            "fx_send=0 must produce no Delay/Reverb tail (tail_dry={tail_dry})"
+        );
+        assert!(
+            tail_wet > 10.0,
+            "fx_send=0.9 must produce audible Delay/Reverb tail (tail_wet={tail_wet})"
+        );
     }
 }

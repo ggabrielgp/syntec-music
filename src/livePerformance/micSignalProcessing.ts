@@ -10,10 +10,10 @@ const PREROLL_SECONDS = 0.01;
 const POSTROLL_SECONDS = 0.035;
 const MIN_CLIP_SECONDS = 0.08;
 const MIN_AUDIBLE_PEAK = 0.0015;
-const TARGET_P99_LEVEL = 0.78;
-const TARGET_ACTIVE_RMS = 0.24;
-const NORMALIZE_MAX_GAIN = 22.0;
-const SOFT_LIMIT_KNEE = 0.84;
+const TARGET_P99_LEVEL = 0.88;
+const TARGET_ACTIVE_RMS = 0.30;
+const NORMALIZE_MAX_GAIN = 28.0;
+const SOFT_LIMIT_KNEE = 0.78;
 const EDGE_FADE_SECONDS = 0.008;
 
 export interface ProcessedMicPcm {
@@ -145,7 +145,7 @@ function softLimit(x: number): number {
  * 1) 75 Hz rumble/chassis-thump HPF + DC removal
  * 2) Finger-tap edge guard (strips touch clicks at start/end of REC button press)
  * 3) Leading & trailing silence trim while preserving short hits
- * 4) Transient-proof p99/RMS-aware leveling (up to 22x) + soft-clip limiter
+ * 4) Transient-proof p99/RMS-aware leveling (up to 28x) + soft-clip limiter
  * 5) Click-free 8 ms edge fades + stereo dual-mono output
  */
 export function processCapturedMicPcm(
@@ -232,8 +232,9 @@ export function processCapturedMicPcm(
   const activeRms = activeCount > 0 ? Math.sqrt(activeSumSq / activeCount) : clipPeak * 0.5;
   const gainFromP99 = clipP99 > 1e-4 ? TARGET_P99_LEVEL / clipP99 : NORMALIZE_MAX_GAIN;
   const gainFromRms = activeRms > 1e-4 ? TARGET_ACTIVE_RMS / activeRms : NORMALIZE_MAX_GAIN;
-  // Blend conservatively so percussive hits stay dynamic while quiet voice gets strong lift.
-  const desiredGain = Math.min(gainFromP99, gainFromRms * 1.15);
+  // Allow high-crest speech to lift up to 2.2x above the p99 cap so lone consonants/taps
+  // do not starve vocal RMS, while softLimit prevents harsh clipping.
+  const desiredGain = Math.max(gainFromP99, Math.min(gainFromRms, gainFromP99 * 2.2));
   const appliedGain = Math.max(0.5, Math.min(NORMALIZE_MAX_GAIN, desiredGain));
 
   const outL = new Float32Array(trimmed.length);

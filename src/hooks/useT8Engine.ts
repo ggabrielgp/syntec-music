@@ -196,7 +196,7 @@ function clampLoopSlotParams(params: LoopSlotParams): LoopSlotParams {
   const startNorm = clamp(finiteOr(params.start_norm, DEFAULT_LOOP_SLOT_PARAMS.start_norm), 0, 0.95);
   const minEnd = Math.max(0.05, startNorm + 0.02);
   return {
-    level: clamp(finiteOr(params.level, DEFAULT_LOOP_SLOT_PARAMS.level), 0, 1.5),
+    level: clamp(finiteOr(params.level, DEFAULT_LOOP_SLOT_PARAMS.level), 0, 3.0),
     pan: clamp(finiteOr(params.pan, DEFAULT_LOOP_SLOT_PARAMS.pan), -1, 1),
     one_shot: Boolean(params.one_shot),
     sidechain: clamp(finiteOr(params.sidechain, DEFAULT_LOOP_SLOT_PARAMS.sidechain), 0, 1),
@@ -211,6 +211,9 @@ function clampLoopSlotParams(params: LoopSlotParams): LoopSlotParams {
     start_norm: startNorm,
     end_norm: clamp(finiteOr(params.end_norm, DEFAULT_LOOP_SLOT_PARAMS.end_norm), minEnd, 1),
     reverse: Boolean(params.reverse),
+    drive: clamp(finiteOr(params.drive, DEFAULT_LOOP_SLOT_PARAMS.drive), 0, 1),
+    filter: clamp(finiteOr(params.filter, DEFAULT_LOOP_SLOT_PARAMS.filter), -1, 1),
+    fx_send: clamp(finiteOr(params.fx_send, DEFAULT_LOOP_SLOT_PARAMS.fx_send), 0, 1),
   };
 }
 

@@ -325,6 +325,9 @@ export interface LoopSlotParams {
   start_norm: number;
   end_norm: number;
   reverse: boolean;
+  drive: number;
+  filter: number;
+  fx_send: number;
 }
 
 export const DEFAULT_LOOP_SLOT_PARAMS: LoopSlotParams = {
@@ -339,6 +342,9 @@ export const DEFAULT_LOOP_SLOT_PARAMS: LoopSlotParams = {
   start_norm: 0,
   end_norm: 1,
   reverse: false,
+  drive: 0,
+  filter: 0,
+  fx_send: 0,
 };
 
 export interface TelemetrySnapshot {

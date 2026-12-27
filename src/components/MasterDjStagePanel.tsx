@@ -256,6 +256,12 @@ function formatFilterReadout(filter: number): string {
   return filter < 0 ? `LPF ${pct}%` : `HPF ${pct}%`;
 }
 
+function formatSlotFilterReadout(filter: number): string {
+  if (Math.abs(filter) <= 0.01) return "FLAT";
+  const pct = Math.round(Math.abs(filter) * 100);
+  return filter < 0 ? `LPF ${pct}%` : `HPF ${pct}%`;
+}
+
 function formatSignedPct(value: number): string {
   const pct = Math.round(value * 100);
   if (pct === 0) return "0%";
@@ -380,8 +386,11 @@ export function MasterDjStagePanel({
       const targetSlot = recTargetSlotRef.current;
       const label = `Mic ${durationSec.toFixed(1)}s`;
       onLoadLoopSlotSamples(targetSlot, label, samplesL, samplesR, {
-        level: 0.95,
-        sidechain: 0.2,
+        level: 1.25,
+        drive: 0.2,
+        filter: 0,
+        fx_send: 0,
+        sidechain: 0.15,
         muted: false,
         one_shot: true,
         quantized_launch: false,
@@ -1464,24 +1473,86 @@ export function MasterDjStagePanel({
           {/* 4. SCULPT STRIP */}
           <div className="dj-card dj-sampler-sculpt-card">
             <div className="dj-sampler-sculpt-grid">
-              <div className="dj-sampler-pitch-block">
-                <Knob
-                  label="PITCH"
-                  value={activeSlotParams.pitch_semitones}
-                  min={-12}
-                  max={12}
-                  defaultValue={0}
-                  collar="orange"
-                  variant="halo"
-                  formatValue={formatPitchSemitones}
-                  onChange={(v) =>
-                    onUpdateLoopSlotParams(selectedSlot, { pitch_semitones: v })
-                  }
-                  title="Slot pitch shift (-12 to +12 semitones · double-tap = 0 st)"
-                />
-                <span className="dj-knob-readout">
-                  {formatPitchSemitones(activeSlotParams.pitch_semitones)}
-                </span>
+              <div className="dj-sampler-knobs-row">
+                <div className="dj-sampler-knob-cell">
+                  <Knob
+                    label="PITCH"
+                    value={activeSlotParams.pitch_semitones}
+                    min={-12}
+                    max={12}
+                    defaultValue={0}
+                    collar="orange"
+                    variant="halo"
+                    formatValue={formatPitchSemitones}
+                    onChange={(v) =>
+                      onUpdateLoopSlotParams(selectedSlot, { pitch_semitones: v })
+                    }
+                    title="Slot pitch shift (-12 to +12 semitones · double-tap = 0 st)"
+                  />
+                  <span className="dj-knob-readout">
+                    {formatPitchSemitones(activeSlotParams.pitch_semitones)}
+                  </span>
+                </div>
+
+                <div className="dj-sampler-knob-cell">
+                  <Knob
+                    label="DRIVE"
+                    value={activeSlotParams.drive}
+                    min={0}
+                    max={1}
+                    defaultValue={0}
+                    collar="orange"
+                    variant="halo"
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) =>
+                      onUpdateLoopSlotParams(selectedSlot, { drive: v })
+                    }
+                    title="Vocal punch / soft-saturation boost (0% to 100% · double-tap = 0%)"
+                  />
+                  <span className="dj-knob-readout">
+                    {Math.round(activeSlotParams.drive * 100)}%
+                  </span>
+                </div>
+
+                <div className="dj-sampler-knob-cell is-filter">
+                  <Knob
+                    label="FILTER"
+                    value={activeSlotParams.filter}
+                    min={-1}
+                    max={1}
+                    defaultValue={0}
+                    collar="none"
+                    variant="halo"
+                    formatValue={formatSlotFilterReadout}
+                    onChange={(v) =>
+                      onUpdateLoopSlotParams(selectedSlot, { filter: v })
+                    }
+                    title="Per-slot bipolar DJ filter (LPF left · FLAT center · HPF right · double-tap = FLAT)"
+                  />
+                  <span className="dj-knob-readout">
+                    {formatSlotFilterReadout(activeSlotParams.filter)}
+                  </span>
+                </div>
+
+                <div className="dj-sampler-knob-cell is-fx-send">
+                  <Knob
+                    label="FX SEND"
+                    value={activeSlotParams.fx_send}
+                    min={0}
+                    max={1}
+                    defaultValue={0}
+                    collar="none"
+                    variant="halo"
+                    formatValue={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) =>
+                      onUpdateLoopSlotParams(selectedSlot, { fx_send: v })
+                    }
+                    title="Send slot stereo output to T-8 delay and reverb (0% to 100% · double-tap = 0%)"
+                  />
+                  <span className="dj-knob-readout">
+                    {Math.round(activeSlotParams.fx_send * 100)}%
+                  </span>
+                </div>
               </div>
 
               <div className="dj-sampler-toggles-grid">
@@ -1580,7 +1651,7 @@ export function MasterDjStagePanel({
                     variant="default"
                     accent="emerald"
                     min={0}
-                    max={1.5}
+                    max={3.0}
                     defaultValue={DEFAULT_LOOP_SLOT_PARAMS.level}
                     detentValue={1.0}
                     value={activeSlotParams.level}
@@ -1589,7 +1660,7 @@ export function MasterDjStagePanel({
                     onChange={(v) =>
                       onUpdateLoopSlotParams(selectedSlot, { level: v })
                     }
-                    title="Slot level (detent at 100% · pull down for FINE 4× · double-tap = 85%)"
+                    title="Slot level (0–300% · detent at 100% · pull down for FINE 4× · double-tap = 85%)"
                   />
                   <span className="dj-band-val">
                     {Math.round(activeSlotParams.level * 100)}%
@@ -2328,7 +2399,7 @@ export function MasterDjStagePanel({
                         variant="compact"
                         accent="emerald"
                         min={0}
-                        max={1.5}
+                        max={3.0}
                         defaultValue={DEFAULT_LOOP_SLOT_PARAMS.level}
                         detentValue={1.0}
                         value={slotParams.level}
@@ -2337,7 +2408,7 @@ export function MasterDjStagePanel({
                         onChange={(v) =>
                           onUpdateLoopSlotParams(i, { level: v })
                         }
-                        title="Slot level (detent at 100% · pull down for FINE 4× · double-tap = 85%)"
+                        title="Slot level (0–300% · detent at 100% · pull down for FINE 4× · double-tap = 85%)"
                       />
                       <span className="dj-band-val">
                         {Math.round(slotParams.level * 100)}%

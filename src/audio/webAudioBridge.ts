@@ -8,8 +8,8 @@ import {
 } from "../types/t8";
 
 const STORAGE_KEY = BANK_STORAGE_KEY;
-const WORKLET_URL = "/t8-worklet.js?v=5";
-const WASM_URL_PATH = "/wasm/syntec_wasm_bg.wasm?v=5";
+const WORKLET_URL = "/t8-worklet.js?v=6";
+const WASM_URL_PATH = "/wasm/syntec_wasm_bg.wasm?v=6";
 
 function setBrowserAudioSessionType(mode: "playback" | "play-and-record"): void {
   try {
