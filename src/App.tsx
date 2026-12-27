@@ -159,6 +159,7 @@ export default function App() {
 
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [djStageOpen, setDjStageOpen] = useState<boolean>(false);
+  const [quickJumpTarget, setQuickJumpTarget] = useState<"t8" | "dj">("t8");
   const [liveKeysEnabled, setLiveKeysEnabled] = useState<boolean>(true);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
   const [view3D, setView3D] = useState<boolean>(() => settings.defaultView3D);
@@ -195,6 +196,71 @@ export default function App() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!djStageOpen) {
+      setQuickJumpTarget("t8");
+      return;
+    }
+
+    const updateTarget = () => {
+      const t8El = document.querySelector<HTMLElement>(".t8-stage-slot");
+      const djEl = document.querySelector<HTMLElement>(".dj-stage-panel");
+      if (!t8El || !djEl) return;
+      const t8Rect = t8El.getBoundingClientRect();
+      const djRect = djEl.getBoundingClientRect();
+      const viewportMid = window.innerHeight * 0.5;
+      const djTopVisible = djRect.top >= -40;
+      const viewingT8 = !djTopVisible && (t8Rect.top <= viewportMid || djRect.bottom < viewportMid);
+      setQuickJumpTarget(viewingT8 ? "dj" : "t8");
+    };
+
+    updateTarget();
+    let rafId = 0;
+    const onScrollOrResize = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        updateTarget();
+      });
+    };
+
+    window.addEventListener("scroll", onScrollOrResize, { passive: true });
+    window.addEventListener("resize", onScrollOrResize, { passive: true });
+    window.visualViewport?.addEventListener("resize", onScrollOrResize, { passive: true });
+
+    let observer: IntersectionObserver | null = null;
+    const t8El = document.querySelector<HTMLElement>(".t8-stage-slot");
+    const djEl = document.querySelector<HTMLElement>(".dj-stage-panel");
+    if (typeof IntersectionObserver !== "undefined" && (t8El || djEl)) {
+      observer = new IntersectionObserver(updateTarget, {
+        threshold: [0, 0.15, 0.35, 0.5, 0.75, 1],
+      });
+      if (t8El) observer.observe(t8El);
+      if (djEl) observer.observe(djEl);
+    }
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", onScrollOrResize);
+      window.removeEventListener("resize", onScrollOrResize);
+      window.visualViewport?.removeEventListener("resize", onScrollOrResize);
+      observer?.disconnect();
+    };
+  }, [djStageOpen]);
+
+  const handleQuickJump = () => {
+    const selector = quickJumpTarget === "t8" ? ".t8-stage-slot" : ".dj-stage-panel";
+    const target = document.querySelector<HTMLElement>(selector);
+    if (!target) return;
+    const prefersReduced =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({
+      behavior: prefersReduced ? "auto" : "smooth",
+      block: "start",
+    });
+  };
   const { portraitLock, compactLandscape } = useViewportLayout(menuOpen);
   const tutorial = useTutorial({
     pattern: activePattern,
@@ -1819,7 +1885,7 @@ export default function App() {
 
   return (
     <div
-      className={`t8-desk ${compactLandscape ? "is-compact-landscape" : ""} ${portraitLock ? "is-portrait-lock" : ""}`}
+      className={`t8-desk ${compactLandscape ? "is-compact-landscape" : ""} ${portraitLock ? "is-portrait-lock" : ""} ${djStageOpen ? "is-dj-open" : ""}`}
       data-engine-bpm={telemetry.bpm.toFixed(1)}
       data-engine-pattern={String(telemetry.active_pattern)}
       data-engine-playing={telemetry.playing ? "1" : "0"}
@@ -3108,6 +3174,22 @@ export default function App() {
       />
       {tutorial.phase === "exit" && (
         <TutorialExitDialog onRestore={tutorial.restoreSnapshot} onKeep={tutorial.keepWork} />
+      )}
+
+      {djStageOpen && (
+        <button
+          type="button"
+          className={`dj-quick-jump-pill ${quickJumpTarget === "dj" ? "is-to-dj" : "is-to-t8"}`}
+          onClick={handleQuickJump}
+          aria-label={
+            quickJumpTarget === "t8" ? "Scroll down to T-8 desk" : "Scroll up to Live DJ stage"
+          }
+        >
+          <span className="dj-quick-jump-arrow" aria-hidden="true">
+            {quickJumpTarget === "t8" ? "↓" : "↑"}
+          </span>
+          <span>{quickJumpTarget === "t8" ? "T-8" : "LIVE DJ"}</span>
+        </button>
       )}
     </div>
   );

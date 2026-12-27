@@ -67,6 +67,7 @@ body,
   font-family: var(--font-silk);
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
+  overflow-x: clip;
 }
 
 /* Studio desk: warm key light, vignette, and tactile baked grain (both 3D and Flat) */
@@ -79,6 +80,8 @@ body,
   justify-content: center;
   padding: 10px 20px 18px;
   gap: 8px;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 
 .t8-studio-vignette,
@@ -2146,6 +2149,12 @@ body,
   justify-content: center;
   position: relative;
   z-index: 2;
+  touch-action: pan-y;
+  scroll-margin-top: 10px;
+}
+
+.t8-panel-wrap {
+  touch-action: pan-y;
 }
 
 .t8-drawer-close {
@@ -2424,15 +2433,37 @@ html.t8-compact-landscape .t8-desk {
 }
 
 html.t8-compact-landscape:has(.dj-stage-panel),
-html.t8-compact-landscape:has(.dj-stage-panel) body,
-html.t8-compact-landscape:has(.dj-stage-panel) #root,
-html.t8-compact-landscape .t8-desk:has(.dj-stage-panel) {
+html.t8-compact-landscape:has(.t8-desk.is-dj-open) {
   height: auto;
   min-height: 100dvh;
   overflow-x: hidden;
+  overflow-x: clip;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  overscroll-behavior-y: contain;
+  overscroll-behavior-y: auto;
+}
+
+html.t8-compact-landscape:has(.dj-stage-panel) body,
+html.t8-compact-landscape:has(.dj-stage-panel) #root,
+html.t8-compact-landscape .t8-desk:has(.dj-stage-panel),
+html.t8-compact-landscape:has(.t8-desk.is-dj-open) body,
+html.t8-compact-landscape:has(.t8-desk.is-dj-open) #root,
+html.t8-compact-landscape .t8-desk.is-dj-open {
+  height: auto;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  overflow-x: clip;
+  overflow-y: visible;
+  overscroll-behavior-y: auto;
+  touch-action: pan-y;
+}
+
+.t8-desk:has(.dj-stage-panel),
+.t8-desk.is-dj-open {
+  justify-content: flex-start;
+  overflow-y: visible;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
 }
 
 html.t8-compact-landscape .t8-top-status {

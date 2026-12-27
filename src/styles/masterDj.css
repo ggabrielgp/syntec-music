@@ -31,6 +31,8 @@
   user-select: none;
   -webkit-touch-callout: none;
   touch-action: pan-y;
+  overflow: visible;
+  scroll-margin-top: 10px;
 }
 
 .dj-stage-panel button,
@@ -350,7 +352,7 @@
   min-height: 44px;
   display: flex;
   align-items: center;
-  touch-action: none;
+  touch-action: pan-y;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -2339,5 +2341,82 @@
   .dj-party-stem-pad.is-queued,
   .dj-midi-learn-btn.is-learning {
     animation: none;
+  }
+}
+
+/* ================================================================
+   FLOATING QUICK-JUMP PILL (LIVE DJ <-> T-8)
+   ================================================================ */
+
+.dj-quick-jump-pill {
+  position: fixed;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(14px, env(safe-area-inset-bottom));
+  z-index: 45;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 122, 28, 0.78);
+  background: rgba(14, 17, 22, 0.92);
+  color: #fff3e6;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.58),
+    0 0 14px rgba(255, 122, 28, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  touch-action: manipulation;
+  transition:
+    transform 110ms ease,
+    background 120ms ease,
+    border-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+.dj-quick-jump-pill.is-to-dj {
+  border-color: rgba(56, 232, 255, 0.78);
+  color: #e0fbff;
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.58),
+    0 0 14px rgba(56, 232, 255, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.dj-quick-jump-pill:active {
+  transform: scale(0.96);
+}
+
+.dj-quick-jump-pill:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.dj-quick-jump-arrow {
+  font-size: 12px;
+  line-height: 1;
+}
+
+html.t8-portrait-lock .dj-quick-jump-pill {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .dj-quick-jump-pill:hover {
+    background: rgba(24, 28, 36, 0.96);
+    border-color: rgba(255, 160, 88, 0.95);
+  }
+  .dj-quick-jump-pill.is-to-dj:hover {
+    border-color: rgba(125, 240, 255, 0.95);
   }
 }

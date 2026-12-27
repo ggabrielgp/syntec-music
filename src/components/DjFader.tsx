@@ -27,6 +27,7 @@ interface DragState {
   internalVal: number;
   trackWidth: number;
   moved: boolean;
+  intent: "pending" | "drag";
 }
 
 interface TapState {
@@ -35,6 +36,8 @@ interface TapState {
   y: number;
 }
 
+const TOUCH_LOCK_SLOP_PX = 6;
+const TOUCH_HORIZ_BIAS = 0.9;
 const FINE_PULL_PX = 34;
 const FINE_SCALE = 0.25;
 const DETENT_RATIO = 0.014;
@@ -145,6 +148,8 @@ export const DjFader: React.FC<DjFaderProps> = ({
       } else {
         lastTapRef.current = null;
       }
+    } else if (!recordTap) {
+      lastTapRef.current = null;
     }
 
     dragRef.current = null;
@@ -157,9 +162,6 @@ export const DjFader: React.FC<DjFaderProps> = ({
     if (disabled) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
 
-    e.preventDefault();
-    e.stopPropagation();
-
     const now = performance.now();
     const lastTap = lastTapRef.current;
     if (
@@ -167,6 +169,8 @@ export const DjFader: React.FC<DjFaderProps> = ({
       now - lastTap.time <= DOUBLE_TAP_MS &&
       Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < DOUBLE_TAP_SLOP_PX
     ) {
+      e.preventDefault();
+      e.stopPropagation();
       lastTapRef.current = null;
       resetToDefault();
       return;
@@ -179,10 +183,18 @@ export const DjFader: React.FC<DjFaderProps> = ({
       (trackRect?.width ?? e.currentTarget.getBoundingClientRect().width) - capWidth
     );
 
-    try {
-      e.currentTarget.setPointerCapture?.(e.pointerId);
-    } catch {
-      // Ignore capture errors on synthetic pointer events.
+    const isTouch = e.pointerType === "touch";
+
+    // On touch, defer pointer capture and preventDefault until horizontal intent is clear
+    // so vertical swipes over any fader scroll the page naturally on iPad/mobile.
+    if (!isTouch) {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore capture errors on synthetic pointer events.
+      }
     }
 
     // Relative incremental drag: never jump the value on initial tap.
@@ -194,17 +206,49 @@ export const DjFader: React.FC<DjFaderProps> = ({
       internalVal: clamped,
       trackWidth,
       moved: false,
+      intent: isTouch ? "pending" : "drag",
     };
 
-    const startFine = e.shiftKey;
-    isFineRef.current = startFine;
-    setIsDragging(true);
-    setIsFine(startFine);
+    if (!isTouch) {
+      const startFine = e.shiftKey;
+      isFineRef.current = startFine;
+      setIsDragging(true);
+      setIsFine(startFine);
+    }
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current;
     if (!drag || e.pointerId !== drag.pointerId) return;
+
+    if (drag.intent === "pending") {
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      const absDx = Math.abs(dx);
+      const absDy = Math.abs(dy);
+      if (Math.hypot(dx, dy) < TOUCH_LOCK_SLOP_PX) {
+        return;
+      }
+      if (absDx >= absDy * TOUCH_HORIZ_BIAS) {
+        drag.intent = "drag";
+        drag.lastX = e.clientX;
+        drag.moved = true;
+        try {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore capture errors on synthetic pointer events.
+        }
+        const startFine = e.shiftKey;
+        isFineRef.current = startFine;
+        setIsDragging(true);
+        setIsFine(startFine);
+      } else {
+        // Vertical intent: abandon drag cleanly so native page scroll continues uninterrupted.
+        lastTapRef.current = null;
+        dragRef.current = null;
+        return;
+      }
+    }
 
     e.preventDefault();
     const stepDx = e.clientX - drag.lastX;
