@@ -14,6 +14,7 @@ export class WasmT8Engine {
      */
     export_wav_bytes(bars: number): Uint8Array;
     get_bank_json(): string;
+    get_slot_waveform_json(slot: number, bins: number): string;
     get_telemetry_json(): string;
     load_bank_json(bank_json: string): void;
     constructor(sample_rate: number);
@@ -31,6 +32,7 @@ export interface InitOutput {
     readonly wasmt8engine_apply_command_json: (a: number, b: number, c: number) => [number, number];
     readonly wasmt8engine_export_wav_bytes: (a: number, b: number) => [number, number, number, number];
     readonly wasmt8engine_get_bank_json: (a: number) => [number, number, number, number];
+    readonly wasmt8engine_get_slot_waveform_json: (a: number, b: number, c: number) => [number, number];
     readonly wasmt8engine_get_telemetry_json: (a: number) => [number, number, number, number];
     readonly wasmt8engine_load_bank_json: (a: number, b: number, c: number) => [number, number];
     readonly wasmt8engine_new: (a: number) => number;

@@ -5,6 +5,7 @@ export const __wbg_wasmt8engine_free: (a: number, b: number) => void;
 export const wasmt8engine_apply_command_json: (a: number, b: number, c: number) => [number, number];
 export const wasmt8engine_export_wav_bytes: (a: number, b: number) => [number, number, number, number];
 export const wasmt8engine_get_bank_json: (a: number) => [number, number, number, number];
+export const wasmt8engine_get_slot_waveform_json: (a: number, b: number, c: number) => [number, number];
 export const wasmt8engine_get_telemetry_json: (a: number) => [number, number, number, number];
 export const wasmt8engine_load_bank_json: (a: number, b: number, c: number) => [number, number];
 export const wasmt8engine_new: (a: number) => number;

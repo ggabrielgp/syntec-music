@@ -62,6 +62,23 @@ export class WasmT8Engine {
         }
     }
     /**
+     * @param {number} slot
+     * @param {number} bins
+     * @returns {string}
+     */
+    get_slot_waveform_json(slot, bins) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.wasmt8engine_get_slot_waveform_json(this.__wbg_ptr, slot, bins);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
      * @returns {string}
      */
     get_telemetry_json() {
