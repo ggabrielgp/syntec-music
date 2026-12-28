@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { WebT8AudioBridge } from "../audio/webAudioBridge";
 import {
+  ArmSongCaptureParams,
   BuiltinLoopPreset,
   clonePatternScope,
   ControlAllParams,
@@ -16,6 +17,7 @@ import {
   EngineCommand,
   LoopSlotParams,
   MasterDjParams,
+  MAX_SONG_AUDIO_TRACKS,
   maybeAutocopySecondPage,
   MusicalScale,
   NUM_LOOP_SLOTS,
@@ -28,6 +30,7 @@ import {
   ScaleLockParams,
   shiftPatternScope,
   shiftTrackSteps,
+  SongArrangement,
   TelemetrySnapshot,
   trackIndex,
   TransitionLooperParams,
@@ -75,6 +78,15 @@ const DEFAULT_TELEMETRY: TelemetrySnapshot = {
   resample_slot: null,
   resample_recording: false,
   resample_progress: 0,
+  song_mode: false,
+  song_bar: 0,
+  song_beat: 0,
+  song_playhead_bars: 0,
+  song_capture_armed: false,
+  song_capture_recording: false,
+  song_capture_progress: 0,
+  song_last_captured_buffer_id: null,
+  song_last_captured_clip_id: null,
 };
 
 const VALID_MUSICAL_SCALES: readonly MusicalScale[] = [
@@ -268,6 +280,23 @@ function normalizeTelemetry(
         : null,
     resample_recording: Boolean(raw.resample_recording ?? false),
     resample_progress: clamp(finiteOr(raw.resample_progress ?? 0, 0), 0, 1),
+    song_mode: Boolean(raw.song_mode ?? false),
+    song_bar: Math.max(0, Math.floor(finiteOr(raw.song_bar ?? 0, 0))),
+    song_beat: clamp(Math.floor(finiteOr(raw.song_beat ?? 0, 0)), 0, 3),
+    song_playhead_bars: Math.max(0, finiteOr(raw.song_playhead_bars ?? 0, 0)),
+    song_capture_armed: Boolean(raw.song_capture_armed ?? false),
+    song_capture_recording: Boolean(raw.song_capture_recording ?? false),
+    song_capture_progress: clamp(finiteOr(raw.song_capture_progress ?? 0, 0), 0, 1),
+    song_last_captured_buffer_id:
+      typeof raw.song_last_captured_buffer_id === "number" &&
+      Number.isFinite(raw.song_last_captured_buffer_id)
+        ? Math.max(0, Math.floor(raw.song_last_captured_buffer_id))
+        : null,
+    song_last_captured_clip_id:
+      typeof raw.song_last_captured_clip_id === "number" &&
+      Number.isFinite(raw.song_last_captured_clip_id)
+        ? Math.max(0, Math.floor(raw.song_last_captured_clip_id))
+        : null,
   };
 }
 
@@ -306,7 +335,16 @@ function telemetryUiEqual(a: TelemetrySnapshot, b: TelemetrySnapshot): boolean {
     phaseTuple4UiEqual(a.loop_slot_phase, b.loop_slot_phase) &&
     a.resample_slot === b.resample_slot &&
     a.resample_recording === b.resample_recording &&
-    Math.round(a.resample_progress * 60) === Math.round(b.resample_progress * 60)
+    Math.round(a.resample_progress * 60) === Math.round(b.resample_progress * 60) &&
+    a.song_mode === b.song_mode &&
+    a.song_bar === b.song_bar &&
+    a.song_beat === b.song_beat &&
+    Math.round(a.song_playhead_bars * 48) === Math.round(b.song_playhead_bars * 48) &&
+    a.song_capture_armed === b.song_capture_armed &&
+    a.song_capture_recording === b.song_capture_recording &&
+    Math.round(a.song_capture_progress * 60) === Math.round(b.song_capture_progress * 60) &&
+    a.song_last_captured_buffer_id === b.song_last_captured_buffer_id &&
+    a.song_last_captured_clip_id === b.song_last_captured_clip_id
   );
 }
 
@@ -1347,6 +1385,121 @@ export function useT8Engine() {
     setStatusMessage("Resample cancelled");
   }, [sendCommand]);
 
+  const setSongMode = useCallback(
+    (enabled: boolean) => {
+      sendCommand({ type: "set_song_mode", enabled: Boolean(enabled) });
+    },
+    [sendCommand]
+  );
+
+  const setSongArrangement = useCallback(
+    (arrangement: SongArrangement) => {
+      sendCommand({ type: "set_song_arrangement", arrangement });
+    },
+    [sendCommand]
+  );
+
+  const seekSongBar = useCallback(
+    (bar: number) => {
+      const clampedBar = Math.max(0, Math.floor(finiteOr(bar, 0)));
+      sendCommand({ type: "seek_song_bar", bar: clampedBar });
+    },
+    [sendCommand]
+  );
+
+  const loadSongBufferPcm = useCallback(
+    (bufferId: number, samplesL: Float32Array | number[], samplesR: Float32Array | number[]) => {
+      const id = Math.max(0, Math.floor(finiteOr(bufferId, 0)));
+      const f32L = samplesL instanceof Float32Array ? samplesL : Float32Array.from(samplesL);
+      const f32R = samplesR instanceof Float32Array ? samplesR : Float32Array.from(samplesR);
+      if (isTauriRuntime()) {
+        sendCommand({
+          type: "load_song_buffer",
+          buffer_id: id,
+          samples_l: Array.from(f32L),
+          samples_r: Array.from(f32R),
+        });
+      } else {
+        webBridgeRef.current?.loadSongBufferPcm(id, f32L, f32R, bankRef.current);
+      }
+    },
+    [sendCommand]
+  );
+
+  const removeSongBuffer = useCallback(
+    (bufferId: number) => {
+      const id = Math.max(0, Math.floor(finiteOr(bufferId, 0)));
+      sendCommand({ type: "remove_song_buffer", buffer_id: id });
+    },
+    [sendCommand]
+  );
+
+  const armSongCapture = useCallback(
+    (params: ArmSongCaptureParams) => {
+      sendCommand({
+        type: "arm_song_capture",
+        track_index: clamp(Math.floor(finiteOr(params.track_index, 0)), 0, MAX_SONG_AUDIO_TRACKS - 1),
+        start_bar: Math.max(0, Math.floor(finiteOr(params.start_bar, 0))),
+        bars: clamp(Math.floor(finiteOr(params.bars, 4)), 1, 16),
+        source: params.source,
+        buffer_id: Math.max(0, Math.floor(finiteOr(params.buffer_id, 0))),
+        clip_id: Math.max(0, Math.floor(finiteOr(params.clip_id, 0))),
+        label: params.label,
+      });
+    },
+    [sendCommand]
+  );
+
+  const cancelSongCapture = useCallback(() => {
+    sendCommand({ type: "cancel_song_capture" });
+  }, [sendCommand]);
+
+  const requestSongBufferWaveform = useCallback(
+    async (bufferId: number, bins = 64): Promise<number[]> => {
+      if (isTauriRuntime()) return [];
+      const bridge = webBridgeRef.current;
+      if (!bridge) return [];
+      return bridge.requestSongBufferWaveform(bufferId, bins);
+    },
+    []
+  );
+
+  const requestSongBufferPcm = useCallback(
+    async (bufferId: number): Promise<{ samplesL: Float32Array; samplesR: Float32Array }> => {
+      if (isTauriRuntime() || !webBridgeRef.current) {
+        return { samplesL: new Float32Array(0), samplesR: new Float32Array(0) };
+      }
+      return webBridgeRef.current.requestSongBufferPcm(bufferId);
+    },
+    []
+  );
+
+  const exportSongWav = useCallback(async (fileName?: string): Promise<Uint8Array> => {
+    if (isTauriRuntime()) {
+      throw new Error("Song WAV export via web bridge is unavailable in Tauri runtime");
+    }
+    const bridge = webBridgeRef.current;
+    if (!bridge) {
+      throw new Error("Web audio bridge is not ready");
+    }
+    setStatusMessage("Rendering full Song WAV in Rust WebAssembly...");
+    const bytes = await bridge.exportSongWav(bankRef.current);
+    if (fileName) {
+      const wavBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      const blob = new Blob([wavBuffer as ArrayBuffer], { type: "audio/wav" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setStatusMessage(`Downloaded ${fileName}`);
+    }
+    return bytes;
+  }, []);
+
   const activePattern = bank.patterns[bank.active_pattern] ?? bank.patterns[0];
 
   return {
@@ -1401,6 +1554,16 @@ export function useT8Engine() {
     releaseSlotPitchNote,
     armSlotResample,
     cancelSlotResample,
+    setSongMode,
+    setSongArrangement,
+    seekSongBar,
+    loadSongBufferPcm,
+    removeSongBuffer,
+    armSongCapture,
+    cancelSongCapture,
+    requestSongBufferWaveform,
+    requestSongBufferPcm,
+    exportSongWav,
     acquireMicAudioContext,
     releaseMicAudioContext,
     isTauri: isTauriRuntime(),

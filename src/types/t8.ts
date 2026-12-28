@@ -347,6 +347,119 @@ export const DEFAULT_LOOP_SLOT_PARAMS: LoopSlotParams = {
   fx_send: 0,
 };
 
+export const MAX_SONG_AUDIO_TRACKS = 8;
+export const MAX_SONG_BARS = 128;
+
+export type SongCaptureSource = "live_t8_no_song" | "drums_only" | "bass_only" | "full_mix";
+
+export interface SongTrackParams {
+  name: string;
+  level: number;
+  pan: number;
+  muted: boolean;
+  solo: boolean;
+  filter: number;
+  sidechain: number;
+  fx_send: number;
+}
+
+export interface SongPatternClip {
+  id: number;
+  start_bar: number;
+  length_bars: number;
+  pattern_index: number;
+  muted: boolean;
+  drum_mute_mask: number;
+  bass_muted: boolean;
+  label: string;
+}
+
+export interface SongAudioClip {
+  id: number;
+  track_index: number;
+  buffer_id: number;
+  start_bar: number;
+  length_bars: number;
+  gain: number;
+  muted: boolean;
+  loop_buffer: boolean;
+  label: string;
+}
+
+export type SongAutomationAction =
+  | { kind: "set_master_filter"; value: number; ramp_bars: number }
+  | { kind: "set_crossfader"; value: number; ramp_bars: number }
+  | {
+      kind: "set_isolator";
+      low: number;
+      mid: number;
+      high: number;
+      low_kill: boolean;
+      mid_kill: boolean;
+      high_kill: boolean;
+    }
+  | { kind: "set_punch_in_fx"; fx: PunchInFx }
+  | { kind: "trigger_release_fx"; fx: ReleaseFx }
+  | { kind: "trigger_drop_snapback"; release_fx: ReleaseFx }
+  | { kind: "reset_master_dj" };
+
+export interface SongAutomationEvent {
+  id: number;
+  bar: number;
+  beat: number;
+  label: string;
+  action: SongAutomationAction;
+}
+
+export interface SongArrangement {
+  name: string;
+  total_bars: number;
+  loop_enabled: boolean;
+  loop_start_bar: number;
+  loop_end_bar: number;
+  tracks: SongTrackParams[];
+  pattern_clips: SongPatternClip[];
+  audio_clips: SongAudioClip[];
+  automation_events: SongAutomationEvent[];
+}
+
+export interface ArmSongCaptureParams {
+  track_index: number;
+  start_bar: number;
+  bars: number;
+  source: SongCaptureSource;
+  buffer_id: number;
+  clip_id: number;
+  label: string;
+}
+
+export function createDefaultSongTracks(): SongTrackParams[] {
+  return Array.from({ length: MAX_SONG_AUDIO_TRACKS }, (_, index) => ({
+    name: `Layer ${index + 1}`,
+    level: 0.85,
+    pan: 0,
+    muted: false,
+    solo: false,
+    filter: 0,
+    sidechain: 0.25,
+    fx_send: 0,
+  }));
+}
+
+export function createDefaultSongArrangement(name = "Untitled Track"): SongArrangement {
+  return {
+    name,
+    total_bars: 16,
+    loop_enabled: true,
+    loop_start_bar: 0,
+    loop_end_bar: 16,
+    tracks: createDefaultSongTracks(),
+    pattern_clips: [],
+    audio_clips: [],
+    automation_events: [],
+  };
+}
+
 export interface TelemetrySnapshot {
   playing: boolean;
   current_step: number;
@@ -381,6 +494,15 @@ export interface TelemetrySnapshot {
   resample_slot: number | null;
   resample_recording: boolean;
   resample_progress: number;
+  song_mode: boolean;
+  song_bar: number;
+  song_beat: number;
+  song_playhead_bars: number;
+  song_capture_armed: boolean;
+  song_capture_recording: boolean;
+  song_capture_progress: number;
+  song_last_captured_buffer_id: number | null;
+  song_last_captured_clip_id: number | null;
 }
 
 export type EngineCommand =
@@ -449,7 +571,23 @@ export type EngineCommand =
   | { type: "trigger_slot_pitch_note"; slot: number; semitones: number }
   | { type: "release_slot_pitch_note"; slot: number }
   | { type: "arm_slot_resample"; slot: number; bars: number }
-  | { type: "cancel_slot_resample" };
+  | { type: "cancel_slot_resample" }
+  | { type: "set_song_mode"; enabled: boolean }
+  | { type: "set_song_arrangement"; arrangement: SongArrangement }
+  | { type: "seek_song_bar"; bar: number }
+  | { type: "load_song_buffer"; buffer_id: number; samples_l: number[]; samples_r: number[] }
+  | { type: "remove_song_buffer"; buffer_id: number }
+  | {
+      type: "arm_song_capture";
+      track_index: number;
+      start_bar: number;
+      bars: number;
+      source: SongCaptureSource;
+      buffer_id: number;
+      clip_id: number;
+      label: string;
+    }
+  | { type: "cancel_song_capture" };
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 

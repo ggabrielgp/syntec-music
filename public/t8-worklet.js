@@ -1,5 +1,5 @@
 import "./t8-worklet-polyfills.js";
-import { initSync, WasmT8Engine } from "./wasm/syntec_wasm.js?v=6";
+import { initSync, WasmT8Engine } from "./wasm/syntec_wasm.js?v=7";
 
 function sanitizeSample(value) {
   if (!Number.isFinite(value)) return 0;
@@ -101,6 +101,80 @@ class SyntecT8Processor extends AudioWorkletProcessor {
         } catch (err) {
           this.port.postMessage({
             type: "wav_error",
+            requestId: msg.requestId,
+            message: String(err),
+          });
+        }
+      } else if (msg.type === "load_song_buffer_pcm") {
+        try {
+          const bufferId = Number.isFinite(msg.bufferId) ? Math.max(0, Math.floor(msg.bufferId)) : 0;
+          const samplesL =
+            msg.samplesL instanceof Float32Array
+              ? msg.samplesL
+              : new Float32Array(msg.samplesL || []);
+          const samplesR =
+            msg.samplesR instanceof Float32Array
+              ? msg.samplesR
+              : new Float32Array(msg.samplesR || []);
+          this.engine.load_song_buffer_pcm(bufferId, samplesL, samplesR);
+        } catch (err) {
+          this.port.postMessage({ type: "error", message: String(err) });
+        }
+      } else if (msg.type === "get_song_buffer_waveform") {
+        const bufferId = Number.isFinite(msg.bufferId) ? Math.max(0, Math.floor(msg.bufferId)) : 0;
+        const bins = Number.isFinite(msg.bins) ? msg.bins : 64;
+        try {
+          const peaksJson = this.engine.get_song_buffer_waveform_json(bufferId, bins);
+          this.port.postMessage({
+            type: "song_buffer_waveform",
+            bufferId,
+            requestId: msg.requestId,
+            peaksJson,
+          });
+        } catch {
+          this.port.postMessage({
+            type: "song_buffer_waveform",
+            bufferId,
+            requestId: msg.requestId,
+            peaksJson: "[]",
+          });
+        }
+      } else if (msg.type === "get_song_buffer_pcm") {
+        const bufferId = Number.isFinite(msg.bufferId) ? Math.max(0, Math.floor(msg.bufferId)) : 0;
+        try {
+          const rawL = this.engine.get_song_buffer_pcm_l(bufferId);
+          const rawR = this.engine.get_song_buffer_pcm_r(bufferId);
+          const samplesL = new Float32Array(rawL);
+          const samplesR = new Float32Array(rawR);
+          this.port.postMessage(
+            {
+              type: "song_buffer_pcm",
+              bufferId,
+              requestId: msg.requestId,
+              samplesL,
+              samplesR,
+            },
+            [samplesL.buffer, samplesR.buffer]
+          );
+        } catch (err) {
+          this.port.postMessage({
+            type: "song_buffer_pcm_error",
+            bufferId,
+            requestId: msg.requestId,
+            message: String(err),
+          });
+        }
+      } else if (msg.type === "export_song_wav") {
+        try {
+          const wavBytes = this.engine.export_song_wav_bytes();
+          const copy = new Uint8Array(wavBytes);
+          this.port.postMessage(
+            { type: "song_wav_exported", requestId: msg.requestId, bytes: copy.buffer },
+            [copy.buffer]
+          );
+        } catch (err) {
+          this.port.postMessage({
+            type: "song_wav_error",
             requestId: msg.requestId,
             message: String(err),
           });

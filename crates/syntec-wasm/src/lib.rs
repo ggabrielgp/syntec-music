@@ -28,6 +28,11 @@ impl WasmT8Engine {
         });
         Ok(())
     }
+
+    fn export_song_wav_bytes_inner(&self) -> Result<Vec<u8>, String> {
+        let (bytes, _) = self.engine.export_song_wav_bytes()?;
+        Ok(bytes)
+    }
 }
 
 #[wasm_bindgen]
@@ -90,6 +95,34 @@ impl WasmT8Engine {
         serde_json::to_string(&peaks).unwrap_or_else(|_| "[]".to_string())
     }
 
+    /// Loads stereo Float32 PCM directly into a Song Studio audio buffer without JSON float serialization.
+    pub fn load_song_buffer_pcm(&mut self, buffer_id: u32, samples_l: &[f32], samples_r: &[f32]) {
+        self.engine.apply_command(EngineCommand::LoadSongBuffer {
+            buffer_id,
+            samples_l: samples_l.to_vec(),
+            samples_r: samples_r.to_vec(),
+        });
+    }
+
+    pub fn get_song_buffer_waveform_json(&self, buffer_id: u32, bins: usize) -> String {
+        let peaks = self.engine.song_buffer_waveform_peaks(buffer_id, bins);
+        serde_json::to_string(&peaks).unwrap_or_else(|_| "[]".to_string())
+    }
+
+    pub fn get_song_buffer_pcm_l(&self, buffer_id: u32) -> Vec<f32> {
+        self.engine
+            .song_buffer(buffer_id)
+            .map(|buf| buf.samples_l.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn get_song_buffer_pcm_r(&self, buffer_id: u32) -> Vec<f32> {
+        self.engine
+            .song_buffer(buffer_id)
+            .map(|buf| buf.samples_r.clone())
+            .unwrap_or_default()
+    }
+
     /// Renders one AudioWorklet stereo quantum (typically 128 samples) with zero allocations.
     pub fn process_block(&mut self, out_left: &mut [f32], out_right: &mut [f32]) {
         let frames = out_left.len().min(out_right.len());
@@ -107,6 +140,12 @@ impl WasmT8Engine {
         let (bytes, _) = export_pattern_to_wav_bytes(pattern, bars, sr)
             .map_err(|e| JsValue::from_str(&e))?;
         Ok(bytes)
+    }
+
+    /// Renders the full Song Studio arrangement into a 16-bit stereo PCM WAV byte buffer.
+    pub fn export_song_wav_bytes(&self) -> Result<Vec<u8>, JsValue> {
+        self.export_song_wav_bytes_inner()
+            .map_err(|e| JsValue::from_str(&e))
     }
 }
 
@@ -352,5 +391,120 @@ mod tests {
             }
         }
         assert!(peak > 0.2, "sculpted PCM slot should emit audible output (peak={peak})");
+    }
+
+    #[test]
+    fn wasm_song_studio_pcm_waveform_readback_and_wav_export() {
+        let mut engine = WasmT8Engine::new(48_000.0);
+        assert_eq!(engine.get_song_buffer_waveform_json(42, 16), "[]");
+        assert!(engine.get_song_buffer_pcm_l(42).is_empty());
+        assert!(engine.get_song_buffer_pcm_r(42).is_empty());
+
+        let samples_l: Vec<f32> = (0..4096)
+            .map(|i| (i as f32 * 0.05).sin() * 0.6)
+            .collect();
+        let samples_r: Vec<f32> = (0..4096)
+            .map(|i| (i as f32 * 0.07).cos() * 0.5)
+            .collect();
+        engine.load_song_buffer_pcm(42, &samples_l, &samples_r);
+
+        assert_eq!(engine.get_song_buffer_pcm_l(42), samples_l);
+        assert_eq!(engine.get_song_buffer_pcm_r(42), samples_r);
+
+        let peaks: Vec<f32> =
+            serde_json::from_str(&engine.get_song_buffer_waveform_json(42, 16)).unwrap();
+        assert_eq!(peaks.len(), 16);
+        assert!(peaks.iter().any(|&p| p > 0.5));
+
+        let arrangement_cmd = serde_json::json!({
+            "type": "set_song_arrangement",
+            "arrangement": {
+                "name": "WASM Test Track",
+                "total_bars": 1,
+                "loop_enabled": false,
+                "loop_start_bar": 0,
+                "loop_end_bar": 1,
+                "tracks": [
+                    {
+                        "name": "Layer 1",
+                        "level": 0.9,
+                        "pan": 0.0,
+                        "muted": false,
+                        "solo": false,
+                        "filter": 0.0,
+                        "sidechain": 0.0,
+                        "fx_send": 0.0
+                    }
+                ],
+                "pattern_clips": [
+                    {
+                        "id": 1,
+                        "start_bar": 0,
+                        "length_bars": 1,
+                        "pattern_index": 0,
+                        "muted": false,
+                        "drum_mute_mask": 0,
+                        "bass_muted": false,
+                        "label": "Intro"
+                    }
+                ],
+                "audio_clips": [
+                    {
+                        "id": 10,
+                        "track_index": 0,
+                        "buffer_id": 42,
+                        "start_bar": 0,
+                        "length_bars": 1,
+                        "gain": 1.0,
+                        "muted": false,
+                        "loop_buffer": true,
+                        "label": "Layer 1 Clip"
+                    }
+                ],
+                "automation_events": [
+                    {
+                        "id": 100,
+                        "bar": 0,
+                        "beat": 2,
+                        "label": "Filter Sweep",
+                        "action": {
+                            "kind": "set_master_filter",
+                            "value": -0.35,
+                            "ramp_bars": 0
+                        }
+                    }
+                ]
+            }
+        });
+        engine
+            .apply_command_json(&arrangement_cmd.to_string())
+            .expect("set_song_arrangement command should succeed");
+        engine
+            .apply_command_json(r#"{"type":"set_song_mode","enabled":true}"#)
+            .expect("set_song_mode command should succeed");
+
+        let tel: serde_json::Value =
+            serde_json::from_str(&engine.get_telemetry_json().unwrap()).unwrap();
+        assert_eq!(tel["song_mode"], serde_json::Value::Bool(true));
+        assert!(tel.get("song_bar").is_some());
+        assert!(tel.get("song_playhead_bars").is_some());
+        assert!(tel.get("song_capture_armed").is_some());
+
+        let wav_bytes = engine
+            .export_song_wav_bytes_inner()
+            .expect("export_song_wav_bytes_inner should succeed");
+        assert!(wav_bytes.len() > 44, "WAV buffer must include RIFF header and PCM data");
+        assert_eq!(&wav_bytes[0..4], b"RIFF");
+        assert_eq!(&wav_bytes[8..12], b"WAVE");
+
+        let max_sample = wav_bytes[44..]
+            .chunks_exact(2)
+            .map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_sample > 2_000,
+            "exported song WAV should be audible (max_sample={max_sample})"
+        );
     }
 }

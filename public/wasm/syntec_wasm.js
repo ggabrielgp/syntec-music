@@ -27,6 +27,19 @@ export class WasmT8Engine {
         }
     }
     /**
+     * Renders the full Song Studio arrangement into a 16-bit stereo PCM WAV byte buffer.
+     * @returns {Uint8Array}
+     */
+    export_song_wav_bytes() {
+        const ret = wasm.wasmt8engine_export_song_wav_bytes(this.__wbg_ptr);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
      * Renders `bars` bars of the active pattern into a 16-bit stereo PCM WAV byte buffer.
      * @param {number} bars
      * @returns {Uint8Array}
@@ -71,6 +84,43 @@ export class WasmT8Engine {
         let deferred1_1;
         try {
             const ret = wasm.wasmt8engine_get_slot_waveform_json(this.__wbg_ptr, slot, bins);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @param {number} buffer_id
+     * @returns {Float32Array}
+     */
+    get_song_buffer_pcm_l(buffer_id) {
+        const ret = wasm.wasmt8engine_get_song_buffer_pcm_l(this.__wbg_ptr, buffer_id);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @param {number} buffer_id
+     * @returns {Float32Array}
+     */
+    get_song_buffer_pcm_r(buffer_id) {
+        const ret = wasm.wasmt8engine_get_song_buffer_pcm_r(this.__wbg_ptr, buffer_id);
+        var v1 = getArrayF32FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 4, 4);
+        return v1;
+    }
+    /**
+     * @param {number} buffer_id
+     * @param {number} bins
+     * @returns {string}
+     */
+    get_song_buffer_waveform_json(buffer_id, bins) {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.wasmt8engine_get_song_buffer_waveform_json(this.__wbg_ptr, buffer_id, bins);
             deferred1_0 = ret[0];
             deferred1_1 = ret[1];
             return getStringFromWasm0(ret[0], ret[1]);
@@ -139,6 +189,27 @@ export class WasmT8Engine {
         }
     }
     /**
+     * Loads stereo Float32 PCM directly into a Song Studio audio buffer without JSON float serialization.
+     * @param {number} buffer_id
+     * @param {Float32Array | number[]} samples_l
+     * @param {Float32Array | number[]} samples_r
+     */
+    load_song_buffer_pcm(buffer_id, samples_l, samples_r) {
+        const val3 = +buffer_id;
+        let ptr0, len0, ptr1, len1;
+        try {
+            ptr0 = passArrayF32ToWasm0(samples_l, wasm.__wbindgen_malloc);
+            len0 = WASM_VECTOR_LEN;
+            ptr1 = passArrayF32ToWasm0(samples_r, wasm.__wbindgen_malloc);
+            len1 = WASM_VECTOR_LEN;
+        } catch (e) {
+            if (ptr1) { wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
+            if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+            throw e;
+        }
+        wasm.wasmt8engine_load_song_buffer_pcm(this.__wbg_ptr, val3, ptr0, len0, ptr1, len1);
+    }
+    /**
      * @param {number} sample_rate
      */
     constructor(sample_rate) {
@@ -171,10 +242,10 @@ if (Symbol.dispose) WasmT8Engine.prototype[Symbol.dispose] = WasmT8Engine.protot
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
-        __wbg___wbindgen_copy_to_typed_array_f1ac5a4b5ff2361f: function(arg0, arg1, arg2) {
+        __wbg___wbindgen_copy_to_typed_array_680b191e71920dc1: function(arg0, arg1, arg2) {
             new Uint8Array(arg2.buffer, arg2.byteOffset, arg2.byteLength).set(getArrayU8FromWasm0(arg0, arg1));
         },
-        __wbg___wbindgen_throw_a69a1cfc42edeaa0: function(arg0, arg1) {
+        __wbg___wbindgen_throw_4c88d8bf264fd984: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
         __wbindgen_generic_0000000000000001: function(arg0, arg1) {
@@ -201,6 +272,11 @@ const WasmT8EngineFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmt8engine_free(ptr, 1));
 
+function getArrayF32FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getFloat32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
+
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
@@ -216,22 +292,6 @@ function getFloat32ArrayMemory0() {
 
 function getStringFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
-    if (len <= 12) {
-        const mem = getUint8ArrayMemory0();
-        const end = ptr + len;
-        let str = '';
-        let i = ptr;
-        for (; i + 4 <= end; i += 4) {
-            const a = mem[i], b = mem[i + 1], c = mem[i + 2], d = mem[i + 3];
-            if ((a | b | c | d) > 0x7F) break;
-            str += String.fromCharCode(a, b, c, d);
-        }
-        for (; i < end; i++) {
-            if (mem[i] > 0x7F) break;
-            str += String.fromCharCode(mem[i]);
-        }
-        if (i === end) return str;
-    }
     return decodeText(getUint8ArrayMemory0().subarray(ptr, ptr + len));
 }
 

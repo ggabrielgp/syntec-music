@@ -8,8 +8,8 @@ import {
 } from "../types/t8";
 
 const STORAGE_KEY = BANK_STORAGE_KEY;
-const WORKLET_URL = "/t8-worklet.js?v=6";
-const WASM_URL_PATH = "/wasm/syntec_wasm_bg.wasm?v=6";
+const WORKLET_URL = "/t8-worklet.js?v=7";
+const WASM_URL_PATH = "/wasm/syntec_wasm_bg.wasm?v=7";
 
 function setBrowserAudioSessionType(mode: "playback" | "play-and-record"): void {
   try {
@@ -61,6 +61,11 @@ export class WebT8AudioBridge {
     samplesR: Float32Array;
     paramsJson: string;
   }[] = [];
+  private pendingSongPcmLoads: {
+    bufferId: number;
+    samplesL: Float32Array;
+    samplesR: Float32Array;
+  }[] = [];
   private wavRequests = new Map<
     number,
     { resolve: (buf: ArrayBuffer) => void; reject: (err: Error) => void }
@@ -68,6 +73,26 @@ export class WebT8AudioBridge {
   private waveformRequests = new Map<
     number,
     { resolve: (peaks: number[]) => void; timer: number }
+  >();
+  private songWaveformRequests = new Map<
+    number,
+    { resolve: (peaks: number[]) => void; timer: number }
+  >();
+  private songPcmRequests = new Map<
+    number,
+    {
+      resolve: (pcm: { samplesL: Float32Array; samplesR: Float32Array }) => void;
+      reject: (err: Error) => void;
+      timer: number;
+    }
+  >();
+  private songWavRequests = new Map<
+    number,
+    {
+      resolve: (bytes: Uint8Array) => void;
+      reject: (err: Error) => void;
+      timer: number;
+    }
   >();
   private nextReqId = 1;
   private callbacks: WebAudioCallbacks;
@@ -242,6 +267,63 @@ export class WebT8AudioBridge {
                   req.resolve([]);
                 }
               }
+            } else if (msg.type === "song_buffer_waveform") {
+              const req = this.songWaveformRequests.get(msg.requestId);
+              if (req) {
+                this.songWaveformRequests.delete(msg.requestId);
+                window.clearTimeout(req.timer);
+                try {
+                  const parsed = JSON.parse(msg.peaksJson);
+                  if (Array.isArray(parsed)) {
+                    const peaks = parsed.map((v) =>
+                      typeof v === "number" && Number.isFinite(v)
+                        ? Math.max(0, Math.min(1, v))
+                        : 0
+                    );
+                    req.resolve(peaks);
+                  } else {
+                    req.resolve([]);
+                  }
+                } catch {
+                  req.resolve([]);
+                }
+              }
+            } else if (msg.type === "song_buffer_pcm") {
+              const req = this.songPcmRequests.get(msg.requestId);
+              if (req) {
+                this.songPcmRequests.delete(msg.requestId);
+                window.clearTimeout(req.timer);
+                const samplesL =
+                  msg.samplesL instanceof Float32Array
+                    ? msg.samplesL
+                    : new Float32Array(msg.samplesL || []);
+                const samplesR =
+                  msg.samplesR instanceof Float32Array
+                    ? msg.samplesR
+                    : new Float32Array(msg.samplesR || []);
+                req.resolve({ samplesL, samplesR });
+              }
+            } else if (msg.type === "song_buffer_pcm_error") {
+              const req = this.songPcmRequests.get(msg.requestId);
+              if (req) {
+                this.songPcmRequests.delete(msg.requestId);
+                window.clearTimeout(req.timer);
+                req.reject(new Error(msg.message || "Failed to read song buffer PCM"));
+              }
+            } else if (msg.type === "song_wav_exported") {
+              const req = this.songWavRequests.get(msg.requestId);
+              if (req) {
+                this.songWavRequests.delete(msg.requestId);
+                window.clearTimeout(req.timer);
+                req.resolve(new Uint8Array(msg.bytes));
+              }
+            } else if (msg.type === "song_wav_error") {
+              const req = this.songWavRequests.get(msg.requestId);
+              if (req) {
+                this.songWavRequests.delete(msg.requestId);
+                window.clearTimeout(req.timer);
+                req.reject(new Error(msg.message || "Song WAV export failed"));
+              }
             } else if (msg.type === "error") {
               this.callbacks.onStatus(`WASM audio error: ${msg.message}`);
               reject(new Error(msg.message));
@@ -275,6 +357,12 @@ export class WebT8AudioBridge {
             this.postLoopSlotPcm(item.slot, item.samplesL, item.samplesR, item.paramsJson);
           }
           this.pendingPcmLoads = [];
+        }
+        if (this.pendingSongPcmLoads.length > 0) {
+          for (const item of this.pendingSongPcmLoads) {
+            this.postSongBufferPcm(item.bufferId, item.samplesL, item.samplesR);
+          }
+          this.pendingSongPcmLoads = [];
         }
 
         if (contextNeedsResume(ctx)) {
@@ -455,12 +543,153 @@ export class WebT8AudioBridge {
     });
   }
 
+  /**
+   * Transfers stereo Float32 PCM directly into a Song Studio audio buffer as zero-copy
+   * Transferables, avoiding multi-megabyte JSON float serialization on the audio thread.
+   */
+  public loadSongBufferPcm(
+    bufferId: number,
+    samplesL: Float32Array,
+    samplesR: Float32Array,
+    currentBank?: PatternBank
+  ): void {
+    this.unlockFromGesture();
+    const id = Math.max(0, Math.floor(Number.isFinite(bufferId) ? bufferId : 0));
+    const lCopy = new Float32Array(samplesL);
+    const rCopy = new Float32Array(samplesR);
+    if (!this.node) {
+      this.pendingSongPcmLoads.push({ bufferId: id, samplesL: lCopy, samplesR: rCopy });
+      if (currentBank) {
+        void this.ensureStarted(currentBank).catch(() => {});
+      }
+      return;
+    }
+    if (this.ctx && contextNeedsResume(this.ctx)) {
+      void this.ctx.resume();
+    }
+    this.postSongBufferPcm(id, lCopy, rCopy);
+  }
+
+  private postSongBufferPcm(
+    bufferId: number,
+    samplesL: Float32Array,
+    samplesR: Float32Array
+  ): void {
+    this.node?.port.postMessage(
+      {
+        type: "load_song_buffer_pcm",
+        bufferId,
+        samplesL,
+        samplesR,
+      },
+      [samplesL.buffer, samplesR.buffer]
+    );
+  }
+
+  public async requestSongBufferWaveform(bufferId: number, bins = 64): Promise<number[]> {
+    if (!this.node) return [];
+    const id = Math.max(0, Math.floor(Number.isFinite(bufferId) ? bufferId : 0));
+    const reqId = this.nextReqId++;
+    return new Promise<number[]>((resolve) => {
+      const timer = window.setTimeout(() => {
+        if (this.songWaveformRequests.delete(reqId)) {
+          resolve([]);
+        }
+      }, 1500);
+      this.songWaveformRequests.set(reqId, { resolve, timer });
+      try {
+        this.node!.port.postMessage({
+          type: "get_song_buffer_waveform",
+          bufferId: id,
+          bins,
+          requestId: reqId,
+        });
+      } catch {
+        window.clearTimeout(timer);
+        this.songWaveformRequests.delete(reqId);
+        resolve([]);
+      }
+    });
+  }
+
+  public async requestSongBufferPcm(
+    bufferId: number
+  ): Promise<{ samplesL: Float32Array; samplesR: Float32Array }> {
+    if (!this.node) {
+      return { samplesL: new Float32Array(0), samplesR: new Float32Array(0) };
+    }
+    const id = Math.max(0, Math.floor(Number.isFinite(bufferId) ? bufferId : 0));
+    const reqId = this.nextReqId++;
+    return new Promise<{ samplesL: Float32Array; samplesR: Float32Array }>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        if (this.songPcmRequests.delete(reqId)) {
+          reject(new Error(`Timed out reading Song buffer ${id} PCM`));
+        }
+      }, 4000);
+      this.songPcmRequests.set(reqId, { resolve, reject, timer });
+      try {
+        this.node!.port.postMessage({
+          type: "get_song_buffer_pcm",
+          bufferId: id,
+          requestId: reqId,
+        });
+      } catch (err) {
+        window.clearTimeout(timer);
+        this.songPcmRequests.delete(reqId);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
+  public async exportSongWav(currentBank?: PatternBank): Promise<Uint8Array> {
+    if (currentBank) {
+      await this.ensureStarted(currentBank);
+    }
+    if (!this.node) {
+      throw new Error("Web audio engine is not initialized");
+    }
+    const reqId = this.nextReqId++;
+    return new Promise<Uint8Array>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        if (this.songWavRequests.delete(reqId)) {
+          reject(new Error("Timed out exporting Song WAV"));
+        }
+      }, 60_000);
+      this.songWavRequests.set(reqId, { resolve, reject, timer });
+      try {
+        this.node!.port.postMessage({
+          type: "export_song_wav",
+          requestId: reqId,
+        });
+      } catch (err) {
+        window.clearTimeout(timer);
+        this.songWavRequests.delete(reqId);
+        reject(err instanceof Error ? err : new Error(String(err)));
+      }
+    });
+  }
+
   public dispose(): void {
     for (const [, req] of this.waveformRequests) {
       window.clearTimeout(req.timer);
       req.resolve([]);
     }
     this.waveformRequests.clear();
+    for (const [, req] of this.songWaveformRequests) {
+      window.clearTimeout(req.timer);
+      req.resolve([]);
+    }
+    this.songWaveformRequests.clear();
+    for (const [, req] of this.songPcmRequests) {
+      window.clearTimeout(req.timer);
+      req.reject(new Error("Audio bridge disposed"));
+    }
+    this.songPcmRequests.clear();
+    for (const [, req] of this.songWavRequests) {
+      window.clearTimeout(req.timer);
+      req.reject(new Error("Audio bridge disposed"));
+    }
+    this.songWavRequests.clear();
     this.detachVisibilityWatchers();
     this.node?.disconnect();
     void this.ctx?.close();
