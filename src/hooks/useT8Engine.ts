@@ -1452,11 +1452,15 @@ export function useT8Engine() {
 
   const armSongCapture = useCallback(
     (params: ArmSongCaptureParams) => {
+      const startBar = Math.max(0, finiteOr(params.start_bar, 0));
+      const durationBars = clamp(finiteOr(params.duration_bars, params.bars ?? 4), 0, 16);
+      const bars = durationBars === 0 ? 0 : clamp(Math.max(1, Math.round(durationBars)), 1, 16);
       sendCommand({
         type: "arm_song_capture",
         track_index: clamp(Math.floor(finiteOr(params.track_index, 0)), 0, MAX_SONG_AUDIO_TRACKS - 1),
-        start_bar: Math.max(0, Math.floor(finiteOr(params.start_bar, 0))),
-        bars: clamp(Math.floor(finiteOr(params.bars, 4)), 1, 16),
+        start_bar: startBar,
+        bars,
+        duration_bars: durationBars,
         source: params.source,
         buffer_id: Math.max(0, Math.floor(finiteOr(params.buffer_id, 0))),
         clip_id: Math.max(0, Math.floor(finiteOr(params.clip_id, 0))),
@@ -1468,6 +1472,10 @@ export function useT8Engine() {
 
   const cancelSongCapture = useCallback(() => {
     sendCommand({ type: "cancel_song_capture" });
+  }, [sendCommand]);
+
+  const finishSongCaptureEarly = useCallback(() => {
+    sendCommand({ type: "finish_song_capture_early" });
   }, [sendCommand]);
 
   const requestSongBufferWaveform = useCallback(
@@ -1613,6 +1621,7 @@ export function useT8Engine() {
     removeSongBuffer,
     armSongCapture,
     cancelSongCapture,
+    finishSongCaptureEarly,
     requestSongBufferWaveform,
     requestSongBufferPcm,
     exportSongWav,

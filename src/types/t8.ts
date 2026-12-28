@@ -384,6 +384,9 @@ export interface SongAudioClip {
   muted: boolean;
   loop_buffer: boolean;
   label: string;
+  playback_rate: number;
+  stretch_mode: SamplePitchMode;
+  source_bars: number;
 }
 
 export type SongAutomationAction =
@@ -407,6 +410,7 @@ export interface SongAutomationEvent {
   id: number;
   bar: number;
   beat: number;
+  duration_bars: number;
   label: string;
   action: SongAutomationAction;
 }
@@ -429,6 +433,7 @@ export interface ArmSongCaptureParams {
   track_index: number;
   start_bar: number;
   bars: number;
+  duration_bars: number;
   source: SongCaptureSource;
   buffer_id: number;
   clip_id: number;
@@ -587,12 +592,14 @@ export type EngineCommand =
       track_index: number;
       start_bar: number;
       bars: number;
+      duration_bars: number;
       source: SongCaptureSource;
       buffer_id: number;
       clip_id: number;
       label: string;
     }
-  | { type: "cancel_song_capture" };
+  | { type: "cancel_song_capture" }
+  | { type: "finish_song_capture_early" };
 
 const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 

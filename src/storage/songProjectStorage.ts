@@ -3,7 +3,10 @@ import {
   createDefaultSongTracks,
   MAX_SONG_AUDIO_TRACKS,
   MAX_SONG_BARS,
+  SamplePitchMode,
   SongArrangement,
+  SongAudioClip,
+  SongPatternClip,
   SongTrackParams,
 } from "../types/t8";
 
@@ -77,6 +80,60 @@ export function normalizeSongArrangement(raw: Partial<SongArrangement> | null | 
     normalizeTrackParams(rawTracks[idx], idx)
   );
 
+  const patternClips: SongPatternClip[] = Array.isArray(raw.pattern_clips)
+    ? raw.pattern_clips.map((clip) => {
+        const startBar = clamp(finiteOr(clip.start_bar, 0), 0, Math.max(0, MAX_SONG_BARS - 0.25));
+        const lengthBars = clamp(
+          finiteOr(clip.length_bars, 4),
+          0.25,
+          Math.max(0.25, MAX_SONG_BARS - startBar)
+        );
+        return {
+          ...clip,
+          id: Math.max(0, Math.floor(finiteOr(clip.id, 0))),
+          start_bar: startBar,
+          length_bars: lengthBars,
+          pattern_index: clamp(Math.floor(finiteOr(clip.pattern_index, 0)), 0, 63),
+          muted: Boolean(clip.muted),
+          drum_mute_mask: Math.max(0, Math.floor(finiteOr(clip.drum_mute_mask, 0))) & 0x3f,
+          bass_muted: Boolean(clip.bass_muted),
+          label: typeof clip.label === "string" ? clip.label : "",
+        };
+      })
+    : [];
+
+  const audioClips: SongAudioClip[] = Array.isArray(raw.audio_clips)
+    ? raw.audio_clips.map((clip) => {
+        const startBar = clamp(finiteOr(clip.start_bar, 0), 0, Math.max(0, MAX_SONG_BARS - 0.125));
+        const lengthBars = clamp(
+          finiteOr(clip.length_bars, 4),
+          0.125,
+          Math.max(0.125, MAX_SONG_BARS - startBar)
+        );
+        const playbackRate = clamp(finiteOr(clip.playback_rate, 1), 0.25, 4);
+        const stretchMode: SamplePitchMode =
+          clip.stretch_mode === "time_stretch" ? "time_stretch" : "varispeed";
+        const rawSourceBars = finiteOr(clip.source_bars, 0);
+        const sourceBars =
+          rawSourceBars > 0 ? clamp(rawSourceBars, 0.0625, MAX_SONG_BARS) : lengthBars;
+        return {
+          ...clip,
+          id: Math.max(0, Math.floor(finiteOr(clip.id, 0))),
+          track_index: clamp(Math.floor(finiteOr(clip.track_index, 0)), 0, MAX_SONG_AUDIO_TRACKS - 1),
+          buffer_id: Math.max(0, Math.floor(finiteOr(clip.buffer_id, 0))),
+          start_bar: startBar,
+          length_bars: lengthBars,
+          gain: clamp(finiteOr(clip.gain, 1), 0, 2.5),
+          muted: Boolean(clip.muted),
+          loop_buffer: Boolean(clip.loop_buffer),
+          label: typeof clip.label === "string" ? clip.label : "",
+          playback_rate: playbackRate,
+          stretch_mode: stretchMode,
+          source_bars: sourceBars,
+        };
+      })
+    : [];
+
   const automationEvents = Array.isArray(raw.automation_events)
     ? raw.automation_events.map((evt) => {
         const action = evt.action;
@@ -91,6 +148,7 @@ export function normalizeSongArrangement(raw: Partial<SongArrangement> | null | 
           ...evt,
           bar: clamp(Math.floor(finiteOr(evt.bar, 0)), 0, Math.max(0, totalBars - 1)),
           beat: clamp(Math.floor(finiteOr(evt.beat, 0)), 0, 3),
+          duration_bars: clamp(finiteOr(evt.duration_bars, 0), 0, MAX_SONG_BARS),
           action: normalizedAction,
         };
       })
@@ -105,8 +163,8 @@ export function normalizeSongArrangement(raw: Partial<SongArrangement> | null | 
     t8_muted: Boolean(raw.t8_muted),
     t8_solo: Boolean(raw.t8_solo),
     tracks,
-    pattern_clips: Array.isArray(raw.pattern_clips) ? raw.pattern_clips : [],
-    audio_clips: Array.isArray(raw.audio_clips) ? raw.audio_clips : [],
+    pattern_clips: patternClips,
+    audio_clips: audioClips,
     automation_events: automationEvents,
   };
 }
