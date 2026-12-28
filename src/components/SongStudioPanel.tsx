@@ -1,4 +1,11 @@
-import { useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import {
   Copy,
   Download,
@@ -8,6 +15,7 @@ import {
   Plus,
   Radio,
   Repeat,
+  RotateCcw,
   Sparkles,
   Square,
   Trash2,
@@ -24,6 +32,7 @@ import { useMicRecorder } from "../livePerformance/useMicRecorder";
 import {
   DRUM_TRACKS,
   MAX_SONG_AUDIO_TRACKS,
+  MAX_SONG_BARS,
   PatternBank,
   patternCode,
   SongAudioClip,
@@ -35,15 +44,41 @@ import {
 
 type SongStudioController = ReturnType<typeof useSongStudio>;
 type CaptureSourceChoice = SongCaptureSource | "mic";
+type PlaylistEdgeMode = "trim" | "stretch";
 type Selection =
   | { kind: "pattern"; id: number }
   | { kind: "audio"; id: number }
   | { kind: "automation"; id: number }
   | null;
 
+interface DragSession {
+  kind: "pattern" | "audio" | "automation";
+  mode: "move" | "resize";
+  id: number;
+  pointerId: number;
+  startClientX: number;
+  startClientY: number;
+  origStartBar: number;
+  origLengthBars: number;
+  origTrackIdx: number;
+  rowHeight: number;
+  hasMoved: boolean;
+  lastKey: string;
+}
+
 const BAR_WIDTH_PX = 86;
+const DRAG_THRESHOLD_PX = 4;
+const MIC_FREE_MAX_MS = 30_000;
 const TOTAL_BAR_PRESETS = [8, 16, 32, 64] as const;
-const CAPTURE_LENGTH_PRESETS = [1, 2, 4, 8] as const;
+const CAPTURE_LENGTH_PRESETS: { value: number; label: string }[] = [
+  { value: 0.25, label: "1/4B" },
+  { value: 0.5, label: "1/2B" },
+  { value: 1, label: "1B" },
+  { value: 2, label: "2B" },
+  { value: 4, label: "4B" },
+  { value: 8, label: "8B" },
+  { value: 0, label: "LIBRE" },
+];
 
 const TRACK_COLORS = [
   "#38e8ff",
@@ -91,6 +126,14 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+function formatBars(v: number): string {
+  return String(Number(v.toFixed(2)));
+}
+
+function snapQuarterBar(v: number): number {
+  return Math.round(v * 4) / 4;
+}
+
 function buildWaveformPath(peaks: number[] | undefined): string {
   if (!peaks || peaks.length === 0) {
     return "M 0 12 L 100 12";
@@ -131,10 +174,24 @@ export function SongStudioPanel({
   const [captureBars, setCaptureBars] = useState<number>(4);
   const [captureTrack, setCaptureTrack] = useState<number>(0);
   const [showAllLayers, setShowAllLayers] = useState<boolean>(false);
+  const [edgeMode, setEdgeMode] = useState<PlaylistEdgeMode>("trim");
+  const [activeCaptureFree, setActiveCaptureFree] = useState<boolean>(false);
+  const [activeDrag, setActiveDrag] = useState<{
+    kind: DragSession["kind"];
+    id: number;
+    mode: DragSession["mode"];
+  } | null>(null);
 
   const audioFileInputRef = useRef<HTMLInputElement | null>(null);
   const rulerRef = useRef<HTMLDivElement | null>(null);
   const scrubbingPointerIdRef = useRef<number | null>(null);
+  const dragSessionRef = useRef<DragSession | null>(null);
+  const suppressNextClickRef = useRef<boolean>(false);
+  const edgeModeRef = useRef<PlaylistEdgeMode>(edgeMode);
+  edgeModeRef.current = edgeMode;
+  const studioRef = useRef<SongStudioController>(studio);
+  studioRef.current = studio;
+  const micAutoStopTimerRef = useRef<number | null>(null);
   const micTargetRef = useRef<{ trackIndex: number; startBar: number; bars: number }>({
     trackIndex: 0,
     startBar: 0,
@@ -145,27 +202,47 @@ export function SongStudioPanel({
   const activePattern = bank.patterns[bank.active_pattern] ?? bank.patterns[0];
   const bpm = activePattern?.bpm ?? telemetry.bpm ?? 124;
 
+  const clearMicAutoStopTimer = () => {
+    if (micAutoStopTimerRef.current !== null) {
+      window.clearTimeout(micAutoStopTimerRef.current);
+      micAutoStopTimerRef.current = null;
+    }
+  };
+
   const micRecorder = useMicRecorder({
     targetSampleRate: sampleRate || 48000,
     onAcquireAudioContext: onAcquireMicAudioContext,
     onReleaseAudioContext: onReleaseMicAudioContext,
     onRecorded: (samplesL, samplesR, durationSec) => {
+      clearMicAutoStopTimer();
+      setActiveCaptureFree(false);
       if (micCancelledRef.current) {
         micCancelledRef.current = false;
         studio.setStudioStatus("Grabación de micrófono cancelada");
         return;
       }
       const target = micTargetRef.current;
+      const sr = sampleRate || 48000;
       const barSec = (60 / Math.max(40, bpm)) * 4;
-      const estBars = clamp(Math.max(1, Math.round(durationSec / Math.max(0.25, barSec))), 1, 16);
+      const samplesPerBar = barSec * sr;
+      const pcmLen = Math.max(samplesL.length, samplesR.length);
+      const exactBars =
+        pcmLen > 0 && samplesPerBar > 0
+          ? clamp(Math.max(0.125, Math.round((pcmLen / samplesPerBar) * 16) / 16), 0.125, 16)
+          : clamp(
+              Math.max(0.125, Math.round((durationSec / Math.max(0.25, barSec)) * 16) / 16),
+              0.125,
+              16
+            );
       void studio
         .importPcmAsAudioClip({
           trackIndex: target.trackIndex,
           startBar: target.startBar,
-          bars: estBars,
+          bars: exactBars,
           samplesL,
           samplesR,
-          sampleRate: sampleRate || 48000,
+          sampleRate: sr,
+          loopBuffer: exactBars >= 0.95,
           label: `Mic ${durationSec.toFixed(1)}s`,
         })
         .then((clip) => {
@@ -184,6 +261,190 @@ export function SongStudioPanel({
     }
     return indices;
   }, [arrangement.audio_clips, captureTrack, showAllLayers]);
+
+  const visibleTrackIndicesRef = useRef<number[]>(visibleTrackIndices);
+  visibleTrackIndicesRef.current = visibleTrackIndices;
+
+  useEffect(() => {
+    const handleWindowPointerMove = (e: PointerEvent) => {
+      const drag = dragSessionRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+
+      const dx = e.clientX - drag.startClientX;
+      const dy = e.clientY - drag.startClientY;
+
+      if (!drag.hasMoved) {
+        if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+        drag.hasMoved = true;
+        suppressNextClickRef.current = true;
+        setActiveDrag({ kind: drag.kind, id: drag.id, mode: drag.mode });
+      }
+
+      e.preventDefault();
+      const deltaBars = dx / BAR_WIDTH_PX;
+      const ctrl = studioRef.current;
+
+      if (drag.kind === "pattern") {
+        if (drag.mode === "move") {
+          const targetStart = clamp(
+            snapQuarterBar(drag.origStartBar + deltaBars),
+            0,
+            Math.max(0, MAX_SONG_BARS - 0.25)
+          );
+          const key = `pm:${targetStart}`;
+          if (drag.lastKey !== key) {
+            drag.lastKey = key;
+            ctrl.movePatternClip(drag.id, targetStart);
+            setSelectedBar(Math.floor(targetStart));
+          }
+        } else {
+          const targetLen = clamp(
+            Math.max(0.25, snapQuarterBar(drag.origLengthBars + deltaBars)),
+            0.25,
+            Math.max(0.25, MAX_SONG_BARS - drag.origStartBar)
+          );
+          const key = `pr:${targetLen}`;
+          if (drag.lastKey !== key) {
+            drag.lastKey = key;
+            ctrl.resizePatternClip(drag.id, targetLen);
+          }
+        }
+        return;
+      }
+
+      if (drag.kind === "audio") {
+        if (drag.mode === "move") {
+          const targetStart = clamp(
+            snapQuarterBar(drag.origStartBar + deltaBars),
+            0,
+            Math.max(0, MAX_SONG_BARS - 0.25)
+          );
+          const vis = visibleTrackIndicesRef.current;
+          const origVisPos = vis.indexOf(drag.origTrackIdx);
+          const rowDelta = Math.round(dy / Math.max(36, drag.rowHeight));
+          const targetTrackIdx =
+            origVisPos >= 0
+              ? vis[clamp(origVisPos + rowDelta, 0, Math.max(0, vis.length - 1))] ?? drag.origTrackIdx
+              : clamp(drag.origTrackIdx + rowDelta, 0, MAX_SONG_AUDIO_TRACKS - 1);
+          const key = `am:${targetStart}:${targetTrackIdx}`;
+          if (drag.lastKey !== key) {
+            drag.lastKey = key;
+            ctrl.moveAudioClip(drag.id, targetStart, targetTrackIdx);
+            setCaptureTrack(targetTrackIdx);
+            setSelectedBar(Math.floor(targetStart));
+          }
+        } else {
+          const targetLen = clamp(
+            Math.max(0.25, snapQuarterBar(drag.origLengthBars + deltaBars)),
+            0.25,
+            Math.max(0.25, MAX_SONG_BARS - drag.origStartBar)
+          );
+          const useStretch = edgeModeRef.current === "stretch" || e.shiftKey;
+          const key = `ar:${useStretch ? "s" : "t"}:${targetLen}`;
+          if (drag.lastKey !== key) {
+            drag.lastKey = key;
+            if (useStretch) {
+              ctrl.stretchAudioClip(drag.id, targetLen);
+            } else {
+              ctrl.resizeAudioClip(drag.id, targetLen);
+            }
+          }
+        }
+        return;
+      }
+
+      if (drag.kind === "automation") {
+        if (drag.mode === "move") {
+          const targetPos = clamp(
+            snapQuarterBar(drag.origStartBar + deltaBars),
+            0,
+            Math.max(0, MAX_SONG_BARS - 0.25)
+          );
+          const key = `fm:${targetPos}`;
+          if (drag.lastKey !== key) {
+            drag.lastKey = key;
+            ctrl.moveAutomationEvent(drag.id, targetPos);
+            setSelectedBar(Math.floor(targetPos));
+          }
+        } else {
+          const targetDur = clamp(
+            Math.max(0.25, snapQuarterBar(drag.origLengthBars + deltaBars)),
+            0.25,
+            Math.max(0.25, MAX_SONG_BARS - drag.origStartBar)
+          );
+          const key = `fr:${targetDur}`;
+          if (drag.lastKey !== key) {
+            drag.lastKey = key;
+            ctrl.resizeAutomationEvent(drag.id, targetDur);
+          }
+        }
+      }
+    };
+
+    const handleWindowPointerEnd = (e: PointerEvent) => {
+      const drag = dragSessionRef.current;
+      if (!drag || drag.pointerId !== e.pointerId) return;
+      const moved = drag.hasMoved;
+      dragSessionRef.current = null;
+      setActiveDrag(null);
+      if (moved) {
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 0);
+      }
+    };
+
+    window.addEventListener("pointermove", handleWindowPointerMove, { passive: false });
+    window.addEventListener("pointerup", handleWindowPointerEnd);
+    window.addEventListener("pointercancel", handleWindowPointerEnd);
+    return () => {
+      window.removeEventListener("pointermove", handleWindowPointerMove);
+      window.removeEventListener("pointerup", handleWindowPointerEnd);
+      window.removeEventListener("pointercancel", handleWindowPointerEnd);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearMicAutoStopTimer();
+    };
+  }, []);
+
+  const beginDrag = (
+    e: ReactPointerEvent<HTMLElement>,
+    params: {
+      kind: DragSession["kind"];
+      mode: DragSession["mode"];
+      id: number;
+      origStartBar: number;
+      origLengthBars: number;
+      origTrackIdx?: number;
+    }
+  ) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.stopPropagation();
+    const rowEl = e.currentTarget.closest(".ss-row");
+    const rowHeight = rowEl ? rowEl.getBoundingClientRect().height : 63;
+    dragSessionRef.current = {
+      kind: params.kind,
+      mode: params.mode,
+      id: params.id,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      origStartBar: params.origStartBar,
+      origLengthBars: params.origLengthBars,
+      origTrackIdx: params.origTrackIdx ?? 0,
+      rowHeight,
+      hasMoved: false,
+      lastKey: "",
+    };
+    setSelectedBar(Math.floor(params.origStartBar));
+    setSelection({ kind: params.kind, id: params.id });
+    if (params.kind === "audio" && params.origTrackIdx !== undefined) {
+      setCaptureTrack(params.origTrackIdx);
+    }
+  };
 
   const selectedPatternClip: SongPatternClip | null =
     selection?.kind === "pattern"
@@ -209,6 +470,18 @@ export function SongStudioPanel({
   const isInternalRecording = telemetry.song_capture_recording;
   const isCapturingAny = isInternalArmed || isInternalRecording || micRecorder.isRecording;
 
+  const handleFinishCaptureEarly = () => {
+    if (micRecorder.isRecording) {
+      clearMicAutoStopTimer();
+      micCancelledRef.current = false;
+      micRecorder.stopRecording();
+      return;
+    }
+    if (isInternalRecording) {
+      studio.finishLayerCaptureEarly();
+    }
+  };
+
   const handleTriggerCapture = (overrideTrack?: number) => {
     const trackIdx = overrideTrack !== undefined ? overrideTrack : captureTrack;
     if (overrideTrack !== undefined) {
@@ -217,28 +490,53 @@ export function SongStudioPanel({
 
     if (captureSource === "mic") {
       if (micRecorder.isRecording) {
-        micCancelledRef.current = false;
-        micRecorder.stopRecording();
+        handleFinishCaptureEarly();
         return;
       }
+      clearMicAutoStopTimer();
       micCancelledRef.current = false;
+      setActiveCaptureFree(captureBars === 0);
       micTargetRef.current = {
         trackIndex: trackIdx,
         startBar: clamp(selectedBar, 0, Math.max(0, arrangement.total_bars - 1)),
         bars: captureBars,
       };
       studio.setStudioStatus(
-        `Grabando micrófono en ${arrangement.tracks[trackIdx]?.name ?? `Layer ${trackIdx + 1}`}...`
+        captureBars === 0
+          ? `Grabando micrófono LIBRE en ${arrangement.tracks[trackIdx]?.name ?? `Layer ${trackIdx + 1}`}...`
+          : `Grabando micrófono (${formatBars(captureBars)}B) en ${arrangement.tracks[trackIdx]?.name ?? `Layer ${trackIdx + 1}`}...`
       );
-      void micRecorder.startRecording();
+      void micRecorder.startRecording().then((started) => {
+        if (!started) {
+          setActiveCaptureFree(false);
+          return;
+        }
+        const barSec = (60 / Math.max(40, bpm)) * 4;
+        const limitMs =
+          captureBars === 0
+            ? MIC_FREE_MAX_MS
+            : Math.max(350, Math.round(captureBars * barSec * 1000));
+        micAutoStopTimerRef.current = window.setTimeout(() => {
+          micAutoStopTimerRef.current = null;
+          micCancelledRef.current = false;
+          micRecorder.stopRecording();
+        }, limitMs);
+      });
       return;
     }
 
-    if (isInternalArmed || isInternalRecording) {
+    if (isInternalRecording) {
+      studio.finishLayerCaptureEarly();
+      return;
+    }
+
+    if (isInternalArmed) {
+      setActiveCaptureFree(false);
       studio.cancelLayerCapture();
       return;
     }
 
+    setActiveCaptureFree(captureBars === 0);
     const { clipId } = studio.armLayerCapture({
       trackIndex: trackIdx,
       startBar: clamp(selectedBar, 0, Math.max(0, arrangement.total_bars - 1)),
@@ -250,6 +548,8 @@ export function SongStudioPanel({
   };
 
   const handleCancelCapture = () => {
+    clearMicAutoStopTimer();
+    setActiveCaptureFree(false);
     if (micRecorder.isRecording) {
       micCancelledRef.current = true;
       micRecorder.stopRecording();
@@ -359,7 +659,8 @@ export function SongStudioPanel({
 
   const handlePatternCellClick = (barIdx: number) => {
     setSelectedBar(barIdx);
-    const clipLen = Math.min(captureBars, Math.max(1, arrangement.total_bars - barIdx));
+    const desiredLen = captureBars > 0 ? captureBars : 4;
+    const clipLen = Math.min(desiredLen, Math.max(0.25, arrangement.total_bars - barIdx));
     const clip = studio.addPatternClip(barIdx, bank.active_pattern, clipLen);
     setSelection({ kind: "pattern", id: clip.id });
   };
@@ -592,14 +893,21 @@ export function SongStudioPanel({
 
         <div className="ss-capture-section">
           <div className="ss-chip-group" role="group" aria-label="Duración en compases">
-            {CAPTURE_LENGTH_PRESETS.map((len) => (
+            {CAPTURE_LENGTH_PRESETS.map((preset) => (
               <button
-                key={len}
+                key={preset.label}
                 type="button"
-                className={`ss-chip ${captureBars === len ? "is-active" : ""}`}
-                onClick={() => setCaptureBars(len)}
+                className={`ss-chip ${preset.value === 0 ? "is-free-chip" : ""} ${
+                  captureBars === preset.value ? "is-active" : ""
+                }`}
+                onClick={() => setCaptureBars(preset.value)}
+                title={
+                  preset.value === 0
+                    ? "Grabación libre: detén en cualquier instante con PARAR Y GUARDAR"
+                    : `Grabar ${preset.label}`
+                }
               >
-                {len}B
+                {preset.label}
               </button>
             ))}
           </div>
@@ -645,19 +953,30 @@ export function SongStudioPanel({
             onClick={() => handleTriggerCapture()}
           >
             {micRecorder.isRecording
-              ? `■ PARAR MIC (${micRecorder.durationSec.toFixed(1)}s)`
+              ? activeCaptureFree
+                ? `● GRABANDO LIBRE (${micRecorder.durationSec.toFixed(1)}s)`
+                : `● MIC (${micRecorder.durationSec.toFixed(1)}s)`
               : isInternalRecording
-              ? `● GRABANDO ${Math.round(telemetry.song_capture_progress * 100)}%`
+              ? activeCaptureFree
+                ? "● GRABANDO LIBRE..."
+                : `● GRABANDO ${Math.round(telemetry.song_capture_progress * 100)}%`
               : isInternalArmed
               ? "● ESPERANDO COMPÁS..."
               : "● REC CAPA"}
           </button>
 
           {isInternalRecording && (
-            <div className="ss-rec-progress-track" aria-label="Progreso de grabación">
+            <div
+              className={`ss-rec-progress-track ${activeCaptureFree ? "is-free" : ""}`}
+              aria-label="Progreso de grabación"
+            >
               <div
-                className="ss-rec-progress-fill"
-                style={{ width: `${Math.round(clamp(telemetry.song_capture_progress, 0, 1) * 100)}%` }}
+                className={`ss-rec-progress-fill ${activeCaptureFree ? "is-free" : ""}`}
+                style={
+                  activeCaptureFree
+                    ? undefined
+                    : { width: `${Math.round(clamp(telemetry.song_capture_progress, 0, 1) * 100)}%` }
+                }
               />
             </div>
           )}
@@ -671,6 +990,17 @@ export function SongStudioPanel({
             </div>
           )}
 
+          {(isInternalRecording || micRecorder.isRecording) && (
+            <button
+              type="button"
+              className="ss-btn is-save-capture"
+              onClick={handleFinishCaptureEarly}
+              title="Detener inmediatamente y guardar el audio grabado hasta ahora"
+            >
+              ■ PARAR Y GUARDAR
+            </button>
+          )}
+
           {isCapturingAny && (
             <button type="button" className="ss-btn is-danger" onClick={handleCancelCapture}>
               Cancelar
@@ -679,19 +1009,45 @@ export function SongStudioPanel({
         </div>
       </div>
 
-      {/* DROPS & DJ FX QUICK-ADD PRESET BAR */}
+      {/* DROPS & DJ FX QUICK-ADD PRESET BAR + PLAYLIST EDGE MODE TOGGLE */}
       <div className="ss-fx-preset-strip">
-        <span className="ss-fx-preset-label">DROPS &amp; DJ FX (Compás {selectedBar + 1}):</span>
-        {DROP_PRESET_BUTTONS.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            className={`ss-preset-pill ${p.isDrop ? "is-drop" : ""}`}
-            onClick={() => handleAddDropPreset(p.id)}
-          >
-            {p.label}
-          </button>
-        ))}
+        <div className="ss-edge-mode-cluster">
+          <div className="ss-edge-toggle" role="group" aria-label="Modo de borde de clips">
+            <button
+              type="button"
+              className={`ss-edge-btn ${edgeMode === "trim" ? "is-trim-on" : ""}`}
+              onClick={() => setEdgeMode("trim")}
+              title="Arrastrar el borde derecho recorta o repite (loop) el clip sin cambiar su velocidad"
+            >
+              ✂ RECORTAR
+            </button>
+            <button
+              type="button"
+              className={`ss-edge-btn ${edgeMode === "stretch" ? "is-stretch-on" : ""}`}
+              onClick={() => setEdgeMode("stretch")}
+              title="Arrastrar el borde derecho estira o encoge el audio cambiando su velocidad/BPM"
+            >
+              ↔ ESTIRAR (BPM)
+            </button>
+          </div>
+          <span className="ss-edge-hint" title="Mantén Shift mientras arrastras cualquier borde para estirar (BPM)">
+            Shift + borde
+          </span>
+        </div>
+
+        <div className="ss-fx-presets-group">
+          <span className="ss-fx-preset-label">DROPS &amp; DJ FX (Compás {selectedBar + 1}):</span>
+          {DROP_PRESET_BUTTONS.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={`ss-preset-pill ${p.isDrop ? "is-drop" : ""}`}
+              onClick={() => handleAddDropPreset(p.id)}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* INTERACTIVE PLAYLIST GRID */}
@@ -783,29 +1139,40 @@ export function SongStudioPanel({
 
               {arrangement.pattern_clips.map((clip) => {
                 const isSel = selection?.kind === "pattern" && selection.id === clip.id;
+                const isDragging = activeDrag?.kind === "pattern" && activeDrag.id === clip.id;
                 const mutes = getDrumMuteLabels(clip.drum_mute_mask, clip.bass_muted);
                 return (
                   <div
                     key={clip.id}
                     className={`ss-clip ss-pattern-clip ${isSel ? "is-selected" : ""} ${
                       clip.muted || arrangement.t8_muted ? "is-muted" : ""
-                    }`}
+                    } ${isDragging ? "is-dragging" : ""}`}
                     style={{
                       left: clip.start_bar * BAR_WIDTH_PX + 2,
                       width: Math.max(24, clip.length_bars * BAR_WIDTH_PX - 4),
                     }}
+                    onPointerDown={(e) =>
+                      beginDrag(e, {
+                        kind: "pattern",
+                        mode: "move",
+                        id: clip.id,
+                        origStartBar: clip.start_bar,
+                        origLengthBars: clip.length_bars,
+                      })
+                    }
                     onClick={(e) => {
                       e.stopPropagation();
-                      setSelectedBar(clip.start_bar);
+                      if (suppressNextClickRef.current) return;
+                      setSelectedBar(Math.floor(clip.start_bar));
                       setSelection({ kind: "pattern", id: clip.id });
                     }}
-                    title={`${clip.label} (${clip.length_bars}B)`}
+                    title={`${clip.label} (${formatBars(clip.length_bars)}B) — Arrastra para mover, borde derecho para redimensionar`}
                   >
                     <div className="ss-clip-top">
                       <span className="ss-clip-title">
                         {patternCode(clip.pattern_index)} · {clip.label}
                       </span>
-                      <span className="ss-clip-len">{clip.length_bars}B</span>
+                      <span className="ss-clip-len">{formatBars(clip.length_bars)}B</span>
                     </div>
                     {mutes.length > 0 && (
                       <div className="ss-clip-mutes">
@@ -816,6 +1183,20 @@ export function SongStudioPanel({
                         ))}
                       </div>
                     )}
+                    <div
+                      className="ss-resize-handle"
+                      onPointerDown={(e) =>
+                        beginDrag(e, {
+                          kind: "pattern",
+                          mode: "resize",
+                          id: clip.id,
+                          origStartBar: clip.start_bar,
+                          origLengthBars: clip.length_bars,
+                        })
+                      }
+                      onClick={(e) => e.stopPropagation()}
+                      title="Arrastrar para cambiar duración del patrón"
+                    />
                   </div>
                 );
               })}
@@ -831,7 +1212,7 @@ export function SongStudioPanel({
                 <span className="ss-lane-badge is-fx">DROPS &amp; DJ FX</span>
                 <span className="ss-lane-sub">{arrangement.automation_events.length} ev</span>
               </div>
-              <span className="ss-lane-sub">Sweeps, Kills, Tape Stop y Drops</span>
+              <span className="ss-lane-sub">Regiones WYSIWYG (arrastra o redimensiona)</span>
             </div>
             <div className="ss-lane-canvas ss-lane-fx" style={{ width: totalWidthPx }}>
               {Array.from({ length: arrangement.total_bars }, (_, barIdx) => (
@@ -845,39 +1226,93 @@ export function SongStudioPanel({
               ))}
 
               {arrangement.automation_events.map((evt) => {
-                const posX = (evt.bar + evt.beat / 4) * BAR_WIDTH_PX;
-                const rampBars =
-                  evt.action.kind === "set_master_filter" || evt.action.kind === "set_crossfader"
-                    ? evt.action.ramp_bars
-                    : 0;
+                const startBarPos = evt.bar + evt.beat / 4;
+                const posX = startBarPos * BAR_WIDTH_PX;
                 const isSel = selection?.kind === "automation" && selection.id === evt.id;
+                const isDragging = activeDrag?.kind === "automation" && activeDrag.id === evt.id;
                 const isDrop = evt.action.kind === "trigger_drop_snapback";
-                return (
-                  <div key={evt.id}>
-                    {rampBars > 0 && (
-                      <div
-                        className="ss-fx-ramp"
-                        style={{
-                          left: posX,
-                          width: Math.max(12, rampBars * BAR_WIDTH_PX),
-                        }}
-                      />
-                    )}
-                    <button
-                      type="button"
-                      className={`ss-fx-marker ${isDrop ? "is-drop" : ""} ${
-                        isSel ? "is-selected" : ""
-                      }`}
-                      style={{ left: posX }}
+                const isRamp =
+                  evt.action.kind === "set_master_filter" ||
+                  evt.action.kind === "set_crossfader";
+                const isKill = evt.action.kind === "set_isolator";
+                const isPunch = evt.action.kind === "set_punch_in_fx";
+
+                if (evt.duration_bars > 0) {
+                  return (
+                    <div
+                      key={evt.id}
+                      className={`ss-fx-region ${
+                        isRamp ? "is-ramp" : isKill ? "is-sustained is-kill" : isPunch ? "is-sustained is-punch" : "is-sustained"
+                      } ${isSel ? "is-selected" : ""} ${isDragging ? "is-dragging" : ""}`}
+                      style={{
+                        left: posX,
+                        width: Math.max(24, evt.duration_bars * BAR_WIDTH_PX),
+                      }}
+                      onPointerDown={(e) =>
+                        beginDrag(e, {
+                          kind: "automation",
+                          mode: "move",
+                          id: evt.id,
+                          origStartBar: startBarPos,
+                          origLengthBars: evt.duration_bars,
+                        })
+                      }
                       onClick={(e) => {
                         e.stopPropagation();
+                        if (suppressNextClickRef.current) return;
                         setSelectedBar(evt.bar);
                         setSelection({ kind: "automation", id: evt.id });
                       }}
-                      title={`${evt.label} (Compás ${evt.bar + 1}, Beat ${(evt.beat + 1).toFixed(1)})`}
+                      title={`${evt.label} · Compás ${evt.bar + 1}.${evt.beat + 1} · Duración ${formatBars(evt.duration_bars)}B (aplica solo dentro de esta región)`}
                     >
-                      {evt.label}
-                    </button>
+                      <div className="ss-fx-region-inner">
+                        <span className="ss-fx-region-label">{evt.label}</span>
+                        <span className="ss-fx-region-dur">{formatBars(evt.duration_bars)}B</span>
+                      </div>
+                      <div
+                        className="ss-resize-handle is-fx-handle"
+                        onPointerDown={(e) =>
+                          beginDrag(e, {
+                            kind: "automation",
+                            mode: "resize",
+                            id: evt.id,
+                            origStartBar: startBarPos,
+                            origLengthBars: evt.duration_bars,
+                          })
+                        }
+                        onClick={(e) => e.stopPropagation()}
+                        title="Arrastrar para cambiar la duración de esta región FX"
+                      />
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={evt.id}
+                    className={`ss-fx-flag ${isDrop ? "is-drop" : ""} ${
+                      isSel ? "is-selected" : ""
+                    } ${isDragging ? "is-dragging" : ""}`}
+                    style={{ left: posX }}
+                    onPointerDown={(e) =>
+                      beginDrag(e, {
+                        kind: "automation",
+                        mode: "move",
+                        id: evt.id,
+                        origStartBar: startBarPos,
+                        origLengthBars: 0,
+                      })
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (suppressNextClickRef.current) return;
+                      setSelectedBar(evt.bar);
+                      setSelection({ kind: "automation", id: evt.id });
+                    }}
+                    title={`${evt.label} (Disparo instantáneo · Compás ${evt.bar + 1}.${evt.beat + 1})`}
+                  >
+                    <span className="ss-fx-flag-stem" aria-hidden="true" />
+                    <span className="ss-fx-flag-pill">{evt.label}</span>
                   </div>
                 );
               })}
@@ -1027,33 +1462,63 @@ export function SongStudioPanel({
 
                   {trackClips.map((clip) => {
                     const isSel = selection?.kind === "audio" && selection.id === clip.id;
+                    const isDragging = activeDrag?.kind === "audio" && activeDrag.id === clip.id;
+                    const isStretched = Math.abs(clip.playback_rate - 1) > 0.01;
+                    const effectiveBpm = Math.round(bpm * clip.playback_rate);
                     const wavePath = buildWaveformPath(waveforms[clip.buffer_id]);
                     return (
                       <div
                         key={clip.id}
                         className={`ss-clip ss-audio-clip ${isSel ? "is-selected" : ""} ${
                           clip.muted || track.muted ? "is-muted" : ""
-                        }`}
+                        } ${isDragging ? "is-dragging" : ""}`}
                         style={{
                           left: clip.start_bar * BAR_WIDTH_PX + 2,
-                          width: Math.max(28, clip.length_bars * BAR_WIDTH_PX - 4),
+                          width: Math.max(24, clip.length_bars * BAR_WIDTH_PX - 4),
                           borderColor: color,
                         }}
+                        onPointerDown={(e) =>
+                          beginDrag(e, {
+                            kind: "audio",
+                            mode: "move",
+                            id: clip.id,
+                            origStartBar: clip.start_bar,
+                            origLengthBars: clip.length_bars,
+                            origTrackIdx: trackIdx,
+                          })
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
+                          if (suppressNextClickRef.current) return;
                           setCaptureTrack(trackIdx);
-                          setSelectedBar(clip.start_bar);
+                          setSelectedBar(Math.floor(clip.start_bar));
                           setSelection({ kind: "audio", id: clip.id });
                         }}
-                        title={`${clip.label} (${clip.length_bars}B)`}
+                        title={`${clip.label} (${formatBars(clip.length_bars)}B${
+                          isStretched ? ` · ${clip.playback_rate.toFixed(2)}× · ${effectiveBpm} BPM` : ""
+                        }) — Arrastra para mover horizontal/vertical, borde derecho para ${
+                          edgeMode === "stretch" ? "estirar (BPM)" : "recortar/loop (Shift = estirar)"
+                        }`}
                       >
                         <div className="ss-clip-top">
                           <span className="ss-clip-title">
                             {clip.loop_buffer ? "↻ " : ""}
                             {clip.label}
                           </span>
-                          <span className="ss-clip-len">{clip.length_bars}B</span>
+                          <span className="ss-clip-len">{formatBars(clip.length_bars)}B</span>
                         </div>
+                        {isStretched && (
+                          <div className="ss-clip-badges">
+                            <span
+                              className={`ss-stretch-badge ${
+                                clip.stretch_mode === "time_stretch" ? "is-warp" : ""
+                              }`}
+                            >
+                              {clip.playback_rate.toFixed(2)}× · {effectiveBpm} BPM
+                              {clip.stretch_mode === "time_stretch" ? " · WARP" : ""}
+                            </span>
+                          </div>
+                        )}
                         <svg
                           className="ss-waveform-svg"
                           viewBox="0 0 100 24"
@@ -1068,6 +1533,27 @@ export function SongStudioPanel({
                             fill="none"
                           />
                         </svg>
+                        <div
+                          className={`ss-resize-handle ${
+                            edgeMode === "stretch" ? "is-stretch-mode" : ""
+                          }`}
+                          onPointerDown={(e) =>
+                            beginDrag(e, {
+                              kind: "audio",
+                              mode: "resize",
+                              id: clip.id,
+                              origStartBar: clip.start_bar,
+                              origLengthBars: clip.length_bars,
+                              origTrackIdx: trackIdx,
+                            })
+                          }
+                          onClick={(e) => e.stopPropagation()}
+                          title={
+                            edgeMode === "stretch"
+                              ? "Arrastrar para estirar/encoger velocidad (BPM)"
+                              : "Arrastrar para recortar/loop · Shift + arrastrar para estirar (BPM)"
+                          }
+                        />
                       </div>
                     );
                   })}
@@ -1184,7 +1670,8 @@ export function SongStudioPanel({
                 className="ss-mini-num"
                 min={1}
                 max={arrangement.total_bars}
-                value={selectedPatternClip.start_bar + 1}
+                step={0.25}
+                value={Number((selectedPatternClip.start_bar + 1).toFixed(2))}
                 onChange={(e) =>
                   studio.updatePatternClip(selectedPatternClip.id, {
                     start_bar: Math.max(0, Number(e.target.value) - 1),
@@ -1198,12 +1685,13 @@ export function SongStudioPanel({
               <input
                 type="number"
                 className="ss-mini-num"
-                min={1}
+                min={0.25}
                 max={32}
-                value={selectedPatternClip.length_bars}
+                step={0.25}
+                value={Number(selectedPatternClip.length_bars.toFixed(2))}
                 onChange={(e) =>
                   studio.updatePatternClip(selectedPatternClip.id, {
-                    length_bars: Math.max(1, Number(e.target.value)),
+                    length_bars: Math.max(0.25, Number(e.target.value)),
                   })
                 }
               />
@@ -1335,7 +1823,8 @@ export function SongStudioPanel({
                 className="ss-mini-num"
                 min={1}
                 max={arrangement.total_bars}
-                value={selectedAudioClip.start_bar + 1}
+                step={0.25}
+                value={Number((selectedAudioClip.start_bar + 1).toFixed(2))}
                 onChange={(e) =>
                   studio.updateAudioClip(selectedAudioClip.id, {
                     start_bar: Math.max(0, Number(e.target.value) - 1),
@@ -1349,12 +1838,13 @@ export function SongStudioPanel({
               <input
                 type="number"
                 className="ss-mini-num"
-                min={1}
+                min={0.25}
                 max={32}
-                value={selectedAudioClip.length_bars}
+                step={0.25}
+                value={Number(selectedAudioClip.length_bars.toFixed(2))}
                 onChange={(e) =>
                   studio.updateAudioClip(selectedAudioClip.id, {
-                    length_bars: Math.max(1, Number(e.target.value)),
+                    length_bars: Math.max(0.25, Number(e.target.value)),
                   })
                 }
               />
@@ -1373,6 +1863,85 @@ export function SongStudioPanel({
                 }
               />
             </label>
+
+            <div className="ss-field ss-speed-field">
+              <span>
+                Velocidad / BPM{" "}
+                <strong className="ss-speed-readout">
+                  {selectedAudioClip.playback_rate.toFixed(2)}× ·{" "}
+                  {Math.round(bpm * selectedAudioClip.playback_rate)} BPM
+                </strong>
+              </span>
+              <input
+                type="range"
+                min={0.25}
+                max={4}
+                step={0.05}
+                value={selectedAudioClip.playback_rate}
+                onChange={(e) => {
+                  const nextRate = clamp(Number(e.target.value), 0.25, 4);
+                  const srcBars =
+                    selectedAudioClip.source_bars > 0
+                      ? selectedAudioClip.source_bars
+                      : selectedAudioClip.length_bars;
+                  const maxLen = Math.max(0.125, MAX_SONG_BARS - selectedAudioClip.start_bar);
+                  const nextLen = clamp(srcBars / nextRate, 0.125, maxLen);
+                  studio.updateAudioClip(selectedAudioClip.id, {
+                    playback_rate: nextRate,
+                    length_bars: nextLen,
+                    source_bars: srcBars,
+                  });
+                }}
+              />
+              <button
+                type="button"
+                className="ss-chip"
+                onClick={() => {
+                  const srcBars =
+                    selectedAudioClip.source_bars > 0
+                      ? selectedAudioClip.source_bars
+                      : selectedAudioClip.length_bars;
+                  const maxLen = Math.max(0.125, MAX_SONG_BARS - selectedAudioClip.start_bar);
+                  studio.updateAudioClip(selectedAudioClip.id, {
+                    playback_rate: 1,
+                    length_bars: clamp(srcBars, 0.125, maxLen),
+                    source_bars: srcBars,
+                  });
+                }}
+                title="Restablecer velocidad original (1.00×)"
+              >
+                <RotateCcw size={9} style={{ marginRight: 2, verticalAlign: -1 }} />
+                1×
+              </button>
+            </div>
+
+            <div className="ss-field">
+              <span>Stretch</span>
+              <div className="ss-chip-group" role="group" aria-label="Modo de time-stretch">
+                <button
+                  type="button"
+                  className={`ss-chip ${
+                    selectedAudioClip.stretch_mode === "varispeed" ? "is-active" : ""
+                  }`}
+                  onClick={() =>
+                    studio.updateAudioClip(selectedAudioClip.id, { stretch_mode: "varispeed" })
+                  }
+                >
+                  Varispeed (Tono)
+                </button>
+                <button
+                  type="button"
+                  className={`ss-chip ${
+                    selectedAudioClip.stretch_mode === "time_stretch" ? "is-active" : ""
+                  }`}
+                  onClick={() =>
+                    studio.updateAudioClip(selectedAudioClip.id, { stretch_mode: "time_stretch" })
+                  }
+                >
+                  Warp (Mismo Tono)
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -1440,6 +2009,26 @@ export function SongStudioPanel({
                 }
               />
             </label>
+
+            {selectedAutomationEvent.duration_bars > 0 && (
+              <label className="ss-field">
+                <span>Duración (compases)</span>
+                <input
+                  type="number"
+                  className="ss-mini-num"
+                  min={0.25}
+                  max={arrangement.total_bars}
+                  step={0.25}
+                  value={Number(selectedAutomationEvent.duration_bars.toFixed(2))}
+                  onChange={(e) =>
+                    studio.resizeAutomationEvent(
+                      selectedAutomationEvent.id,
+                      Math.max(0.25, Number(e.target.value))
+                    )
+                  }
+                />
+              </label>
+            )}
 
             {(selectedAutomationEvent.action.kind === "set_master_filter" ||
               selectedAutomationEvent.action.kind === "set_crossfader") && (
