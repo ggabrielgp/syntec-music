@@ -1,0 +1,1325 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  arrayBufferToFloat32,
+  clearStoredSongProject,
+  computeStereoWaveformPeaks,
+  deleteStoredSongBuffer,
+  downloadWavBytes,
+  float32ToArrayBuffer,
+  loadAllStoredSongBuffers,
+  loadStoredSongProject,
+  normalizeSongArrangement,
+  pruneUnusedSongBuffers,
+  saveStoredSongArrangement,
+  saveStoredSongBuffer,
+  StoredSongBufferRecord,
+} from "../storage/songProjectStorage";
+import {
+  ArmSongCaptureParams,
+  createDefaultSongArrangement,
+  MAX_SONG_AUDIO_TRACKS,
+  MAX_SONG_BARS,
+  PatternBank,
+  patternCode,
+  PatternScope,
+  SongArrangement,
+  SongAudioClip,
+  SongAutomationAction,
+  SongAutomationEvent,
+  SongCaptureSource,
+  SongPatternClip,
+  SongTrackParams,
+  TelemetrySnapshot,
+} from "../types/t8";
+
+export type DropPresetId =
+  | "filter_sweep_up"
+  | "filter_dive"
+  | "kill_bass"
+  | "scene_build"
+  | "tape_stop"
+  | "echo_out"
+  | "backspin"
+  | "drop_impact"
+  | "reset_dj";
+
+export type SongTemplateId = "club_drop" | "blank";
+
+export interface UseSongStudioOptions {
+  bank: PatternBank;
+  telemetry: TelemetrySnapshot;
+  sampleRate: number;
+  engineReady?: boolean;
+  engineStatus?: string;
+  setSongMode: (enabled: boolean) => void;
+  setSongArrangement: (arrangement: SongArrangement) => void;
+  seekSongBar: (bar: number) => void;
+  loadSongBufferPcm: (
+    bufferId: number,
+    samplesL: Float32Array | number[],
+    samplesR: Float32Array | number[]
+  ) => void;
+  removeSongBuffer: (bufferId: number) => void;
+  armSongCapture: (params: ArmSongCaptureParams) => void;
+  cancelSongCapture: () => void;
+  requestSongBufferWaveform: (bufferId: number, bins?: number) => Promise<number[]>;
+  requestSongBufferPcm: (
+    bufferId: number
+  ) => Promise<{ samplesL: Float32Array; samplesR: Float32Array }>;
+  exportSongWav: (fileName?: string) => Promise<Uint8Array>;
+  copyPattern: (dest: number, scope: PatternScope) => void;
+  selectPattern: (index: number) => void;
+  setPlaying: (playing: boolean) => void;
+}
+
+export interface ArmLayerCaptureOptions {
+  trackIndex: number;
+  startBar: number;
+  bars: number;
+  source: SongCaptureSource;
+  label?: string;
+  autoPlay?: boolean;
+}
+
+export interface ImportPcmClipOptions {
+  trackIndex: number;
+  startBar: number;
+  bars: number;
+  samplesL: Float32Array;
+  samplesR: Float32Array;
+  label: string;
+  sampleRate?: number;
+  loopBuffer?: boolean;
+}
+
+interface PendingCaptureMeta {
+  trackIndex: number;
+  startBar: number;
+  bars: number;
+  source: SongCaptureSource;
+  bufferId: number;
+  clipId: number;
+  label: string;
+}
+
+const AUTOSAVE_DEBOUNCE_MS = 350;
+
+const CAPTURE_SOURCE_LABELS: Record<SongCaptureSource, string> = {
+  live_t8_no_song: "T-8 Mix",
+  drums_only: "Drums Only",
+  bass_only: "Bass 303",
+  full_mix: "Full Mix",
+};
+
+function finiteOr(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function clampTrackIndex(index: number): number {
+  return clamp(Math.floor(finiteOr(index, 0)), 0, MAX_SONG_AUDIO_TRACKS - 1);
+}
+
+function clampPatternIndex(index: number): number {
+  return clamp(Math.floor(finiteOr(index, 0)), 0, 63);
+}
+
+function clampBar(bar: number, maxBar = MAX_SONG_BARS - 1): number {
+  return clamp(Math.floor(finiteOr(bar, 0)), 0, Math.max(0, maxBar));
+}
+
+function clampBeat(beat: number): number {
+  return clamp(finiteOr(beat, 0), 0, 3.99);
+}
+
+function sortAutomationEvents(events: SongAutomationEvent[]): SongAutomationEvent[] {
+  return events
+    .slice()
+    .sort((a, b) => a.bar - b.bar || a.beat - b.beat || a.id - b.id);
+}
+
+function expandArrangementForRange(
+  arrangement: SongArrangement,
+  endBar: number
+): SongArrangement {
+  const needed = clamp(Math.ceil(endBar), 1, MAX_SONG_BARS);
+  if (needed <= arrangement.total_bars) {
+    return arrangement;
+  }
+  const loopMatchedEnd = arrangement.loop_end_bar === arrangement.total_bars;
+  return {
+    ...arrangement,
+    total_bars: needed,
+    loop_end_bar: loopMatchedEnd ? needed : Math.min(arrangement.loop_end_bar, needed),
+  };
+}
+
+function buildDropPresetEvent(
+  presetId: DropPresetId,
+  bar: number,
+  beat: number
+): Omit<SongAutomationEvent, "id"> {
+  const safeBar = clampBar(bar);
+  const safeBeat = clampBeat(beat);
+
+  switch (presetId) {
+    case "filter_sweep_up":
+      return {
+        bar: safeBar,
+        beat: safeBeat,
+        label: "HPF Sweep Up",
+        action: { kind: "set_master_filter", value: 0.72, ramp_bars: 2 },
+      };
+    case "filter_dive":
+      return {
+        bar: safeBar,
+        beat: safeBeat,
+        label: "LPF Filter Dive",
+        action: { kind: "set_master_filter", value: -0.78, ramp_bars: 2 },
+      };
+    case "kill_bass":
+      return {
+        bar: safeBar,
+        beat: safeBeat,
+        label: "Kill Bass",
+        action: {
+          kind: "set_isolator",
+          low: 0,
+          mid: 1,
+          high: 1,
+          low_kill: true,
+          mid_kill: false,
+          high_kill: false,
+        },
+      };
+    case "scene_build":
+      return {
+        bar: safeBar,
+        beat: safeBeat,
+        label: "Scene B Build",
+        action: { kind: "set_crossfader", value: 1, ramp_bars: 2 },
+      };
+    case "tape_stop":
+      return {
+        bar: safeBar,
+        beat: safeBeat,
+        label: "Tape Stop",
+        action: { kind: "set_punch_in_fx", fx: "tape_stop" },
+      };
+    case "echo_out":
+      return {
+        bar: safeBar,
+        beat: safeBeat,
+        label: "Echo Out",
+        action: { kind: "trigger_release_fx", fx: "echo_out" },
+      };
+    case "backspin":
+      return {
+        bar: safeBar,
+        beat: safeBeat,
+        label: "Backspin",
+        action: { kind: "trigger_release_fx", fx: "backspin" },
+      };
+    case "drop_impact":
+      return {
+        bar: safeBar,
+        beat: safeBeat,
+        label: "DROP Impact!",
+        action: { kind: "trigger_drop_snapback", release_fx: "off" },
+      };
+    case "reset_dj":
+      return {
+        bar: safeBar,
+        beat: safeBeat,
+        label: "Reset Master DJ",
+        action: { kind: "reset_master_dj" },
+      };
+  }
+}
+
+export function useSongStudio(opts: UseSongStudioOptions) {
+  const {
+    bank,
+    telemetry,
+    sampleRate,
+    engineReady = true,
+    engineStatus,
+    setSongMode,
+    setSongArrangement,
+    seekSongBar,
+    loadSongBufferPcm,
+    removeSongBuffer,
+    armSongCapture,
+    cancelSongCapture,
+    requestSongBufferWaveform,
+    requestSongBufferPcm,
+    exportSongWav,
+    copyPattern,
+    selectPattern,
+    setPlaying,
+  } = opts;
+
+  const [arrangement, setArrangementState] = useState<SongArrangement>(() =>
+    createDefaultSongArrangement()
+  );
+  const [songMode, setSongModeState] = useState<boolean>(false);
+  const [waveforms, setWaveforms] = useState<Record<number, number[]>>({});
+  const [hydrated, setHydrated] = useState<boolean>(false);
+  const [liveFxRecEnabled, setLiveFxRecEnabled] = useState<boolean>(false);
+  const [exportingWav, setExportingWav] = useState<boolean>(false);
+  const [studioStatus, setStudioStatus] = useState<string>("Song Studio listo");
+
+  const arrangementRef = useRef<SongArrangement>(arrangement);
+  arrangementRef.current = arrangement;
+  const bankRef = useRef<PatternBank>(bank);
+  bankRef.current = bank;
+  const telemetryRef = useRef<TelemetrySnapshot>(telemetry);
+  telemetryRef.current = telemetry;
+  const sampleRateRef = useRef<number>(sampleRate);
+  sampleRateRef.current = sampleRate;
+  const songModeRef = useRef<boolean>(songMode);
+  songModeRef.current = songMode;
+  const liveFxRecRef = useRef<boolean>(liveFxRecEnabled);
+  liveFxRecRef.current = liveFxRecEnabled;
+
+  const nextPatternClipIdRef = useRef<number>(1);
+  const nextAudioClipIdRef = useRef<number>(1);
+  const nextBufferIdRef = useRef<number>(1);
+  const nextAutomationIdRef = useRef<number>(1);
+
+  const pendingCaptureRef = useRef<PendingCaptureMeta | null>(null);
+  const lastHandledCaptureKeyRef = useRef<string | null>(null);
+  const hydratedBuffersRef = useRef<StoredSongBufferRecord[]>([]);
+  const autosaveTimerRef = useRef<number | null>(null);
+  const exportingWavRef = useRef<boolean>(false);
+  const hasHydratedRef = useRef<boolean>(false);
+  const prevEngineReadyRef = useRef<boolean>(false);
+  const prevEngineStatusRef = useRef<string | undefined>(engineStatus);
+
+  const scheduleAutosave = useCallback((next: SongArrangement) => {
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
+    }
+    autosaveTimerRef.current = window.setTimeout(() => {
+      autosaveTimerRef.current = null;
+      void saveStoredSongArrangement(next);
+    }, AUTOSAVE_DEBOUNCE_MS);
+  }, []);
+
+  const commitArrangement = useCallback(
+    (updater: SongArrangement | ((prev: SongArrangement) => SongArrangement)): SongArrangement => {
+      const prev = arrangementRef.current;
+      const rawNext = typeof updater === "function" ? updater(prev) : updater;
+      const next = normalizeSongArrangement(rawNext);
+      arrangementRef.current = next;
+      setArrangementState(next);
+      setSongArrangement(next);
+      scheduleAutosave(next);
+      return next;
+    },
+    [scheduleAutosave, setSongArrangement]
+  );
+
+  const syncIdCounters = useCallback(
+    (arr: SongArrangement, buffers: StoredSongBufferRecord[]) => {
+      const maxPatternId = arr.pattern_clips.reduce((acc, c) => Math.max(acc, c.id), 0);
+      const maxAudioId = arr.audio_clips.reduce((acc, c) => Math.max(acc, c.id), 0);
+      const maxAutoId = arr.automation_events.reduce((acc, e) => Math.max(acc, e.id), 0);
+      const maxClipBufId = arr.audio_clips.reduce((acc, c) => Math.max(acc, c.buffer_id), 0);
+      const maxStoredBufId = buffers.reduce((acc, b) => Math.max(acc, b.bufferId), 0);
+
+      nextPatternClipIdRef.current = Math.max(nextPatternClipIdRef.current, maxPatternId + 1);
+      nextAudioClipIdRef.current = Math.max(nextAudioClipIdRef.current, maxAudioId + 1);
+      nextAutomationIdRef.current = Math.max(nextAutomationIdRef.current, maxAutoId + 1);
+      nextBufferIdRef.current = Math.max(
+        nextBufferIdRef.current,
+        Math.max(maxClipBufId, maxStoredBufId) + 1
+      );
+    },
+    []
+  );
+
+  const pushBuffersAndArrangementToEngine = useCallback(
+    (arr: SongArrangement, buffers: StoredSongBufferRecord[]) => {
+      for (const rec of buffers) {
+        const samplesL = arrayBufferToFloat32(rec.samplesL);
+        const samplesR = arrayBufferToFloat32(rec.samplesR);
+        if (samplesL.length > 0 || samplesR.length > 0) {
+          loadSongBufferPcm(rec.bufferId, samplesL, samplesR);
+        }
+      }
+      setSongArrangement(arr);
+    },
+    [loadSongBufferPcm, setSongArrangement]
+  );
+
+  // Hydrate arrangement + stored PCM buffers from IndexedDB on mount
+  useEffect(() => {
+    let active = true;
+    Promise.all([loadStoredSongProject(), loadAllStoredSongBuffers()])
+      .then(([storedProject, storedBuffers]) => {
+        if (!active) return;
+
+        const hydratedArrangement = storedProject
+          ? normalizeSongArrangement(storedProject.arrangement)
+          : arrangementRef.current;
+
+        hydratedBuffersRef.current = storedBuffers;
+        syncIdCounters(hydratedArrangement, storedBuffers);
+
+        const nextWaveforms: Record<number, number[]> = {};
+        for (const rec of storedBuffers) {
+          if (rec.waveform.length > 0) {
+            nextWaveforms[rec.bufferId] = rec.waveform;
+          } else {
+            const samplesL = arrayBufferToFloat32(rec.samplesL);
+            const samplesR = arrayBufferToFloat32(rec.samplesR);
+            nextWaveforms[rec.bufferId] = computeStereoWaveformPeaks(samplesL, samplesR, 64);
+          }
+        }
+
+        arrangementRef.current = hydratedArrangement;
+        setArrangementState(hydratedArrangement);
+        setWaveforms((prev) => ({ ...nextWaveforms, ...prev }));
+        hasHydratedRef.current = true;
+        setHydrated(true);
+
+        if (engineReady) {
+          pushBuffersAndArrangementToEngine(hydratedArrangement, storedBuffers);
+        }
+
+        if (storedProject) {
+          setStudioStatus(
+            `Proyecto restaurado: "${hydratedArrangement.name}" (${storedBuffers.length} capas)`
+          );
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        hasHydratedRef.current = true;
+        setHydrated(true);
+      });
+
+    return () => {
+      active = false;
+      if (autosaveTimerRef.current !== null) {
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+    };
+    // Hydrate once on mount; engineReady transitions are handled by the effect below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Re-push hydrated buffers & arrangement when engine becomes ready
+  useEffect(() => {
+    const becameReady = engineReady && !prevEngineReadyRef.current;
+    const statusChanged =
+      engineReady &&
+      engineStatus !== undefined &&
+      engineStatus !== prevEngineStatusRef.current &&
+      /ready|started|running|audio/i.test(engineStatus);
+
+    prevEngineReadyRef.current = engineReady;
+    prevEngineStatusRef.current = engineStatus;
+
+    if (!hasHydratedRef.current) return;
+    if (becameReady || statusChanged) {
+      pushBuffersAndArrangementToEngine(arrangementRef.current, hydratedBuffersRef.current);
+    }
+  }, [engineReady, engineStatus, pushBuffersAndArrangementToEngine]);
+
+  // Detect completed internal T-8 capture from telemetry
+  const lastCapturedBufferId = telemetry.song_last_captured_buffer_id;
+  const lastCapturedClipId = telemetry.song_last_captured_clip_id;
+
+  useEffect(() => {
+    if (lastCapturedBufferId === null || lastCapturedClipId === null) {
+      return;
+    }
+
+    const captureKey = `${lastCapturedBufferId}:${lastCapturedClipId}`;
+    if (lastHandledCaptureKeyRef.current === captureKey) {
+      return;
+    }
+    lastHandledCaptureKeyRef.current = captureKey;
+
+    const pending = pendingCaptureRef.current;
+    const matchedPending =
+      pending &&
+      pending.bufferId === lastCapturedBufferId &&
+      pending.clipId === lastCapturedClipId
+        ? pending
+        : null;
+
+    if (matchedPending) {
+      pendingCaptureRef.current = null;
+    }
+
+    const trackIdx = matchedPending ? clampTrackIndex(matchedPending.trackIndex) : 0;
+    const startBar = matchedPending ? clampBar(matchedPending.startBar) : 0;
+    const lengthBars = matchedPending ? clamp(Math.floor(matchedPending.bars), 1, 16) : 4;
+    const label = matchedPending?.label || `T-8 Capture #${lastCapturedClipId}`;
+
+    let cancelled = false;
+
+    Promise.all([
+      requestSongBufferPcm(lastCapturedBufferId).catch(() => ({
+        samplesL: new Float32Array(0),
+        samplesR: new Float32Array(0),
+      })),
+      requestSongBufferWaveform(lastCapturedBufferId, 64).catch(() => [] as number[]),
+    ]).then(([pcm, engineWaveform]) => {
+      if (cancelled) return;
+
+      const peaks =
+        engineWaveform.length > 0
+          ? engineWaveform
+          : computeStereoWaveformPeaks(pcm.samplesL, pcm.samplesR, 64);
+
+      if (peaks.length > 0) {
+        setWaveforms((prev) => ({
+          ...prev,
+          [lastCapturedBufferId]: peaks,
+        }));
+      }
+
+      const clip: SongAudioClip = {
+        id: lastCapturedClipId,
+        track_index: trackIdx,
+        buffer_id: lastCapturedBufferId,
+        start_bar: startBar,
+        length_bars: lengthBars,
+        gain: 1,
+        muted: false,
+        loop_buffer: false,
+        label,
+      };
+
+      const nextArr = commitArrangement((prev) => {
+        const exists = prev.audio_clips.some((c) => c.id === lastCapturedClipId);
+        const audioClips = exists
+          ? prev.audio_clips.map((c) => (c.id === lastCapturedClipId ? { ...c, ...clip } : c))
+          : [...prev.audio_clips, clip];
+
+        return expandArrangementForRange(
+          {
+            ...prev,
+            audio_clips: audioClips,
+          },
+          startBar + lengthBars
+        );
+      });
+
+      if (pcm.samplesL.length > 0 || pcm.samplesR.length > 0) {
+        const bufferRecord: StoredSongBufferRecord = {
+          bufferId: lastCapturedBufferId,
+          samplesL: float32ToArrayBuffer(pcm.samplesL),
+          samplesR: float32ToArrayBuffer(pcm.samplesR),
+          sampleRate: sampleRateRef.current || 48000,
+          waveform: peaks,
+        };
+        hydratedBuffersRef.current = [
+          ...hydratedBuffersRef.current.filter((b) => b.bufferId !== lastCapturedBufferId),
+          bufferRecord,
+        ];
+        void saveStoredSongBuffer(bufferRecord);
+      }
+
+      const trackName = nextArr.tracks[trackIdx]?.name ?? `Layer ${trackIdx + 1}`;
+      setStudioStatus(
+        `Capa grabada: "${label}" (${lengthBars} ${lengthBars === 1 ? "compás" : "compases"} en ${trackName})`
+      );
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    commitArrangement,
+    lastCapturedBufferId,
+    lastCapturedClipId,
+    requestSongBufferPcm,
+    requestSongBufferWaveform,
+  ]);
+
+  // ---------- Pattern Lane Helpers ----------
+
+  const addPatternClip = useCallback(
+    (bar: number, patternIndex?: number, lengthBars = 4): SongPatternClip => {
+      const patIdx = clampPatternIndex(patternIndex ?? bankRef.current.active_pattern);
+      const startBar = clampBar(bar);
+      const safeLength = clamp(Math.floor(finiteOr(lengthBars, 4)), 1, MAX_SONG_BARS - startBar);
+      const patName = bankRef.current.patterns[patIdx]?.name || `Pattern ${patIdx + 1}`;
+      const id = nextPatternClipIdRef.current++;
+
+      const clip: SongPatternClip = {
+        id,
+        start_bar: startBar,
+        length_bars: safeLength,
+        pattern_index: patIdx,
+        muted: false,
+        drum_mute_mask: 0,
+        bass_muted: false,
+        label: `${patternCode(patIdx)} · ${patName}`,
+      };
+
+      commitArrangement((prev) =>
+        expandArrangementForRange(
+          {
+            ...prev,
+            pattern_clips: [...prev.pattern_clips, clip],
+          },
+          startBar + safeLength
+        )
+      );
+
+      return clip;
+    },
+    [commitArrangement]
+  );
+
+  const updatePatternClip = useCallback(
+    (id: number, patch: Partial<Omit<SongPatternClip, "id">>) => {
+      commitArrangement((prev) => {
+        let maxEnd = prev.total_bars;
+        const patternClips = prev.pattern_clips.map((clip) => {
+          if (clip.id !== id) return clip;
+          const startBar =
+            patch.start_bar !== undefined ? clampBar(patch.start_bar) : clip.start_bar;
+          const lengthBars =
+            patch.length_bars !== undefined
+              ? clamp(Math.floor(finiteOr(patch.length_bars, clip.length_bars)), 1, MAX_SONG_BARS - startBar)
+              : Math.min(clip.length_bars, MAX_SONG_BARS - startBar);
+          const patternIndex =
+            patch.pattern_index !== undefined
+              ? clampPatternIndex(patch.pattern_index)
+              : clip.pattern_index;
+
+          maxEnd = Math.max(maxEnd, startBar + lengthBars);
+
+          return {
+            ...clip,
+            ...patch,
+            id: clip.id,
+            start_bar: startBar,
+            length_bars: lengthBars,
+            pattern_index: patternIndex,
+            drum_mute_mask:
+              patch.drum_mute_mask !== undefined
+                ? Math.max(0, Math.floor(finiteOr(patch.drum_mute_mask, clip.drum_mute_mask))) & 0x3f
+                : clip.drum_mute_mask,
+          };
+        });
+
+        return expandArrangementForRange({ ...prev, pattern_clips: patternClips }, maxEnd);
+      });
+    },
+    [commitArrangement]
+  );
+
+  const duplicatePatternClip = useCallback(
+    (id: number): SongPatternClip | null => {
+      const source = arrangementRef.current.pattern_clips.find((c) => c.id === id);
+      if (!source) return null;
+
+      const startBar = clampBar(source.start_bar + source.length_bars);
+      const lengthBars = clamp(source.length_bars, 1, MAX_SONG_BARS - startBar);
+      const newClip: SongPatternClip = {
+        ...source,
+        id: nextPatternClipIdRef.current++,
+        start_bar: startBar,
+        length_bars: lengthBars,
+      };
+
+      commitArrangement((prev) =>
+        expandArrangementForRange(
+          {
+            ...prev,
+            pattern_clips: [...prev.pattern_clips, newClip],
+          },
+          startBar + lengthBars
+        )
+      );
+
+      return newClip;
+    },
+    [commitArrangement]
+  );
+
+  const deletePatternClip = useCallback(
+    (id: number) => {
+      commitArrangement((prev) => ({
+        ...prev,
+        pattern_clips: prev.pattern_clips.filter((c) => c.id !== id),
+      }));
+    },
+    [commitArrangement]
+  );
+
+  const makePatternClipUnique = useCallback(
+    (id: number): number | null => {
+      const currentArr = arrangementRef.current;
+      const clip = currentArr.pattern_clips.find((c) => c.id === id);
+      if (!clip) return null;
+
+      const usedPatterns = new Set<number>(
+        currentArr.pattern_clips.map((c) => clampPatternIndex(c.pattern_index))
+      );
+
+      let dest: number | null = null;
+      for (let offset = 1; offset <= 64; offset++) {
+        const candidate = (clip.pattern_index + offset) % 64;
+        if (!usedPatterns.has(candidate)) {
+          dest = candidate;
+          break;
+        }
+      }
+      if (dest === null) {
+        dest = (clip.pattern_index + 1) % 64;
+      }
+
+      selectPattern(clip.pattern_index);
+      copyPattern(dest, "all");
+      selectPattern(dest);
+
+      const srcName = bankRef.current.patterns[clip.pattern_index]?.name || `Pattern ${clip.pattern_index + 1}`;
+      const nextLabel = `${patternCode(dest)} · ${srcName} Var`;
+
+      commitArrangement((prev) => ({
+        ...prev,
+        pattern_clips: prev.pattern_clips.map((c) =>
+          c.id === id ? { ...c, pattern_index: dest, label: nextLabel } : c
+        ),
+      }));
+
+      setStudioStatus(
+        `Variación única creada en ${patternCode(dest)} — edita el T-8 para este bloque`
+      );
+      return dest;
+    },
+    [commitArrangement, copyPattern, selectPattern]
+  );
+
+  // ---------- Multi-Layer Audio Track Helpers ----------
+
+  const updateTrackParams = useCallback(
+    (trackIndex: number, patch: Partial<SongTrackParams>) => {
+      const idx = clampTrackIndex(trackIndex);
+      commitArrangement((prev) => {
+        const tracks = prev.tracks.map((track, i) => {
+          if (i !== idx) return track;
+          return {
+            ...track,
+            ...patch,
+            level:
+              patch.level !== undefined ? clamp(finiteOr(patch.level, track.level), 0, 2) : track.level,
+            pan:
+              patch.pan !== undefined ? clamp(finiteOr(patch.pan, track.pan), -1, 1) : track.pan,
+            filter:
+              patch.filter !== undefined
+                ? clamp(finiteOr(patch.filter, track.filter), -1, 1)
+                : track.filter,
+            sidechain:
+              patch.sidechain !== undefined
+                ? clamp(finiteOr(patch.sidechain, track.sidechain), 0, 1)
+                : track.sidechain,
+            fx_send:
+              patch.fx_send !== undefined
+                ? clamp(finiteOr(patch.fx_send, track.fx_send), 0, 1)
+                : track.fx_send,
+          };
+        });
+        return { ...prev, tracks };
+      });
+    },
+    [commitArrangement]
+  );
+
+  const armLayerCapture = useCallback(
+    (captureOpts: ArmLayerCaptureOptions): { bufferId: number; clipId: number } => {
+      const trackIdx = clampTrackIndex(captureOpts.trackIndex);
+      const startBar = clampBar(captureOpts.startBar);
+      const bars = clamp(Math.floor(finiteOr(captureOpts.bars, 4)), 1, 16);
+      const bufferId = nextBufferIdRef.current++;
+      const clipId = nextAudioClipIdRef.current++;
+      const sourceLabel = CAPTURE_SOURCE_LABELS[captureOpts.source] ?? "T-8 Layer";
+      const label =
+        captureOpts.label && captureOpts.label.trim().length > 0
+          ? captureOpts.label.trim()
+          : `${sourceLabel} B${startBar + 1}`;
+
+      pendingCaptureRef.current = {
+        trackIndex: trackIdx,
+        startBar,
+        bars,
+        source: captureOpts.source,
+        bufferId,
+        clipId,
+        label,
+      };
+
+      armSongCapture({
+        track_index: trackIdx,
+        start_bar: startBar,
+        bars,
+        source: captureOpts.source,
+        buffer_id: bufferId,
+        clip_id: clipId,
+        label,
+      });
+
+      if (captureOpts.autoPlay !== false) {
+        setSongArrangement(arrangementRef.current);
+        if (!songModeRef.current) {
+          songModeRef.current = true;
+          setSongModeState(true);
+          setSongMode(true);
+        }
+        seekSongBar(startBar);
+        setPlaying(true);
+      }
+
+      const trackName = arrangementRef.current.tracks[trackIdx]?.name ?? `Layer ${trackIdx + 1}`;
+      setStudioStatus(
+        `Grabando "${label}" (${bars} ${bars === 1 ? "compás" : "compases"} en ${trackName})...`
+      );
+
+      return { bufferId, clipId };
+    },
+    [armSongCapture, seekSongBar, setPlaying, setSongArrangement, setSongMode]
+  );
+
+  const cancelLayerCapture = useCallback(() => {
+    pendingCaptureRef.current = null;
+    cancelSongCapture();
+    setStudioStatus("Grabación de capa cancelada");
+  }, [cancelSongCapture]);
+
+  const importPcmAsAudioClip = useCallback(
+    async (importOpts: ImportPcmClipOptions): Promise<SongAudioClip> => {
+      const trackIdx = clampTrackIndex(importOpts.trackIndex);
+      const startBar = clampBar(importOpts.startBar);
+      const bars = clamp(Math.floor(finiteOr(importOpts.bars, 4)), 1, MAX_SONG_BARS - startBar);
+      const bufferId = nextBufferIdRef.current++;
+      const clipId = nextAudioClipIdRef.current++;
+      const label = importOpts.label.trim() || `Audio ${clipId}`;
+
+      loadSongBufferPcm(bufferId, importOpts.samplesL, importOpts.samplesR);
+
+      const peaks = computeStereoWaveformPeaks(importOpts.samplesL, importOpts.samplesR, 64);
+      setWaveforms((prev) => ({ ...prev, [bufferId]: peaks }));
+
+      const bufferRecord: StoredSongBufferRecord = {
+        bufferId,
+        samplesL: float32ToArrayBuffer(importOpts.samplesL),
+        samplesR: float32ToArrayBuffer(importOpts.samplesR),
+        sampleRate: importOpts.sampleRate || sampleRateRef.current || 48000,
+        waveform: peaks,
+      };
+      hydratedBuffersRef.current = [
+        ...hydratedBuffersRef.current.filter((b) => b.bufferId !== bufferId),
+        bufferRecord,
+      ];
+      await saveStoredSongBuffer(bufferRecord);
+
+      const clip: SongAudioClip = {
+        id: clipId,
+        track_index: trackIdx,
+        buffer_id: bufferId,
+        start_bar: startBar,
+        length_bars: bars,
+        gain: 1,
+        muted: false,
+        loop_buffer: Boolean(importOpts.loopBuffer),
+        label,
+      };
+
+      const nextArr = commitArrangement((prev) =>
+        expandArrangementForRange(
+          {
+            ...prev,
+            audio_clips: [...prev.audio_clips, clip],
+          },
+          startBar + bars
+        )
+      );
+
+      const trackName = nextArr.tracks[trackIdx]?.name ?? `Layer ${trackIdx + 1}`;
+      setStudioStatus(`Audio añadido: "${label}" en ${trackName}`);
+      return clip;
+    },
+    [commitArrangement, loadSongBufferPcm]
+  );
+
+  const updateAudioClip = useCallback(
+    (id: number, patch: Partial<Omit<SongAudioClip, "id">>) => {
+      commitArrangement((prev) => {
+        let maxEnd = prev.total_bars;
+        const audioClips = prev.audio_clips.map((clip) => {
+          if (clip.id !== id) return clip;
+          const startBar =
+            patch.start_bar !== undefined ? clampBar(patch.start_bar) : clip.start_bar;
+          const lengthBars =
+            patch.length_bars !== undefined
+              ? clamp(Math.floor(finiteOr(patch.length_bars, clip.length_bars)), 1, MAX_SONG_BARS - startBar)
+              : Math.min(clip.length_bars, MAX_SONG_BARS - startBar);
+          const trackIndex =
+            patch.track_index !== undefined ? clampTrackIndex(patch.track_index) : clip.track_index;
+          const gain =
+            patch.gain !== undefined ? clamp(finiteOr(patch.gain, clip.gain), 0, 2.5) : clip.gain;
+
+          maxEnd = Math.max(maxEnd, startBar + lengthBars);
+
+          return {
+            ...clip,
+            ...patch,
+            id: clip.id,
+            track_index: trackIndex,
+            start_bar: startBar,
+            length_bars: lengthBars,
+            gain,
+          };
+        });
+
+        return expandArrangementForRange({ ...prev, audio_clips: audioClips }, maxEnd);
+      });
+    },
+    [commitArrangement]
+  );
+
+  const duplicateAudioClip = useCallback(
+    (id: number): SongAudioClip | null => {
+      const source = arrangementRef.current.audio_clips.find((c) => c.id === id);
+      if (!source) return null;
+
+      const startBar = clampBar(source.start_bar + source.length_bars);
+      const lengthBars = clamp(source.length_bars, 1, MAX_SONG_BARS - startBar);
+      const copy: SongAudioClip = {
+        ...source,
+        id: nextAudioClipIdRef.current++,
+        start_bar: startBar,
+        length_bars: lengthBars,
+      };
+
+      commitArrangement((prev) =>
+        expandArrangementForRange(
+          {
+            ...prev,
+            audio_clips: [...prev.audio_clips, copy],
+          },
+          startBar + lengthBars
+        )
+      );
+
+      return copy;
+    },
+    [commitArrangement]
+  );
+
+  const deleteAudioClip = useCallback(
+    (id: number) => {
+      const target = arrangementRef.current.audio_clips.find((c) => c.id === id);
+      if (!target) return;
+
+      const nextArr = commitArrangement((prev) => ({
+        ...prev,
+        audio_clips: prev.audio_clips.filter((c) => c.id !== id),
+      }));
+
+      const usedIds = new Set<number>(nextArr.audio_clips.map((c) => c.buffer_id));
+      if (!usedIds.has(target.buffer_id)) {
+        removeSongBuffer(target.buffer_id);
+        hydratedBuffersRef.current = hydratedBuffersRef.current.filter(
+          (b) => b.bufferId !== target.buffer_id
+        );
+        setWaveforms((prev) => {
+          const next = { ...prev };
+          delete next[target.buffer_id];
+          return next;
+        });
+        void deleteStoredSongBuffer(target.buffer_id);
+        void pruneUnusedSongBuffers(usedIds);
+      }
+    },
+    [commitArrangement, removeSongBuffer]
+  );
+
+  // ---------- Drops & FX Automation Helpers ----------
+
+  const addAutomationEvent = useCallback(
+    (event: Omit<SongAutomationEvent, "id">): SongAutomationEvent => {
+      const created: SongAutomationEvent = {
+        id: nextAutomationIdRef.current++,
+        bar: clampBar(event.bar),
+        beat: clampBeat(event.beat),
+        label: event.label.trim() || "FX Event",
+        action: event.action,
+      };
+
+      commitArrangement((prev) =>
+        expandArrangementForRange(
+          {
+            ...prev,
+            automation_events: sortAutomationEvents([...prev.automation_events, created]),
+          },
+          created.bar + 1
+        )
+      );
+
+      return created;
+    },
+    [commitArrangement]
+  );
+
+  const addDropPreset = useCallback(
+    (presetId: DropPresetId, bar: number, beat = 0): SongAutomationEvent => {
+      const event = buildDropPresetEvent(presetId, bar, beat);
+      const created = addAutomationEvent(event);
+      setStudioStatus(`Automatización "${created.label}" en compás ${created.bar + 1}`);
+      return created;
+    },
+    [addAutomationEvent]
+  );
+
+  const updateAutomationEvent = useCallback(
+    (id: number, patch: Partial<Omit<SongAutomationEvent, "id">>) => {
+      commitArrangement((prev) => {
+        const updated = prev.automation_events.map((evt) => {
+          if (evt.id !== id) return evt;
+          return {
+            ...evt,
+            ...patch,
+            id: evt.id,
+            bar: patch.bar !== undefined ? clampBar(patch.bar) : evt.bar,
+            beat: patch.beat !== undefined ? clampBeat(patch.beat) : evt.beat,
+          };
+        });
+        return {
+          ...prev,
+          automation_events: sortAutomationEvents(updated),
+        };
+      });
+    },
+    [commitArrangement]
+  );
+
+  const deleteAutomationEvent = useCallback(
+    (id: number) => {
+      commitArrangement((prev) => ({
+        ...prev,
+        automation_events: prev.automation_events.filter((e) => e.id !== id),
+      }));
+    },
+    [commitArrangement]
+  );
+
+  const recordLiveFxAction = useCallback(
+    (action: SongAutomationAction, label: string): SongAutomationEvent | null => {
+      const snap = telemetryRef.current;
+      if (!liveFxRecRef.current || !songModeRef.current || !snap.playing) {
+        return null;
+      }
+      return addAutomationEvent({
+        bar: clampBar(snap.song_bar),
+        beat: clampBeat(snap.song_beat),
+        label,
+        action,
+      });
+    },
+    [addAutomationEvent]
+  );
+
+  // ---------- Transport & Song Helpers ----------
+
+  const toggleSongMode = useCallback(
+    (enabled?: boolean) => {
+      const next = enabled !== undefined ? Boolean(enabled) : !songModeRef.current;
+      songModeRef.current = next;
+      setSongModeState(next);
+      if (next) {
+        setSongArrangement(arrangementRef.current);
+      }
+      setSongMode(next);
+    },
+    [setSongArrangement, setSongMode]
+  );
+
+  const setTotalBars = useCallback(
+    (bars: number) => {
+      const total = clamp(Math.floor(finiteOr(bars, 16)), 1, MAX_SONG_BARS);
+      commitArrangement((prev) => {
+        const loopStart = clamp(prev.loop_start_bar, 0, Math.max(0, total - 1));
+        const loopEnd = clamp(
+          prev.loop_end_bar === prev.total_bars ? total : prev.loop_end_bar,
+          Math.min(total, loopStart + 1),
+          total
+        );
+        return {
+          ...prev,
+          total_bars: total,
+          loop_start_bar: loopStart,
+          loop_end_bar: loopEnd,
+        };
+      });
+    },
+    [commitArrangement]
+  );
+
+  const setLoopRegion = useCallback(
+    (enabled: boolean, startBar: number, endBar: number) => {
+      commitArrangement((prev) => {
+        const start = clamp(Math.floor(finiteOr(startBar, 0)), 0, Math.max(0, prev.total_bars - 1));
+        const end = clamp(
+          Math.floor(finiteOr(endBar, prev.total_bars)),
+          Math.min(prev.total_bars, start + 1),
+          prev.total_bars
+        );
+        return {
+          ...prev,
+          loop_enabled: Boolean(enabled),
+          loop_start_bar: start,
+          loop_end_bar: end,
+        };
+      });
+    },
+    [commitArrangement]
+  );
+
+  const seekBar = useCallback(
+    (bar: number) => {
+      const clamped = clampBar(bar, Math.max(0, arrangementRef.current.total_bars - 1));
+      seekSongBar(clamped);
+    },
+    [seekSongBar]
+  );
+
+  const setSongName = useCallback(
+    (name: string) => {
+      commitArrangement((prev) => ({
+        ...prev,
+        name: name.trim().length > 0 ? name : "Untitled Track",
+      }));
+    },
+    [commitArrangement]
+  );
+
+  const applyStarterTemplate = useCallback(
+    (templateId: SongTemplateId) => {
+      if (templateId === "blank") {
+        const blank = createDefaultSongArrangement("Untitled Track");
+        commitArrangement(blank);
+        setStudioStatus("Plantilla vacía lista (16 compases)");
+        return;
+      }
+
+      const p0 = clampPatternIndex(bankRef.current.active_pattern);
+      const p1 = (p0 + 1) % 64;
+      const p0Code = patternCode(p0);
+      const p1Code = patternCode(p1);
+
+      const patClips: SongPatternClip[] = [
+        {
+          id: nextPatternClipIdRef.current++,
+          start_bar: 0,
+          length_bars: 4,
+          pattern_index: p0,
+          muted: false,
+          drum_mute_mask: (1 << 1) | (1 << 3), // Mute SD + HC for stripped-back Intro
+          bass_muted: true,
+          label: `Intro · ${p0Code}`,
+        },
+        {
+          id: nextPatternClipIdRef.current++,
+          start_bar: 4,
+          length_bars: 4,
+          pattern_index: p0,
+          muted: false,
+          drum_mute_mask: 0,
+          bass_muted: false,
+          label: `Build-up · ${p0Code}`,
+        },
+        {
+          id: nextPatternClipIdRef.current++,
+          start_bar: 8,
+          length_bars: 4,
+          pattern_index: p0,
+          muted: false,
+          drum_mute_mask: 0,
+          bass_muted: false,
+          label: `DROP · ${p0Code}`,
+        },
+        {
+          id: nextPatternClipIdRef.current++,
+          start_bar: 12,
+          length_bars: 4,
+          pattern_index: p1,
+          muted: false,
+          drum_mute_mask: 0,
+          bass_muted: false,
+          label: `Variation · ${p1Code}`,
+        },
+      ];
+
+      const autoEvents: SongAutomationEvent[] = [
+        {
+          id: nextAutomationIdRef.current++,
+          bar: 0,
+          beat: 0,
+          label: "Clean Intro",
+          action: { kind: "reset_master_dj" },
+        },
+        {
+          id: nextAutomationIdRef.current++,
+          bar: 4,
+          beat: 0,
+          label: "HPF Build Sweep",
+          action: { kind: "set_master_filter", value: 0.68, ramp_bars: 3.5 },
+        },
+        {
+          id: nextAutomationIdRef.current++,
+          bar: 6,
+          beat: 0,
+          label: "Kill Bass Pre-Drop",
+          action: {
+            kind: "set_isolator",
+            low: 0,
+            mid: 1,
+            high: 1,
+            low_kill: true,
+            mid_kill: false,
+            high_kill: false,
+          },
+        },
+        {
+          id: nextAutomationIdRef.current++,
+          bar: 8,
+          beat: 0,
+          label: "DROP Snapback!",
+          action: { kind: "trigger_drop_snapback", release_fx: "off" },
+        },
+        {
+          id: nextAutomationIdRef.current++,
+          bar: 15,
+          beat: 2,
+          label: "Outro Echo",
+          action: { kind: "trigger_release_fx", fx: "echo_out" },
+        },
+      ];
+
+      commitArrangement((prev) => ({
+        ...prev,
+        name: "Club Drop Template",
+        total_bars: 16,
+        loop_enabled: true,
+        loop_start_bar: 0,
+        loop_end_bar: 16,
+        pattern_clips: patClips,
+        automation_events: sortAutomationEvents(autoEvents),
+      }));
+
+      setStudioStatus("Plantilla Club Drop cargada (Intro -> Build-up -> Drop -> Variation)");
+    },
+    [commitArrangement]
+  );
+
+  const downloadSongWav = useCallback(async () => {
+    if (exportingWavRef.current) return;
+    exportingWavRef.current = true;
+    setExportingWav(true);
+    setStudioStatus("Renderizando track completo a WAV...");
+
+    try {
+      const current = arrangementRef.current;
+      setSongArrangement(current);
+      const slug =
+        current.name
+          .toLowerCase()
+          .replace(/[^a-z0-9-_]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "syntec-song";
+      const fileName = `${slug}-${current.total_bars}bars.wav`;
+
+      const bytes = await exportSongWav();
+      downloadWavBytes(bytes, fileName);
+      setStudioStatus(`WAV exportado: ${fileName}`);
+    } catch (err) {
+      setStudioStatus(`Error al exportar WAV: ${String(err)}`);
+    } finally {
+      exportingWavRef.current = false;
+      setExportingWav(false);
+    }
+  }, [exportSongWav, setSongArrangement]);
+
+  const clearSong = useCallback(async () => {
+    const prevBufferIds = new Set<number>(
+      arrangementRef.current.audio_clips.map((c) => c.buffer_id)
+    );
+    for (const rec of hydratedBuffersRef.current) {
+      prevBufferIds.add(rec.bufferId);
+    }
+    for (const bufferId of prevBufferIds) {
+      removeSongBuffer(bufferId);
+    }
+
+    pendingCaptureRef.current = null;
+    hydratedBuffersRef.current = [];
+    setWaveforms({});
+
+    const fresh = createDefaultSongArrangement("Untitled Track");
+    arrangementRef.current = fresh;
+    setArrangementState(fresh);
+    setSongArrangement(fresh);
+
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+
+    await clearStoredSongProject();
+    setStudioStatus("Proyecto Song Studio limpiado");
+  }, [removeSongBuffer, setSongArrangement]);
+
+  return {
+    arrangement,
+    songMode,
+    waveforms,
+    hydrated,
+    studioStatus,
+    setStudioStatus,
+    exportingWav,
+    liveFxRecEnabled,
+    setLiveFxRecEnabled,
+    // Pattern lane
+    addPatternClip,
+    updatePatternClip,
+    duplicatePatternClip,
+    deletePatternClip,
+    makePatternClipUnique,
+    // Multi-layer audio tracks
+    updateTrackParams,
+    armLayerCapture,
+    cancelLayerCapture,
+    importPcmAsAudioClip,
+    updateAudioClip,
+    duplicateAudioClip,
+    deleteAudioClip,
+    // Drops & FX automation
+    addAutomationEvent,
+    addDropPreset,
+    updateAutomationEvent,
+    deleteAutomationEvent,
+    recordLiveFxAction,
+    // Transport & song
+    toggleSongMode,
+    setTotalBars,
+    setLoopRegion,
+    seekBar,
+    setSongName,
+    applyStarterTemplate,
+    downloadSongWav,
+    clearSong,
+  };
+}
