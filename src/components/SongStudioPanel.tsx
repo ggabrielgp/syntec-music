@@ -1117,6 +1117,25 @@ export function SongStudioPanel({
           </button>
           <button
             type="button"
+            className="ss-btn is-accent"
+            style={{
+              borderColor: "#f59e0b",
+              color: "#fde68a",
+              background:
+                "linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(236, 72, 153, 0.24))",
+              fontWeight: 700,
+            }}
+            onClick={() => {
+              void studio.loadGirlbossFullTrack();
+              setSelection(null);
+              setSelectedBar(0);
+            }}
+            title="Cargar el track completo de 64 compases Sara Landry — GIRLBOSS (160 BPM · B♭m): 6 variaciones T-8 + Scale Lock + Scene B + 4 capas + Drops"
+          >
+            ⚡ GIRLBOSS FULL (64B)
+          </button>
+          <button
+            type="button"
             className={`ss-btn is-cyan ${tutUiClass("studio_export")}`}
             disabled={studio.exportingWav}
             onClick={() => {

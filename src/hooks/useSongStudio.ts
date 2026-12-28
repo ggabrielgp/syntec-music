@@ -15,13 +15,25 @@ import {
   StoredSongBufferRecord,
 } from "../storage/songProjectStorage";
 import {
+  buildGirlbossFullArrangement,
+  buildGirlbossPatterns,
+  GIRLBOSS_SCENE_B,
+  synthGirlbossAcidLeadPcm,
+  synthGirlbossDarkDronePcm,
+  synthGirlbossImpactPcm,
+  synthGirlbossRiserPcm,
+  synthGirlbossRumblePcm,
+} from "../studio/girlbossFullTrack";
+import {
   ArmSongCaptureParams,
   createDefaultSongArrangement,
   MAX_SONG_AUDIO_TRACKS,
   MAX_SONG_BARS,
+  Pattern,
   PatternBank,
   patternCode,
   PatternScope,
+  PerformanceScene,
   SongArrangement,
   SongAudioClip,
   SongAutomationAction,
@@ -76,6 +88,8 @@ export interface UseSongStudioOptions {
   exportSongWav: (fileName?: string) => Promise<Uint8Array>;
   copyPattern: (dest: number, scope: PatternScope) => void;
   selectPattern: (index: number) => void;
+  replacePattern?: (index: number, pattern: Pattern) => void;
+  onConfigureDjForGirlboss?: (sceneB: PerformanceScene) => void;
   setPlaying: (playing: boolean) => void;
 }
 
@@ -345,6 +359,8 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     exportSongWav,
     copyPattern,
     selectPattern,
+    replacePattern,
+    onConfigureDjForGirlboss,
     setPlaying,
   } = opts;
 
@@ -1780,6 +1796,71 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     [commitArrangement]
   );
 
+  const loadGirlbossFullTrack = useCallback(async () => {
+    const base = clamp(Math.floor(bankRef.current.active_pattern), 0, 58);
+    const patterns = buildGirlbossPatterns();
+    for (let i = 0; i < patterns.length; i++) {
+      replacePattern?.(base + i, patterns[i]);
+    }
+    selectPattern(base);
+    onConfigureDjForGirlboss?.(GIRLBOSS_SCENE_B);
+
+    const sr = sampleRateRef.current || 48000;
+    const synthesized = [
+      { key: "rumble" as const, pcm: synthGirlbossRumblePcm(sr) },
+      { key: "acid" as const, pcm: synthGirlbossAcidLeadPcm(sr) },
+      { key: "impact" as const, pcm: synthGirlbossImpactPcm(sr) },
+      { key: "riser" as const, pcm: synthGirlbossRiserPcm(sr) },
+      { key: "drone" as const, pcm: synthGirlbossDarkDronePcm(sr) },
+    ];
+
+    const bufferIds = { rumble: 0, acid: 0, impact: 0, riser: 0, drone: 0 };
+    const nextWaveforms: Record<number, number[]> = {};
+    const newRecords: StoredSongBufferRecord[] = [];
+
+    for (const item of synthesized) {
+      const bufferId = nextBufferIdRef.current++;
+      bufferIds[item.key] = bufferId;
+      loadSongBufferPcm(bufferId, item.pcm.samplesL, item.pcm.samplesR);
+      const peaks = computeStereoWaveformPeaks(item.pcm.samplesL, item.pcm.samplesR, 64);
+      nextWaveforms[bufferId] = peaks;
+      newRecords.push({
+        bufferId,
+        samplesL: float32ToArrayBuffer(item.pcm.samplesL),
+        samplesR: float32ToArrayBuffer(item.pcm.samplesR),
+        sampleRate: sr,
+        waveform: peaks,
+      });
+    }
+
+    setWaveforms((prev) => ({ ...prev, ...nextWaveforms }));
+    const newIdSet = new Set(newRecords.map((r) => r.bufferId));
+    hydratedBuffersRef.current = [
+      ...hydratedBuffersRef.current.filter((b) => !newIdSet.has(b.bufferId)),
+      ...newRecords,
+    ];
+    await Promise.all(newRecords.map((rec) => saveStoredSongBuffer(rec)));
+
+    const fullArr = buildGirlbossFullArrangement(base, bufferIds);
+    syncIdCounters(fullArr, hydratedBuffersRef.current);
+    commitArrangement(fullArr);
+    toggleSongMode(true);
+    seekPosition(0);
+
+    setStudioStatus(
+      `⚡ GIRLBOSS Full (64B · 160 BPM · B♭m) cargado en ${patternCode(base)}–${patternCode(base + 5)} · 4 capas + Drops`
+    );
+  }, [
+    commitArrangement,
+    loadSongBufferPcm,
+    onConfigureDjForGirlboss,
+    replacePattern,
+    seekPosition,
+    selectPattern,
+    syncIdCounters,
+    toggleSongMode,
+  ]);
+
   const downloadSongWav = useCallback(async () => {
     if (exportingWavRef.current) return;
     exportingWavRef.current = true;
@@ -1890,6 +1971,7 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     setT8Solo,
     setSongName,
     applyStarterTemplate,
+    loadGirlbossFullTrack,
     downloadSongWav,
     clearSong,
   };

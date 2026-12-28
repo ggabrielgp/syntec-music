@@ -198,6 +198,13 @@ export default function App() {
     exportSongWav,
     copyPattern: (dest, scope) => sendCommand({ type: "copy_pattern", dest, scope }),
     selectPattern: (index) => sendCommand({ type: "select_pattern", index }),
+    replacePattern,
+    onConfigureDjForGirlboss: (girlbossSceneB) => {
+      updateScaleLock({ enabled: true, root: 10, scale: "minor" });
+      setSceneB(girlbossSceneB);
+      updateControlAll({ safe_kick: true });
+      resetMasterDj();
+    },
     setPlaying: (playing) => sendCommand({ type: "set_playing", playing }),
   });
 
