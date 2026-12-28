@@ -35,6 +35,7 @@ import {
 } from "../livePerformance/types";
 import { useMicRecorder } from "../livePerformance/useMicRecorder";
 import { UseWebMidiResult } from "../livePerformance/useWebMidi";
+import { TutorialUiTargetId } from "../tutorial/lessons";
 import {
   BuiltinLoopPreset,
   ControlAllParams,
@@ -111,6 +112,8 @@ interface MasterDjStagePanelProps {
   onAcquireMicAudioContext?: () => AudioContext | null;
   onReleaseMicAudioContext?: () => void;
   onSmartTriggerSlot: (slot: number) => void;
+  isTutorialTarget?: (ui: TutorialUiTargetId) => boolean;
+  isTutorialArrowTarget?: (ui: TutorialUiTargetId) => boolean;
   onClose: () => void;
 }
 
@@ -360,9 +363,18 @@ export function MasterDjStagePanel({
   onAcquireMicAudioContext,
   onReleaseMicAudioContext,
   onSmartTriggerSlot,
+  isTutorialTarget,
+  isTutorialArrowTarget,
   onClose,
 }: MasterDjStagePanelProps) {
   const [stageMode, setStageMode] = useState<StageViewMode>("party");
+  const scaleLockTargeted = Boolean(isTutorialTarget?.("scale_lock"));
+
+  useEffect(() => {
+    if (scaleLockTargeted && stageMode !== "pro") {
+      setStageMode("pro");
+    }
+  }, [scaleLockTargeted, stageMode]);
   const [selectedSlot, setSelectedSlot] = useState<number>(0);
   const [resampleTargetBars, setResampleTargetBars] = useState<1 | 2>(1);
   const [xyMode, setXyMode] = useState<XyPadMode>("filter_reso");
@@ -2236,7 +2248,15 @@ export function MasterDjStagePanel({
           </div>
 
           {/* ROW 3: PHASE 3 HARMONIC SCALE LOCK */}
-          <div className="dj-scale-bar" role="region" aria-label="Harmonic Scale Lock">
+          <div
+            className={`dj-scale-bar ${scaleLockTargeted ? "is-tutorial-target" : ""}`}
+            role="region"
+            aria-label="Harmonic Scale Lock"
+            {...(scaleLockTargeted ? ({ "data-tutorial-active": "true" } as const) : {})}
+            {...(isTutorialArrowTarget?.("scale_lock")
+              ? ({ "data-tutorial-arrow": "true" } as const)
+              : {})}
+          >
             <div className="dj-scale-left">
               <button
                 type="button"

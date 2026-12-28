@@ -341,6 +341,11 @@ export const TutorialSelector: React.FC<TutorialSelectorProps> = ({
                       <span className="t8-tutorial-song-artist">{recipe.artist}</span>
                     )}
                     <span className="t8-tutorial-song-style-badge">{styleName}</span>
+                    {recipe.sessionBadge && (
+                      <span className="t8-tutorial-song-style-badge">
+                        {recipe.sessionBadge}
+                      </span>
+                    )}
                   </span>
                   <span className="t8-tutorial-style-blurb">{recipe.blurb}</span>
                 </button>

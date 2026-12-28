@@ -45,7 +45,12 @@ import {
 } from "./panel/t8PanelCombos";
 import { TutorialArrow, TutorialExitDialog, TutorialHud, TutorialSelector } from "./tutorial/TutorialUI";
 import { useTutorial } from "./tutorial/useTutorial";
-import { bassStepValue, drumStepValue, TutorialKnobId } from "./tutorial/lessons";
+import {
+  bassStepValue,
+  drumStepValue,
+  TutorialKnobId,
+  TutorialStudioAction,
+} from "./tutorial/lessons";
 import { clonePresetPattern, T8Preset } from "./presets/t8Presets";
 import {
   BassParams,
@@ -316,6 +321,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [djStageOpen, setDjStageOpen] = useState<boolean>(false);
   const [songStudioOpen, setSongStudioOpen] = useState<boolean>(false);
+  const [songWavExported, setSongWavExported] = useState<boolean>(false);
   const [quickJumpTarget, setQuickJumpTarget] = useState<"t8" | "dj">("t8");
   const [liveKeysEnabled, setLiveKeysEnabled] = useState<boolean>(true);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
@@ -418,12 +424,224 @@ export default function App() {
       block: "start",
     });
   };
+  const handleApplyStudioTutorialAction = (action: TutorialStudioAction) => {
+    const sr = sampleRate || 48000;
+    const bpm = activePattern.bpm || 160;
+    const barSec = (60 / Math.max(40, bpm)) * 4;
+
+    const stretchLayer2Warp = () => {
+      const targetClip =
+        songStudio.arrangement.audio_clips.find((c) => c.track_index === 1) ??
+        songStudio.arrangement.audio_clips[songStudio.arrangement.audio_clips.length - 1];
+      if (!targetClip) return;
+      songStudio.updateAudioClip(targetClip.id, { stretch_mode: "time_stretch" });
+      if (Math.abs(targetClip.playback_rate - 1) <= 0.01) {
+        const nextLen = Math.min(4, Math.max(0.5, targetClip.length_bars * 2));
+        songStudio.stretchAudioClip(targetClip.id, nextLen);
+      }
+    };
+
+    if (action === "setup_girlboss_arrangement") {
+      songStudio.applyStarterTemplate("blank");
+      songStudio.setSongName("GIRLBOSS · Sara Landry");
+      songStudio.setTotalBars(16);
+      songStudio.setLoopRegion(true, 0, 16);
+      const p0 = bank.active_pattern;
+      const c1 = songStudio.addPatternClip(0, p0, 4);
+      songStudio.updatePatternClip(c1.id, {
+        label: "Intro",
+        drum_mute_mask: (1 << 1) | (1 << 3),
+        bass_muted: true,
+      });
+      const c2 = songStudio.addPatternClip(4, p0, 4);
+      songStudio.updatePatternClip(c2.id, { label: "Groove" });
+      const c3 = songStudio.addPatternClip(8, p0, 4);
+      songStudio.updatePatternClip(c3.id, { label: "Drop 1" });
+      const c4 = songStudio.addPatternClip(12, p0, 4);
+      songStudio.updatePatternClip(c4.id, { label: "Drop 1B" });
+      songStudio.toggleSongMode(true);
+      songStudio.setStudioStatus(
+        "Estructura GIRLBOSS (16B): Intro (-SD/-HC/-303) → Groove → Drop 1 → Drop 1B"
+      );
+      return;
+    }
+
+    if (action === "record_rumble_layer") {
+      songStudio.updateTrackParams(0, {
+        name: "Rumble Sub-Kick",
+        filter: -0.62,
+        sidechain: 0.85,
+        level: 0.92,
+        fx_send: 0.18,
+      });
+      const bars = 2;
+      const totalSamples = Math.max(1, Math.round(barSec * bars * sr));
+      const samplesL = new Float32Array(totalSamples);
+      const samplesR = new Float32Array(totalSamples);
+      const beatSec = barSec / 4;
+      for (let i = 0; i < totalSamples; i++) {
+        const t = i / sr;
+        const beatPos = (t % beatSec) / beatSec;
+        const env = Math.sin(Math.PI * Math.min(1, beatPos * 1.15)) * Math.exp(-beatPos * 2.2);
+        const sub = Math.sin(2 * Math.PI * 58.27 * t) * 0.65;
+        const rumble = Math.sin(2 * Math.PI * 116.54 * t + Math.sin(2 * Math.PI * 29.14 * t)) * 0.25;
+        const val = Math.tanh((sub + rumble) * 1.4) * env * 0.72;
+        samplesL[i] = val;
+        samplesR[i] = val * 0.98;
+      }
+      void songStudio
+        .importPcmAsAudioClip({
+          trackIndex: 0,
+          startBar: 4,
+          bars,
+          samplesL,
+          samplesR,
+          sampleRate: sr,
+          loopBuffer: true,
+          label: "Rumble 909 Sub",
+        })
+        .then((clip) => {
+          songStudio.updateAudioClip(clip.id, { length_bars: 12 });
+        });
+      return;
+    }
+
+    if (action === "record_acid_layer") {
+      songStudio.updateTrackParams(1, {
+        name: "Acid Lead 303",
+        filter: 0.12,
+        sidechain: 0.55,
+        level: 0.86,
+        fx_send: 0.32,
+      });
+      const bars = 1;
+      const totalSamples = Math.max(1, Math.round(barSec * bars * sr));
+      const samplesL = new Float32Array(totalSamples);
+      const samplesR = new Float32Array(totalSamples);
+      const notesHz = [116.54, 116.54, 138.59, 185.0, 174.61, 138.59, 116.54, 185.0];
+      const stepSec = barSec / notesHz.length;
+      for (let i = 0; i < totalSamples; i++) {
+        const t = i / sr;
+        const stepIdx = Math.min(notesHz.length - 1, Math.floor(t / stepSec));
+        const localT = t - stepIdx * stepSec;
+        const freq = notesHz[stepIdx];
+        const env = Math.exp(-localT * 10);
+        const phase = (t * freq) % 1;
+        const saw = (2 * phase - 1) * 0.55 + Math.sin(2 * Math.PI * freq * 2 * t) * 0.25;
+        const val = Math.tanh(saw * (1.2 + env * 1.8)) * env * 0.62;
+        samplesL[i] = val;
+        samplesR[i] = val;
+      }
+      void songStudio.importPcmAsAudioClip({
+        trackIndex: 1,
+        startBar: 8,
+        bars,
+        samplesL,
+        samplesR,
+        sampleRate: sr,
+        loopBuffer: true,
+        label: "Acid 303 Lead",
+      });
+      return;
+    }
+
+    if (action === "make_unique_post_drop") {
+      const clips = songStudio.arrangement.pattern_clips;
+      const targetClip = clips.find((c) => c.start_bar >= 12) ?? clips[clips.length - 1];
+      if (!targetClip) return;
+      const dest = songStudio.makePatternClipUnique(targetClip.id);
+      if (dest !== null) {
+        sendCommand({
+          type: "set_bass_params",
+          params: { ...activePattern.bass, cutoff: 0.62, resonance: 0.82 },
+        });
+        sendCommand({
+          type: "set_drum_step",
+          track: "BD",
+          step: 14,
+          value: drumStepValue({ track: "BD", step: 14, accent: true, velocity: 0.96 }),
+        });
+        sendCommand({
+          type: "set_drum_step",
+          track: "BD",
+          step: 15,
+          value: drumStepValue({ track: "BD", step: 15, accent: true, velocity: 1.0 }),
+        });
+      }
+      return;
+    }
+
+    if (action === "apply_girlboss_fx_regions") {
+      songStudio.addAutomationEvent({
+        bar: 4,
+        beat: 0,
+        duration_bars: 4,
+        label: "Filter ↑ (4B)",
+        action: { kind: "set_master_filter", value: 0.72, ramp_bars: 4 },
+      });
+      songStudio.addAutomationEvent({
+        bar: 6,
+        beat: 0,
+        duration_bars: 2,
+        label: "Kill Bass (7–8)",
+        action: {
+          kind: "set_isolator",
+          low: 0,
+          mid: 1,
+          high: 1,
+          low_kill: true,
+          mid_kill: false,
+          high_kill: false,
+        },
+      });
+      songStudio.addAutomationEvent({
+        bar: 7,
+        beat: 3,
+        duration_bars: 0.25,
+        label: "Tape Stop",
+        action: { kind: "set_punch_in_fx", fx: "tape_stop" },
+      });
+      songStudio.addAutomationEvent({
+        bar: 8,
+        beat: 0,
+        duration_bars: 0,
+        label: "⚡ DROP",
+        action: { kind: "trigger_drop_snapback", release_fx: "off" },
+      });
+      stretchLayer2Warp();
+      songStudio.setStudioStatus(
+        "Regiones GIRLBOSS listas: Filter ↑ (5–8), Kill Bass (7–8), Tape Stop (8.75), ⚡ DROP (9) + Warp"
+      );
+      return;
+    }
+
+    if (action === "stretch_layer2_warp") {
+      stretchLayer2Warp();
+      return;
+    }
+
+    if (action === "preview_drop") {
+      songStudio.toggleSongMode(true);
+      songStudio.seekPosition(6);
+      sendCommand({ type: "set_playing", playing: true });
+      songStudio.setStudioStatus(
+        "Audición GIRLBOSS desde compás 7 (Kill Bass → Tape Stop → ⚡ DROP en compás 9)"
+      );
+    }
+  };
+
   const { portraitLock, compactLandscape } = useViewportLayout(menuOpen);
   const tutorial = useTutorial({
     pattern: activePattern,
     patternIndex: bank.active_pattern,
     playing: telemetry.playing,
     selectedTrack,
+    djStageOpen,
+    scaleLock,
+    songStudioOpen,
+    songMode: songStudio.songMode,
+    songArrangement: songStudio.arrangement,
+    songWavExported,
     sendCommand,
     replacePattern,
     onSelectTrack: (track) => {
@@ -438,6 +656,7 @@ export default function App() {
       setShiftHeld(false);
       setAccentPaintMode("off");
       setMenuOpen(false);
+      setSongWavExported(false);
     },
     onOpenDrawerTab: (tab) => {
       if (tab === "shapers") {
@@ -450,6 +669,11 @@ export default function App() {
         }, 60);
       }
     },
+    onOpenDjStage: (open) => setDjStageOpen(open),
+    onUpdateScaleLock: (patch) => updateScaleLock(patch),
+    onOpenSongStudio: (open) => setSongStudioOpen(open),
+    onToggleSongMode: (enabled) => songStudio.toggleSongMode(enabled),
+    onApplyStudioTutorialAction: handleApplyStudioTutorialAction,
   });
   const tutPlay = tutorial.isTarget({ play: true });
   const tutAttr = (on: boolean, arrow = false) => ({
@@ -2493,19 +2717,29 @@ export default function App() {
           <button
             className={`t8-desk-pill t8-studio-entry ${songStudioOpen ? "is-active" : ""} ${
               songStudio.songMode ? "is-song-on" : ""
-            }`}
+            } ${tutorial.isTarget({ ui: "open_studio" }) ? "is-tutorial-target" : ""}`}
             aria-expanded={songStudioOpen}
             onClick={() => setSongStudioOpen((open) => !open)}
             title="Abrir Song Studio (Playlist multi-capa, variaciones de patrón, drops y exportación WAV)"
+            {...tutAttr(
+              tutorial.isTarget({ ui: "open_studio" }),
+              tutorial.isArrowTarget({ ui: "open_studio" })
+            )}
           >
             <Layers size={11} /> STUDIO
             {songStudio.songMode && <span className="t8-studio-dot" aria-label="Modo SONG activo" />}
           </button>
           <button
-            className={`t8-desk-pill t8-dj-entry ${djStageOpen ? "is-active" : ""}`}
+            className={`t8-desk-pill t8-dj-entry ${djStageOpen ? "is-active" : ""} ${
+              tutorial.isTarget({ ui: "open_dj" }) ? "is-tutorial-target" : ""
+            }`}
             aria-expanded={djStageOpen}
             onClick={() => setDjStageOpen((open) => !open)}
             title="Toggle Master DJ Stage (Isolator, Bipolar Filter, Punch-in & Release FX)"
+            {...tutAttr(
+              tutorial.isTarget({ ui: "open_dj" }),
+              tutorial.isArrowTarget({ ui: "open_dj" })
+            )}
           >
             <Disc3 size={11} /> LIVE DJ
           </button>
@@ -2636,6 +2870,9 @@ export default function App() {
           onSetPlaying={(playing) => sendCommand({ type: "set_playing", playing })}
           onAcquireMicAudioContext={acquireMicAudioContext}
           onReleaseMicAudioContext={releaseMicAudioContext}
+          isTutorialTarget={(ui) => tutorial.isTarget({ ui })}
+          isTutorialArrowTarget={(ui) => tutorial.isArrowTarget({ ui })}
+          onExportedWav={() => setSongWavExported(true)}
           onClose={() => setSongStudioOpen(false)}
         />
       )}
@@ -2684,6 +2921,8 @@ export default function App() {
           liveKeysEnabled={liveKeysEnabled}
           onToggleLiveKeys={() => setLiveKeysEnabled((on) => !on)}
           midi={webMidi}
+          isTutorialTarget={(ui) => tutorial.isTarget({ ui })}
+          isTutorialArrowTarget={(ui) => tutorial.isArrowTarget({ ui })}
           onClose={() => setDjStageOpen(false)}
         />
       )}
@@ -3740,7 +3979,7 @@ export default function App() {
       <TutorialArrow
         enabled={tutorial.active}
         badge={tutorial.focus?.arrowBadge}
-        token={`${tutorial.stepIndex}-${JSON.stringify(tutorial.focus?.arrow ?? null)}-${tutorial.focus?.arrowBadge?.direction ?? ""}-${tutorial.focus?.instruction ?? ""}-${selectedTrack}-${telemetry.playing}-${view3D}-${menuOpen}-${drawerTab}`}
+        token={`${tutorial.stepIndex}-${JSON.stringify(tutorial.focus?.arrow ?? null)}-${tutorial.focus?.arrowBadge?.direction ?? ""}-${tutorial.focus?.instruction ?? ""}-${selectedTrack}-${telemetry.playing}-${view3D}-${menuOpen}-${drawerTab}-${djStageOpen}-${songStudioOpen}-${songStudio.songMode}-${songStudio.arrangement.pattern_clips.length}-${songStudio.arrangement.audio_clips.length}-${songStudio.arrangement.automation_events.length}`}
       />
 
       <HowItWorksPanel controller={howItWorks} />

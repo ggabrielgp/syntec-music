@@ -29,6 +29,7 @@ import {
   useSongStudio,
 } from "../hooks/useSongStudio";
 import { useMicRecorder } from "../livePerformance/useMicRecorder";
+import { TutorialUiTargetId } from "../tutorial/lessons";
 import {
   DRUM_TRACKS,
   MAX_SONG_AUDIO_TRACKS,
@@ -119,6 +120,9 @@ export interface SongStudioPanelProps {
   onSetPlaying: (playing: boolean) => void;
   onAcquireMicAudioContext?: () => AudioContext | null;
   onReleaseMicAudioContext?: () => void;
+  isTutorialTarget?: (ui: TutorialUiTargetId) => boolean;
+  isTutorialArrowTarget?: (ui: TutorialUiTargetId) => boolean;
+  onExportedWav?: () => void;
   onClose: () => void;
 }
 
@@ -165,6 +169,9 @@ export function SongStudioPanel({
   onSetPlaying,
   onAcquireMicAudioContext,
   onReleaseMicAudioContext,
+  isTutorialTarget,
+  isTutorialArrowTarget,
+  onExportedWav,
   onClose,
 }: SongStudioPanelProps) {
   const { arrangement, waveforms } = studio;
@@ -181,6 +188,25 @@ export function SongStudioPanel({
     id: number;
     mode: DragSession["mode"];
   } | null>(null);
+
+  const tutUiProps = (ui: TutorialUiTargetId) => ({
+    ...(isTutorialTarget?.(ui) ? ({ "data-tutorial-active": "true" } as const) : {}),
+    ...(isTutorialArrowTarget?.(ui) ? ({ "data-tutorial-arrow": "true" } as const) : {}),
+  });
+  const tutUiClass = (ui: TutorialUiTargetId) =>
+    isTutorialTarget?.(ui) ? "is-tutorial-target" : "";
+
+  const makeUniqueTargeted = Boolean(isTutorialTarget?.("studio_make_unique"));
+  useEffect(() => {
+    if (!makeUniqueTargeted) return;
+    if (selection?.kind === "pattern") return;
+    const clips = arrangement.pattern_clips;
+    if (clips.length === 0) return;
+    const targetClip = clips.find((c) => c.start_bar >= 12) ?? clips[clips.length - 1];
+    if (targetClip) {
+      setSelection({ kind: "pattern", id: targetClip.id });
+    }
+  }, [arrangement.pattern_clips, makeUniqueTargeted, selection]);
 
   const audioFileInputRef = useRef<HTMLInputElement | null>(null);
   const rulerRef = useRef<HTMLDivElement | null>(null);
@@ -701,8 +727,9 @@ export function SongStudioPanel({
             </button>
             <button
               type="button"
-              className={`ss-mode-btn ${studio.songMode ? "is-song-on" : ""}`}
+              className={`ss-mode-btn ${studio.songMode ? "is-song-on" : ""} ${tutUiClass("studio_song_mode")}`}
               onClick={() => studio.toggleSongMode(true)}
+              {...tutUiProps("studio_song_mode")}
             >
               SONG
             </button>
@@ -836,10 +863,14 @@ export function SongStudioPanel({
           </button>
           <button
             type="button"
-            className="ss-btn is-cyan"
+            className={`ss-btn is-cyan ${tutUiClass("studio_export")}`}
             disabled={studio.exportingWav}
-            onClick={() => void studio.downloadSongWav()}
+            onClick={() => {
+              onExportedWav?.();
+              void studio.downloadSongWav();
+            }}
             title="Renderizar todo el track multi-capa + FX a WAV"
+            {...tutUiProps("studio_export")}
           >
             <Download size={11} />
             {studio.exportingWav ? "Exportando..." : "Exportar Track WAV"}
@@ -949,8 +980,9 @@ export function SongStudioPanel({
                 : isInternalArmed
                 ? "is-armed"
                 : ""
-            }`}
+            } ${tutUiClass("studio_rec")}`}
             onClick={() => handleTriggerCapture()}
+            {...tutUiProps("studio_rec")}
           >
             {micRecorder.isRecording
               ? activeCaptureFree
@@ -1023,9 +1055,10 @@ export function SongStudioPanel({
             </button>
             <button
               type="button"
-              className={`ss-edge-btn ${edgeMode === "stretch" ? "is-stretch-on" : ""}`}
+              className={`ss-edge-btn ${edgeMode === "stretch" ? "is-stretch-on" : ""} ${tutUiClass("studio_edge_stretch")}`}
               onClick={() => setEdgeMode("stretch")}
               title="Arrastrar el borde derecho estira o encoge el audio cambiando su velocidad/BPM"
+              {...tutUiProps("studio_edge_stretch")}
             >
               ↔ ESTIRAR (BPM)
             </button>
@@ -1035,7 +1068,10 @@ export function SongStudioPanel({
           </span>
         </div>
 
-        <div className="ss-fx-presets-group">
+        <div
+          className={`ss-fx-presets-group ${tutUiClass("studio_fx_bar")}`}
+          {...tutUiProps("studio_fx_bar")}
+        >
           <span className="ss-fx-preset-label">DROPS &amp; DJ FX (Compás {selectedBar + 1}):</span>
           {DROP_PRESET_BUTTONS.map((p) => (
             <button
@@ -1098,7 +1134,10 @@ export function SongStudioPanel({
           </div>
 
           {/* LANE 0 — T-8 PATTERNS */}
-          <div className="ss-row">
+          <div
+            className={`ss-row ${tutUiClass("studio_pattern_lane")}`}
+            {...tutUiProps("studio_pattern_lane")}
+          >
             <div className="ss-row-header">
               <div className="ss-lane-title-row">
                 <span className="ss-lane-badge is-pattern">T-8 PATTERNS</span>
@@ -1600,9 +1639,10 @@ export function SongStudioPanel({
             <div className="ss-capture-section">
               <button
                 type="button"
-                className="ss-btn is-accent"
+                className={`ss-btn is-accent ${tutUiClass("studio_make_unique")}`}
                 onClick={() => studio.makePatternClipUnique(selectedPatternClip.id)}
                 title="Clona este patrón a un slot libre del banco T-8 para editar una variación única"
+                {...tutUiProps("studio_make_unique")}
               >
                 ★ Make Unique (Variación)
               </button>

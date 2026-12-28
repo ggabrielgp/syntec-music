@@ -1,4 +1,4 @@
-import { Pattern, SelectedTrack, trackIndex } from "../types/t8";
+import { Pattern, ScaleLockParams, SelectedTrack, SongArrangement, trackIndex } from "../types/t8";
 import {
   DrumHitSpec,
   KnobGoal,
@@ -358,8 +358,42 @@ function knobCopy(step: TutorialStep): FocusCopy {
 
 export function resolveTutorialFocus(
   step: TutorialStep,
-  ctx: { pattern: Pattern; playing: boolean; selectedTrack: SelectedTrack }
+  ctx: {
+    pattern: Pattern;
+    playing: boolean;
+    selectedTrack: SelectedTrack;
+    djStageOpen?: boolean;
+    scaleLock?: ScaleLockParams;
+    songStudioOpen?: boolean;
+    songMode?: boolean;
+    songArrangement?: SongArrangement;
+    songWavExported?: boolean;
+  }
 ): TutorialFocus {
+  if (step.resolveUiTarget) {
+    const resolvedUi = step.resolveUiTarget({
+      pattern: ctx.pattern,
+      playing: ctx.playing,
+      selectedTrack: ctx.selectedTrack,
+      knobBaseline: {},
+      djStageOpen: ctx.djStageOpen,
+      scaleLock: ctx.scaleLock,
+      songStudioOpen: ctx.songStudioOpen,
+      songMode: ctx.songMode,
+      songArrangement: ctx.songArrangement,
+      songWavExported: ctx.songWavExported,
+    });
+    if (resolvedUi) {
+      const target: TutorialTarget = { kind: "ui", ui: resolvedUi };
+      return {
+        targets: [target],
+        arrow: target,
+        instruction: step.instruction,
+        compactInstruction: step.compactInstruction,
+      };
+    }
+  }
+
   if (step.index === 0) {
     if (!ctx.playing) {
       return withCopy(
@@ -476,5 +510,6 @@ export function sameTarget(a: TutorialTarget | null, b: TutorialTarget | null): 
   if (a.kind === "step" && b.kind === "step") return a.step === b.step;
   if (a.kind === "knob" && b.kind === "knob") return a.knob === b.knob;
   if (a.kind === "shaper" && b.kind === "shaper") return a.shaper === b.shaper;
+  if (a.kind === "ui" && b.kind === "ui") return a.ui === b.ui;
   return false;
 }

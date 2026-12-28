@@ -370,6 +370,393 @@ function buildAtsuoPerformanceSteps(difficulty: TutorialDifficulty): TutorialSte
 }
 
 // ============================================================================
+// SARA LANDRY — GIRLBOSS (2025 · 160 BPM · B♭m / A# Minor / 3A · SIN SAMPLER)
+// MIDI B♭m: F1=29, G#1=32, A#1=34, C#2=37, D#2=39, F2=41, F#2=42
+// ============================================================================
+
+const GIRLBOSS_BD_HITS: DrumHitSpec[] = [
+  { track: "BD", step: 0, accent: true, velocity: 1.0 },
+  { track: "BD", step: 4, accent: true, velocity: 1.0 },
+  { track: "BD", step: 8, accent: true, velocity: 1.0 },
+  { track: "BD", step: 12, accent: true, velocity: 1.0 },
+];
+
+const GIRLBOSS_CORE_PERC_HITS: DrumHitSpec[] = [
+  { track: "OH", step: 2, velocity: 0.88 },
+  { track: "OH", step: 6, velocity: 0.88 },
+  { track: "OH", step: 10, velocity: 0.90 },
+  { track: "OH", step: 14, accent: true, velocity: 0.94 },
+  { track: "CH", step: 0, velocity: 0.70 },
+  { track: "CH", step: 1, velocity: 0.78 },
+  { track: "CH", step: 3, velocity: 0.82 },
+  { track: "CH", step: 4, velocity: 0.70 },
+  { track: "CH", step: 5, velocity: 0.78 },
+  { track: "CH", step: 7, velocity: 0.82 },
+  { track: "CH", step: 8, velocity: 0.70 },
+  { track: "CH", step: 9, velocity: 0.78 },
+  { track: "CH", step: 11, velocity: 0.82 },
+  { track: "CH", step: 12, velocity: 0.70 },
+  { track: "CH", step: 13, velocity: 0.78 },
+  { track: "CH", step: 15, velocity: 0.84 },
+  { track: "HC", step: 4, accent: true, velocity: 0.96 },
+  { track: "HC", step: 12, accent: true, velocity: 0.96 },
+  { track: "SD", step: 4, velocity: 0.90 },
+  { track: "SD", step: 12, velocity: 0.90 },
+];
+
+const GIRLBOSS_TOM_HITS: DrumHitSpec[] = [
+  { track: "TOM", step: 7, velocity: 0.84 },
+  { track: "TOM", step: 14, velocity: 0.86 },
+];
+
+const GIRLBOSS_ALL_PERC_HITS: DrumHitSpec[] = [
+  ...GIRLBOSS_CORE_PERC_HITS,
+  ...GIRLBOSS_TOM_HITS,
+];
+
+const GIRLBOSS_BASS_HITS: BassHitSpec[] = [
+  { step: 1, note: 34, accent: true, gate: 0.62 },
+  { step: 2, note: 34, tie: true, gate: 0.95 },
+  { step: 3, note: 37, slide: true, gate: 0.95 },
+  { step: 5, note: 34, accent: true, gate: 0.62 },
+  { step: 6, note: 29, slide: true, gate: 0.95 },
+  { step: 7, note: 34, gate: 0.55 },
+  { step: 9, note: 34, accent: true, gate: 0.62 },
+  { step: 10, note: 34, tie: true, gate: 0.95 },
+  { step: 11, note: 42, accent: true, slide: true, gate: 0.95 },
+  { step: 13, note: 41, slide: true, gate: 0.95 },
+  { step: 14, note: 37, gate: 0.58 },
+  { step: 15, note: 34, accent: true, gate: 0.64 },
+];
+
+const GIRLBOSS_SYNTH_FX_GOALS: KnobGoal[] = [
+  { knob: "cutoff", applyValue: 0.32, rangeMin: 0.24, rangeMax: 0.42 },
+  { knob: "resonance", applyValue: 0.74, rangeMin: 0.64, rangeMax: 0.86 },
+  { knob: "env_mod", applyValue: 0.84, rangeMin: 0.72, rangeMax: 0.95 },
+  { knob: "reverb", applyValue: 0.42, rangeMin: 0.30, rangeMax: 0.56 },
+  { knob: "delay", applyValue: 0.30, rangeMin: 0.20, rangeMax: 0.44 },
+];
+
+function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
+  const stepLimit =
+    difficulty === "facil"
+      ? 6
+      : difficulty === "medio"
+        ? 8
+        : difficulty === "alto"
+          ? 10
+          : 12;
+
+  const allSteps: Omit<TutorialStep, "index" | "title">[] = [
+    // 1. Bombo 909 a 160 BPM
+    {
+      instruction:
+        "Pulsa PLAY (▶), selecciona BASS DRUM (BD) y activa el bombo 909 en 1, 5, 9 y 13 a 160 BPM.",
+      compactInstruction: "▶ PLAY + BD en 1, 5, 9 y 13 (160 BPM)",
+      confirmLabel: "✓ Bombo 909 a 160 BPM golpeando",
+      requireTracks: ["BD"],
+      drumHits: GIRLBOSS_BD_HITS,
+      targets: stepTargets(["BD"], drumSteps(GIRLBOSS_BD_HITS), [{ kind: "play" }]),
+      apply: {
+        play: true,
+        selectTrack: "BD",
+        drumHits: GIRLBOSS_BD_HITS,
+      },
+      isComplete: (ctx) =>
+        ctx.playing && trackReady(ctx, ["BD"]) && drumsActive(ctx.pattern, GIRLBOSS_BD_HITS),
+    },
+    // 2. Hats abrasivos y backbeat industrial
+    {
+      instruction:
+        "Programa hats abrasivos y backbeat industrial: OH en 3, 7, 11, 15; CH en semicorcheas; HC y SD en 5 y 13 (+ TOM en 8 y 15).",
+      compactInstruction: "OH contratiempo + CH + HC/SD en 5 y 13",
+      confirmLabel: "✓ Percusión industrial Neo-Rave lista",
+      requireTracks: ["OH", "CH", "HC", "SD"],
+      drumHits: GIRLBOSS_CORE_PERC_HITS,
+      targets: stepTargets(["OH", "CH", "HC", "SD"], drumSteps(GIRLBOSS_CORE_PERC_HITS)),
+      apply: {
+        selectTrack: "OH",
+        drumHits: GIRLBOSS_ALL_PERC_HITS,
+      },
+      isComplete: (ctx) => drumsActive(ctx.pattern, GIRLBOSS_CORE_PERC_HITS),
+    },
+    // 3. Bloquear tonalidad en LIVE DJ (A# Minor / B♭m · 3A, sin Sampler)
+    {
+      instruction:
+        "Abre LIVE DJ (sin usar Sampler) y activa HARMONIC SCALE LOCK en A# (B♭) · Minor (Camelot 3A).",
+      compactInstruction: "LIVE DJ → SCALE LOCK: A# Minor (3A)",
+      confirmLabel: "✓ Escala bloqueada en A# Minor (B♭m · 3A)",
+      targets: [
+        { kind: "ui", ui: "open_dj" },
+        { kind: "ui", ui: "scale_lock" },
+      ],
+      resolveUiTarget: (ctx) => (ctx.djStageOpen ? "scale_lock" : "open_dj"),
+      apply: {
+        openDjStage: true,
+        scaleLock: { enabled: true, root: 10, scale: "minor" },
+      },
+      isComplete: (ctx) =>
+        Boolean(
+          ctx.scaleLock?.enabled &&
+            ctx.scaleLock.root === 10 &&
+            ctx.scaleLock.scale === "minor"
+        ),
+    },
+    // 4. Bajo Bouncing 303 en B♭ menor
+    {
+      instruction:
+        "Elige BASS y programa el bajo Bouncing 303 en B♭m (pasos 2–4, 6–8, 10–12 y 14–16 con acentos y slides F#2 → F2).",
+      compactInstruction: "BASS Bouncing 303 en B♭m (slides F#2→F2)",
+      confirmLabel: "✓ Línea Bouncing 303 en B♭m activa",
+      requireTracks: ["BASS"],
+      bassHits: GIRLBOSS_BASS_HITS,
+      targets: stepTargets(["BASS"], bassSteps(GIRLBOSS_BASS_HITS)),
+      apply: {
+        selectTrack: "BASS",
+        bassHits: GIRLBOSS_BASS_HITS,
+      },
+      isComplete: (ctx) => bassActive(ctx.pattern, GIRLBOSS_BASS_HITS),
+    },
+    // 5. Moldear 303 + cámara industrial
+    {
+      instruction:
+        "Moldea el 303 y la cámara industrial: CUTOFF ~32%, RESO ~74%, ENV MOD ~84%, REVERB ~42% y DELAY ~30%.",
+      compactInstruction: "CUTOFF 32% · RESO 74% · ENV 84% · REV 42% · DLY 30%",
+      confirmLabel: "✓ Timbre 303 ácido y cámara industrial",
+      knobGoals: GIRLBOSS_SYNTH_FX_GOALS,
+      targets: GIRLBOSS_SYNTH_FX_GOALS.map((g) => ({ kind: "knob", knob: g.knob })),
+      apply: {
+        selectTrack: "BASS",
+        bass: {
+          cutoff: 0.32,
+          resonance: 0.74,
+          env_mod: 0.84,
+          decay: 0.36,
+          accent_amount: 0.94,
+        },
+        fx: {
+          reverb_level: 0.42,
+          reverb_decay: 0.62,
+          delay_level: 0.30,
+          delay_feedback: 0.42,
+          delay_sync: true,
+          delay_division: 5,
+        },
+      },
+      isComplete: (ctx) => knobMoved(ctx, GIRLBOSS_SYNTH_FX_GOALS),
+    },
+    // 6. Sound Shapers Hard Techno
+    {
+      instruction:
+        "En Sound Shapers: BD TR-909 + Od.On, HC en NOISE TOM, BASS SAW + Od.On, y sube Sidechain (SC) hacia ~85%.",
+      compactInstruction: "Shapers: 909 + BD/BASS Od.On · HC NOISE TOM · SC ~85%",
+      confirmLabel: "✓ Motor Hard Techno + Sidechain al 85%",
+      openDrawerTab: "shapers",
+      shaperTargets: [
+        "bd_model_909",
+        "bd_od",
+        "hc_noise_tom",
+        "bass_wave_saw",
+        "bass_od",
+        "sidechain",
+      ],
+      shaperHint: {
+        instruction:
+          "En Sound Shapers: BD TR-909 + Od.On, HC NOISE TOM, BASS SAW + Od.On y Sidechain ~85%.",
+        compactInstruction: "909 + Od.On · NOISE TOM · SAW · SC 85%",
+      },
+      targets: [
+        { kind: "shaper", shaper: "bd_model_909" },
+        { kind: "shaper", shaper: "bd_od" },
+        { kind: "shaper", shaper: "hc_noise_tom" },
+        { kind: "shaper", shaper: "bass_wave_saw" },
+        { kind: "shaper", shaper: "bass_od" },
+        { kind: "shaper", shaper: "sidechain" },
+      ],
+      apply: {
+        drums: {
+          BD: {
+            model: "tr909",
+            overdrive_on: true,
+            overdrive_send: 0.78,
+            tune: 0.38,
+            decay: 0.76,
+            attack: 0.78,
+            level: 1.0,
+          },
+          HC: {
+            hc_mode: "noise_tom",
+            color: 0.72,
+            tune: 0.56,
+            level: 0.86,
+          },
+        },
+        bass: {
+          waveform: "saw",
+          overdrive_on: true,
+          overdrive_send: 0.68,
+        },
+        fx: {
+          overdrive_drive: 0.62,
+          sidechain_depth: 0.85,
+        },
+      },
+      isComplete: (ctx) =>
+        ctx.pattern.kit.voices[trackIndex("BD")].model === "tr909" &&
+        ctx.pattern.kit.voices[trackIndex("BD")].overdrive_on &&
+        ctx.pattern.kit.voices[trackIndex("HC")].hc_mode === "noise_tom" &&
+        ctx.pattern.bass.waveform === "saw" &&
+        ctx.pattern.bass.overdrive_on &&
+        ctx.pattern.fx.sidechain_depth >= 0.65,
+    },
+    // 7. Abrir STUDIO, activar SONG y armar bloques de GIRLBOSS
+    {
+      instruction:
+        "Abre STUDIO, activa modo SONG y arma 4 bloques de 4B: Intro (1–4 con mutes -SD/-HC/-303), Groove (5–8), Drop 1 (9–12) y Drop 1B (13–16).",
+      compactInstruction: "STUDIO → SONG + bloques Intro / Groove / Drop 1 / Drop 1B",
+      confirmLabel: "✓ Estructura 16B de GIRLBOSS en STUDIO",
+      targets: [
+        { kind: "ui", ui: "open_studio" },
+        { kind: "ui", ui: "studio_song_mode" },
+        { kind: "ui", ui: "studio_pattern_lane" },
+      ],
+      resolveUiTarget: (ctx) =>
+        !ctx.songStudioOpen
+          ? "open_studio"
+          : !ctx.songMode
+            ? "studio_song_mode"
+            : "studio_pattern_lane",
+      apply: {
+        openSongStudio: true,
+        enableSongMode: true,
+        studioAction: "setup_girlboss_arrangement",
+      },
+      isComplete: (ctx) =>
+        Boolean(
+          ctx.songStudioOpen &&
+            ctx.songMode &&
+            (ctx.songArrangement?.pattern_clips.length ?? 0) >= 4
+        ),
+    },
+    // 8. Grabar Capa 1 (Layer 1 — Rumble Sub-Kick)
+    {
+      instruction:
+        "Graba la Capa 1 (Layer 1 · Rumble Sub-Kick) con Solo Drums (1B/2B o LIBRE + ■ PARAR Y GUARDAR) y filtra con FLT hacia LP + SC alto.",
+      compactInstruction: "STUDIO: ● REC CAPA en Layer 1 (Solo Drums + LP/SC)",
+      confirmLabel: "✓ Capa 1 (Rumble Sub-Kick) grabada",
+      targets: [{ kind: "ui", ui: "studio_rec" }],
+      resolveUiTarget: (ctx) => (!ctx.songStudioOpen ? "open_studio" : "studio_rec"),
+      apply: {
+        openSongStudio: true,
+        enableSongMode: true,
+        studioAction: "record_rumble_layer",
+      },
+      isComplete: (ctx) =>
+        Boolean(ctx.songArrangement?.audio_clips.some((clip) => clip.track_index === 0)),
+    },
+    // 9. Grabar Capa 2 (Layer 2 — Acid Lead / Impacto corto)
+    {
+      instruction:
+        "Graba la Capa 2 (Layer 2 · Acid Lead / Impacto corto) con Solo 303 (1/2B, 1B o LIBRE + ■ PARAR Y GUARDAR).",
+      compactInstruction: "STUDIO: ● REC CAPA en Layer 2 (Solo 303)",
+      confirmLabel: "✓ Capa 2 (Acid Lead 303) grabada",
+      targets: [{ kind: "ui", ui: "studio_rec" }],
+      resolveUiTarget: (ctx) => (!ctx.songStudioOpen ? "open_studio" : "studio_rec"),
+      apply: {
+        openSongStudio: true,
+        enableSongMode: true,
+        studioAction: "record_acid_layer",
+      },
+      isComplete: (ctx) =>
+        Boolean(ctx.songArrangement?.audio_clips.some((clip) => clip.track_index === 1)),
+    },
+    // 10. Variación Post-Drop con ★ Make Unique
+    {
+      instruction:
+        "Selecciona el bloque Drop 1B (compases 13–16) y pulsa ★ Make Unique para clonarlo a otro patrón con CUTOFF abierto y doble bombo en 15–16.",
+      compactInstruction: "Bloque 13–16 → ★ Make Unique (clímax post-drop)",
+      confirmLabel: "✓ Variación única Post-Drop creada",
+      targets: [{ kind: "ui", ui: "studio_make_unique" }],
+      resolveUiTarget: (ctx) => (!ctx.songStudioOpen ? "open_studio" : "studio_make_unique"),
+      apply: {
+        openSongStudio: true,
+        enableSongMode: true,
+        studioAction: "make_unique_post_drop",
+      },
+      isComplete: (ctx) =>
+        Boolean(
+          ctx.songArrangement &&
+            new Set(ctx.songArrangement.pattern_clips.map((c) => c.pattern_index)).size >= 2
+        ),
+    },
+    // 11. Regiones WYSIWYG en DROPS & DJ FX + Stretch BPM
+    {
+      instruction:
+        "Añade en DROPS & DJ FX: Filter ↑ (compás 5, 4B), Kill Bass acotado (compás 7, 2B), Tape Stop (8.75, 0.25B) y ⚡ DROP (compás 9), y prueba ↔ ESTIRAR (BPM) / Warp en Layer 2.",
+      compactInstruction: "FX: Filter↑ + Kill Bass (7–8) + Tape Stop + ⚡DROP + Warp",
+      confirmLabel: "✓ Regiones FX acotadas + Warp en Layer 2",
+      targets: [
+        { kind: "ui", ui: "studio_fx_bar" },
+        { kind: "ui", ui: "studio_edge_stretch" },
+      ],
+      resolveUiTarget: (ctx) => {
+        if (!ctx.songStudioOpen) return "open_studio";
+        const evts = ctx.songArrangement?.automation_events ?? [];
+        const hasFx =
+          evts.some((e) => e.action.kind === "set_master_filter") &&
+          evts.some((e) => e.action.kind === "set_isolator") &&
+          evts.some((e) => e.action.kind === "trigger_drop_snapback");
+        return hasFx ? "studio_edge_stretch" : "studio_fx_bar";
+      },
+      apply: {
+        openSongStudio: true,
+        enableSongMode: true,
+        studioAction: "apply_girlboss_fx_regions",
+      },
+      isComplete: (ctx) => {
+        const evts = ctx.songArrangement?.automation_events ?? [];
+        const hasFilter = evts.some((e) => e.action.kind === "set_master_filter");
+        const hasKill = evts.some((e) => e.action.kind === "set_isolator");
+        const hasDrop = evts.some((e) => e.action.kind === "trigger_drop_snapback");
+        const hasStretched = (ctx.songArrangement?.audio_clips ?? []).some(
+          (clip) => Math.abs(clip.playback_rate - 1) > 0.01 || clip.stretch_mode === "time_stretch"
+        );
+        return hasFilter && hasKill && hasDrop && hasStretched;
+      },
+    },
+    // 12. Audición final del Drop y EXPORTAR TRACK WAV
+    {
+      instruction:
+        "Arrastra el cabezal al compás 7 + PLAY (prueba M en T-8 para aislar capas) y pulsa EXPORTAR TRACK WAV para renderizar tu GIRLBOSS.",
+      compactInstruction: "Escucha el Drop (compás 7) + EXPORTAR TRACK WAV",
+      confirmLabel: "✓ ¡GIRLBOSS (160 BPM · B♭m) completado!",
+      holdSeconds: 6,
+      holdInstruction:
+        "¡Escucha el Kill Bass en 7–8, el Tape Stop en 8.75 y la explosión del ⚡ DROP en el compás 9!",
+      holdCompactInstruction: "Escuchando el ⚡ DROP de GIRLBOSS...",
+      holdNextCue: "¡Track GIRLBOSS completado!",
+      targets: [{ kind: "ui", ui: "studio_export" }],
+      resolveUiTarget: (ctx) => (!ctx.songStudioOpen ? "open_studio" : "studio_export"),
+      apply: {
+        openSongStudio: true,
+        enableSongMode: true,
+        play: true,
+        studioAction: "preview_drop",
+      },
+      isComplete: (ctx) => Boolean(ctx.songWavExported),
+    },
+  ];
+
+  const selected = allSteps.slice(0, stepLimit);
+  const total = selected.length;
+  return selected.map((step, idx) => ({
+    ...step,
+    index: idx,
+    title: `Paso ${idx + 1}/${total}`,
+  }));
+}
+
+// ============================================================================
 // SESIONES REALES EN HARDWARE (Roland AIRA Compact T-8)
 // ============================================================================
 
@@ -525,6 +912,149 @@ export const SESSION_RECIPES: readonly LessonRecipe[] = [
         pattern.bass.overdrive_on ||
         shaperDelta(pattern.fx.sidechain_depth, baseline?.sidechainDepth, 0.12, 0.2) ||
         shaperDelta(pattern.fx.overdrive_drive, baseline?.odDrive, 0.12, 0.3),
+    },
+  },
+
+  // 2. Sara Landry — GIRLBOSS Full Track (160 BPM · B♭m / A# Minor / 3A · Sin Sampler)
+  {
+    id: "session-sara-landry-girlboss",
+    kind: "session",
+    styleId: "hard-techno",
+    name: "GIRLBOSS · Full Track",
+    artist: "Sara Landry (2025 · T-8 + DJ + STUDIO)",
+    bpm: 160,
+    sessionBadge: "T-8 + DJ + STUDIO (Sin Sampler)",
+    blurb:
+      "Track completo a 160 BPM en B♭m (3A) sin Sampler: 909 industrial, bajo bouncing 303, Scale Lock, capas en STUDIO, Stretch Warp, Kill Bass acotado y Drop.",
+    presetTagline:
+      "Sesión Full Track · Sara Landry — GIRLBOSS (160 BPM · B♭m / 3A) — Hard Techno / Neo-Rave con T-8 + LIVE DJ + STUDIO sin Sampler",
+    canvasVoice: {
+      drums: {
+        BD: { model: "tr909", level: 1.0, tune: 0.38, decay: 0.74, attack: 0.76 },
+        SD: { level: 0.84, tune: 0.56, decay: 0.38, snappy: 0.82 },
+        HC: { level: 0.86, tune: 0.56, color: 0.70 },
+        TOM: { level: 0.78, tune: 0.42, decay: 0.46 },
+        CH: { level: 0.74, decay: 0.24 },
+        OH: { level: 0.80, decay: 0.54 },
+      },
+      bass: {
+        waveform: "saw",
+        level: 0.88,
+        accent_amount: 0.94,
+        delay_send: 0.42,
+        reverb_send: 0.44,
+        overdrive_send: 0.68,
+      },
+      fx: {
+        delay_sync: true,
+        delay_division: 5,
+        delay_feedback: 0.42,
+        reverb_decay: 0.62,
+      },
+    },
+    customSteps: buildGirlbossSteps,
+    bd: {
+      hits: GIRLBOSS_BD_HITS,
+      instruction:
+        "Pulsa PLAY (▶), selecciona BD y activa el bombo 909 en 1, 5, 9 y 13 a 160 BPM.",
+      compactInstruction: "▶ PLAY + BD en 1, 5, 9 y 13",
+      confirmLabel: "✓ Bombo 909 a 160 BPM",
+    },
+    backbeat: {
+      tracks: ["HC", "SD"],
+      hits: GIRLBOSS_CORE_PERC_HITS.filter((h) => h.track === "HC" || h.track === "SD"),
+      instruction: "Activa HC y SD en los pasos 5 y 13 para el backbeat industrial.",
+      compactInstruction: "HC y SD en 5 y 13",
+      confirmLabel: "✓ Backbeat industrial listo",
+    },
+    hats: {
+      tracks: ["OH", "CH"],
+      hits: GIRLBOSS_CORE_PERC_HITS.filter((h) => h.track === "OH" || h.track === "CH"),
+      instruction: "Activa OH en contratiempos (3, 7, 11, 15) y CH en semicorcheas.",
+      compactInstruction: "OH contratiempo + CH 16th",
+      confirmLabel: "✓ Hats abrasivos activos",
+    },
+    bass: {
+      hits: GIRLBOSS_BASS_HITS,
+      instruction: "Programa la línea Bouncing 303 en B♭m con acentos y slides F#2 → F2.",
+      compactInstruction: "BASS Bouncing 303 en B♭m",
+      confirmLabel: "✓ Bajo Bouncing 303 listo",
+    },
+    medioSynth: {
+      knobGoals: GIRLBOSS_SYNTH_FX_GOALS.slice(0, 3),
+      bass: { cutoff: 0.32, resonance: 0.74, env_mod: 0.84, decay: 0.36, accent_amount: 0.94 },
+      instruction: "Ajusta CUTOFF ~32%, RESO ~74% y ENV MOD ~84%.",
+      compactInstruction: "CUTOFF 32% · RESO 74% · ENV 84%",
+      knobHint: {
+        instruction: "Ajusta CUTOFF ~32%, RESO ~74% y ENV MOD ~84%.",
+        compactInstruction: "CUTOFF 32% · RESO 74% · ENV 84%",
+      },
+      confirmLabel: "✓ Filtro 303 moldeado",
+    },
+    medioFx: {
+      knobGoals: GIRLBOSS_SYNTH_FX_GOALS.slice(3),
+      fx: {
+        reverb_level: 0.42,
+        reverb_decay: 0.62,
+        delay_level: 0.30,
+        delay_feedback: 0.42,
+        delay_sync: true,
+        delay_division: 5,
+      },
+      instruction: "Sube REVERB ~42% y DELAY ~30% para la cámara industrial.",
+      compactInstruction: "REVERB 42% · DELAY 30%",
+      knobHint: {
+        instruction: "Sube REVERB ~42% y DELAY ~30%.",
+        compactInstruction: "REVERB 42% · DELAY 30%",
+      },
+      confirmLabel: "✓ Cámara industrial lista",
+    },
+    altoKit: {
+      selectTrack: "BD",
+      knobGoals: [
+        { knob: "bd_tune", applyValue: 0.38, rangeMin: 0.28, rangeMax: 0.46 },
+        { knob: "bd_decay", applyValue: 0.76, rangeMin: 0.64, rangeMax: 0.88 },
+      ],
+      drums: { BD: { tune: 0.38, decay: 0.76 } },
+      instruction: "Ajusta BD TUNE ~38% y BD DECAY ~76%.",
+      compactInstruction: "BD TUNE 38% · BD DECAY 76%",
+      knobHint: {
+        instruction: "Ajusta BD TUNE y BD DECAY.",
+        compactInstruction: "BD TUNE · BD DECAY",
+      },
+      confirmLabel: "✓ Bombo 909 esculpido",
+    },
+    altoVariants: {
+      tracks: ["TOM"],
+      drumHits: GIRLBOSS_TOM_HITS,
+      instruction: "Añade TOM en los pasos 8 y 15 para empujar el groove.",
+      compactInstruction: "TOM en 8 y 15",
+      confirmLabel: "✓ Relleno de TOM listo",
+    },
+    expertoVoices: {
+      shaperTargets: ["bd_model_909", "bd_od", "hc_noise_tom", "bass_wave_saw", "bass_od"],
+      drums: {
+        BD: { model: "tr909", overdrive_on: true, overdrive_send: 0.78 },
+        HC: { hc_mode: "noise_tom", color: 0.72 },
+      },
+      bass: { waveform: "saw", overdrive_on: true, overdrive_send: 0.68 },
+      instruction: "Activa BD TR-909 + Od.On, HC NOISE TOM y BASS SAW + Od.On.",
+      compactInstruction: "909 + Od.On · NOISE TOM · SAW",
+      confirmLabel: "✓ Voces Hard Techno listas",
+      check: (pattern) =>
+        pattern.kit.voices[trackIndex("BD")].model === "tr909" &&
+        pattern.kit.voices[trackIndex("BD")].overdrive_on &&
+        pattern.kit.voices[trackIndex("HC")].hc_mode === "noise_tom" &&
+        pattern.bass.waveform === "saw" &&
+        pattern.bass.overdrive_on,
+    },
+    expertoStudio: {
+      shaperTargets: ["sidechain"],
+      fx: { overdrive_drive: 0.62, sidechain_depth: 0.85 },
+      instruction: "Sube Sidechain (SC) hacia ~85% para el bombeo Neo-Rave.",
+      compactInstruction: "Sidechain SC ~85%",
+      confirmLabel: "✓ Sidechain Hard Techno listo",
+      check: (pattern) => pattern.fx.sidechain_depth >= 0.65,
     },
   },
 ];

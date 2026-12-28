@@ -6,7 +6,9 @@ import {
   EngineCommand,
   FxParams,
   Pattern,
+  ScaleLockParams,
   SelectedTrack,
+  SongArrangement,
   trackIndex,
 } from "../types/t8";
 import {
@@ -25,7 +27,9 @@ import {
   TutorialLessonId,
   TutorialShaperId,
   TutorialStep,
+  TutorialStudioAction,
   TutorialTarget,
+  TutorialUiTargetId,
 } from "./lessons";
 import { resolveTutorialFocus, sameTarget, TutorialFocus } from "./focus";
 
@@ -42,11 +46,22 @@ interface UseTutorialArgs {
   patternIndex: number;
   playing: boolean;
   selectedTrack: SelectedTrack;
+  djStageOpen?: boolean;
+  scaleLock?: ScaleLockParams;
+  songStudioOpen?: boolean;
+  songMode?: boolean;
+  songArrangement?: SongArrangement;
+  songWavExported?: boolean;
   sendCommand: (cmd: EngineCommand) => void;
   replacePattern: (index: number, pattern: Pattern) => void;
   onSelectTrack: (track: SelectedTrack) => void;
   onPrepareDeck: () => void;
   onOpenDrawerTab?: (tab: "shapers") => void;
+  onOpenDjStage?: (open: boolean) => void;
+  onUpdateScaleLock?: (patch: Partial<ScaleLockParams>) => void;
+  onOpenSongStudio?: (open: boolean) => void;
+  onToggleSongMode?: (enabled: boolean) => void;
+  onApplyStudioTutorialAction?: (action: TutorialStudioAction) => void;
 }
 
 const CONFIRM_MS = 520;
@@ -65,11 +80,22 @@ export function useTutorial({
   patternIndex,
   playing,
   selectedTrack,
+  djStageOpen,
+  scaleLock,
+  songStudioOpen,
+  songMode,
+  songArrangement,
+  songWavExported,
   sendCommand,
   replacePattern,
   onSelectTrack,
   onPrepareDeck,
   onOpenDrawerTab,
+  onOpenDjStage,
+  onUpdateScaleLock,
+  onOpenSongStudio,
+  onToggleSongMode,
+  onApplyStudioTutorialAction,
 }: UseTutorialArgs) {
   const [phase, setPhase] = useState<TutorialPhase>("idle");
   const [lessonId, setLessonId] = useState<TutorialLessonId | null>(null);
@@ -306,8 +332,32 @@ export function useTutorial({
       if (current.apply.shuffle !== undefined) {
         sendCommand({ type: "set_shuffle", shuffle: current.apply.shuffle });
       }
+      if (current.apply.openDjStage !== undefined) {
+        onOpenDjStage?.(current.apply.openDjStage);
+      }
+      if (current.apply.scaleLock) {
+        onUpdateScaleLock?.(current.apply.scaleLock);
+      }
+      if (current.apply.openSongStudio !== undefined) {
+        onOpenSongStudio?.(current.apply.openSongStudio);
+      }
+      if (current.apply.enableSongMode !== undefined) {
+        onToggleSongMode?.(current.apply.enableSongMode);
+      }
+      if (current.apply.studioAction) {
+        onApplyStudioTutorialAction?.(current.apply.studioAction);
+      }
     },
-    [onSelectTrack, playing, sendCommand]
+    [
+      onApplyStudioTutorialAction,
+      onOpenDjStage,
+      onOpenSongStudio,
+      onSelectTrack,
+      onToggleSongMode,
+      onUpdateScaleLock,
+      playing,
+      sendCommand,
+    ]
   );
 
   const applyCurrentStep = useCallback(() => {
@@ -417,9 +467,28 @@ export function useTutorial({
       selectedTrack,
       knobBaseline: knobBaselineRef.current,
       shaperBaseline: shaperBaselineRef.current,
+      djStageOpen,
+      scaleLock,
+      songStudioOpen,
+      songMode,
+      songArrangement,
+      songWavExported,
     });
     if (done) beginHoldOrAdvance(step);
-  }, [beginHoldOrAdvance, pattern, phase, playing, selectedTrack, step]);
+  }, [
+    beginHoldOrAdvance,
+    djStageOpen,
+    pattern,
+    phase,
+    playing,
+    scaleLock,
+    selectedTrack,
+    songArrangement,
+    songMode,
+    songStudioOpen,
+    songWavExported,
+    step,
+  ]);
 
   useEffect(() => {
     if (phase !== "hold" || !playing) {
@@ -472,7 +541,17 @@ export function useTutorial({
           }
         : null
       : active && step
-        ? resolveTutorialFocus(step, { pattern, playing, selectedTrack })
+        ? resolveTutorialFocus(step, {
+            pattern,
+            playing,
+            selectedTrack,
+            djStageOpen,
+            scaleLock,
+            songStudioOpen,
+            songMode,
+            songArrangement,
+            songWavExported,
+          })
         : null;
 
   const isTarget = useCallback(
@@ -482,6 +561,7 @@ export function useTutorial({
       step?: number;
       knob?: TutorialKnobId;
       shaper?: TutorialShaperId;
+      ui?: TutorialUiTargetId;
     }) => {
       if (!focus) return false;
       return focus.targets.some((target) => targetMatches(target, query));
@@ -496,6 +576,7 @@ export function useTutorial({
       step?: number;
       knob?: TutorialKnobId;
       shaper?: TutorialShaperId;
+      ui?: TutorialUiTargetId;
     }) => {
       if (!focus?.arrow) return false;
       const probe: TutorialTarget | null = query.play
@@ -508,6 +589,8 @@ export function useTutorial({
         ? { kind: "knob", knob: query.knob }
         : query.shaper
         ? { kind: "shaper", shaper: query.shaper }
+        : query.ui
+        ? { kind: "ui", ui: query.ui }
         : null;
       return sameTarget(focus.arrow, probe);
     },

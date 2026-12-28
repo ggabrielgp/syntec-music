@@ -7,7 +7,9 @@ import {
   DrumVoiceParams,
   FxParams,
   Pattern,
+  ScaleLockParams,
   SelectedTrack,
+  SongArrangement,
   StepMotion,
   SubStepMode,
   trackIndex,
@@ -108,7 +110,9 @@ export type TutorialSongId =
   | "song-rufus-innerbloom"
   | "song-sara-legacy";
 
-export type TutorialSessionId = "session-atsuo-303-from-empty";
+export type TutorialSessionId =
+  | "session-atsuo-303-from-empty"
+  | "session-sara-landry-girlboss";
 
 export type TutorialLessonId = TutorialStyleId | TutorialSongId | TutorialSessionId;
 
@@ -149,12 +153,34 @@ export type TutorialShaperId =
   | "delay_sync"
   | "shaper_character";
 
+export type TutorialUiTargetId =
+  | "open_dj"
+  | "scale_lock"
+  | "open_studio"
+  | "studio_song_mode"
+  | "studio_rec"
+  | "studio_pattern_lane"
+  | "studio_make_unique"
+  | "studio_fx_bar"
+  | "studio_edge_stretch"
+  | "studio_export";
+
+export type TutorialStudioAction =
+  | "setup_girlboss_arrangement"
+  | "record_rumble_layer"
+  | "record_acid_layer"
+  | "make_unique_post_drop"
+  | "apply_girlboss_fx_regions"
+  | "stretch_layer2_warp"
+  | "preview_drop";
+
 export type TutorialTarget =
   | { kind: "play" }
   | { kind: "track"; track: SelectedTrack }
   | { kind: "step"; step: number }
   | { kind: "knob"; knob: TutorialKnobId }
-  | { kind: "shaper"; shaper: TutorialShaperId };
+  | { kind: "shaper"; shaper: TutorialShaperId }
+  | { kind: "ui"; ui: TutorialUiTargetId };
 
 export interface DrumHitSpec {
   track: DrumTrack;
@@ -198,6 +224,12 @@ export interface TutorialCheckContext {
   selectedTrack: SelectedTrack;
   knobBaseline: Partial<Record<TutorialKnobId, number>>;
   shaperBaseline?: ShaperBaseline;
+  djStageOpen?: boolean;
+  scaleLock?: ScaleLockParams;
+  songStudioOpen?: boolean;
+  songMode?: boolean;
+  songArrangement?: SongArrangement;
+  songWavExported?: boolean;
 }
 
 export interface TutorialStepApply {
@@ -209,7 +241,14 @@ export interface TutorialStepApply {
   bass?: Partial<BassParams>;
   fx?: Partial<FxParams>;
   shuffle?: number;
+  openDjStage?: boolean;
+  scaleLock?: ScaleLockParams;
+  openSongStudio?: boolean;
+  enableSongMode?: boolean;
+  studioAction?: TutorialStudioAction;
 }
+
+export type TutorialApplyPatch = TutorialStepApply;
 
 export interface TutorialStep {
   index: number;
@@ -218,6 +257,7 @@ export interface TutorialStep {
   compactInstruction: string;
   confirmLabel: string;
   targets: TutorialTarget[];
+  resolveUiTarget?: (ctx: TutorialCheckContext) => TutorialUiTargetId | null;
   requireTracks?: SelectedTrack[];
   drumHits?: DrumHitSpec[];
   bassHits?: BassHitSpec[];
@@ -256,6 +296,7 @@ export interface LessonRecipe {
   artist?: string;
   bpm: number;
   blurb: string;
+  sessionBadge?: string;
   presetTagline?: string;
   canvasVoice?: {
     drums?: Partial<Record<DrumTrack, Partial<DrumVoiceParams>>>;
@@ -1002,6 +1043,7 @@ export function targetMatches(
     step: number;
     knob: TutorialKnobId;
     shaper: TutorialShaperId;
+    ui: TutorialUiTargetId;
   }>
 ): boolean {
   if (query.play && target.kind === "play") return true;
@@ -1015,6 +1057,9 @@ export function targetMatches(
     return true;
   }
   if (query.shaper !== undefined && target.kind === "shaper" && target.shaper === query.shaper) {
+    return true;
+  }
+  if (query.ui !== undefined && target.kind === "ui" && target.ui === query.ui) {
     return true;
   }
   return false;
