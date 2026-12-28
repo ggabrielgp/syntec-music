@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
-import { Disc3, Download, HelpCircle, RotateCcw, Save, Settings, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Disc3, Download, HelpCircle, Layers, RotateCcw, Save, Settings, SlidersHorizontal, Sparkles } from "lucide-react";
 import { Display7Seg } from "./components/Display7Seg";
 import { Knob } from "./components/Knob";
 import { MasterDjStagePanel, STARTER_LOOP_PRESETS } from "./components/MasterDjStagePanel";
+import { SongStudioPanel } from "./components/SongStudioPanel";
 import { DrawerTab, StudioMenuDrawer } from "./components/StudioMenuDrawer";
+import { useSongStudio } from "./hooks/useSongStudio";
 import { useT8Engine } from "./hooks/useT8Engine";
 import { useViewportLayout } from "./hooks/useViewportLayout";
 import { HowItWorksId, isHowItWorksId } from "./howItWorks/catalog";
@@ -52,13 +54,16 @@ import {
   DrumTrack,
   DrumVoiceParams,
   FxParams,
+  MasterDjParams,
   maybeAutocopySecondPage,
   midiToNoteName,
   MotionParam,
   PatternBank,
   patternCode,
   PatternScope,
+  PunchInFx,
   quantizeBpm,
+  ReleaseFx,
   SelectedTrack,
   trackIndex,
 } from "./types/t8";
@@ -111,6 +116,7 @@ export default function App() {
     loopSlotLabels,
     loopSlotWaveforms,
     sampleRate,
+    loaded,
     stepLoopLen,
     statusMessage,
     setStatusMessage,
@@ -147,10 +153,141 @@ export default function App() {
     releaseSlotPitchNote,
     armSlotResample,
     cancelSlotResample,
+    setSongMode,
+    setSongArrangement,
+    seekSongBar,
+    loadSongBufferPcm,
+    removeSongBuffer,
+    armSongCapture,
+    cancelSongCapture,
+    requestSongBufferWaveform,
+    requestSongBufferPcm,
+    exportSongWav,
     acquireMicAudioContext,
     releaseMicAudioContext,
     isTauri,
   } = useT8Engine();
+
+  const songStudio = useSongStudio({
+    bank,
+    telemetry,
+    sampleRate,
+    engineReady: loaded,
+    engineStatus: statusMessage,
+    setSongMode,
+    setSongArrangement,
+    seekSongBar,
+    loadSongBufferPcm,
+    removeSongBuffer,
+    armSongCapture,
+    cancelSongCapture,
+    requestSongBufferWaveform,
+    requestSongBufferPcm,
+    exportSongWav,
+    copyPattern: (dest, scope) => sendCommand({ type: "copy_pattern", dest, scope }),
+    selectPattern: (index) => sendCommand({ type: "select_pattern", index }),
+    setPlaying: (playing) => sendCommand({ type: "set_playing", playing }),
+  });
+
+  const liveFxLastFilterAtRef = useRef<number>(0);
+  const liveFxLastCrossAtRef = useRef<number>(0);
+  const liveFxLastIsoAtRef = useRef<number>(0);
+
+  const handleMasterDjUpdate = (patch: Partial<MasterDjParams>) => {
+    updateMasterDj(patch);
+    if (!songStudio.liveFxRecEnabled || !songStudio.songMode || !telemetry.playing) {
+      return;
+    }
+    const now = performance.now();
+    if (patch.filter !== undefined && now - liveFxLastFilterAtRef.current >= 110) {
+      liveFxLastFilterAtRef.current = now;
+      const pct = Math.round(Math.abs(patch.filter) * 100);
+      const label = patch.filter >= 0 ? `HPF ${pct}%` : `LPF ${pct}%`;
+      songStudio.recordLiveFxAction(
+        { kind: "set_master_filter", value: patch.filter, ramp_bars: 0 },
+        label
+      );
+    }
+    const killChanged =
+      patch.kill_low !== undefined ||
+      patch.kill_mid !== undefined ||
+      patch.kill_high !== undefined;
+    const bandChanged =
+      patch.iso_low !== undefined ||
+      patch.iso_mid !== undefined ||
+      patch.iso_high !== undefined;
+    if (killChanged || (bandChanged && now - liveFxLastIsoAtRef.current >= 110)) {
+      liveFxLastIsoAtRef.current = now;
+      const merged = { ...masterDj, ...patch };
+      const label = killChanged
+        ? merged.kill_low
+          ? "Kill Bass"
+          : merged.kill_mid
+          ? "Kill Mid"
+          : merged.kill_high
+          ? "Kill High"
+          : "Iso Restore"
+        : "Isolator";
+      songStudio.recordLiveFxAction(
+        {
+          kind: "set_isolator",
+          low: merged.iso_low,
+          mid: merged.iso_mid,
+          high: merged.iso_high,
+          low_kill: merged.kill_low,
+          mid_kill: merged.kill_mid,
+          high_kill: merged.kill_high,
+        },
+        label
+      );
+    }
+  };
+
+  const handleCrossfaderChange = (pos: number) => {
+    setCrossfader(pos);
+    if (!songStudio.liveFxRecEnabled || !songStudio.songMode || !telemetry.playing) {
+      return;
+    }
+    const now = performance.now();
+    if (now - liveFxLastCrossAtRef.current >= 110) {
+      liveFxLastCrossAtRef.current = now;
+      songStudio.recordLiveFxAction(
+        { kind: "set_crossfader", value: pos, ramp_bars: 0 },
+        `Scene ${Math.round(pos * 100)}%`
+      );
+    }
+  };
+
+  const handlePunchInFx = (fx: PunchInFx) => {
+    setPunchInFx(fx);
+    if (songStudio.liveFxRecEnabled && songStudio.songMode && telemetry.playing) {
+      songStudio.recordLiveFxAction({ kind: "set_punch_in_fx", fx }, `Punch: ${fx}`);
+    }
+  };
+
+  const handleTriggerReleaseFx = (fx: ReleaseFx) => {
+    triggerReleaseFx(fx);
+    if (songStudio.liveFxRecEnabled && songStudio.songMode && telemetry.playing) {
+      songStudio.recordLiveFxAction({ kind: "trigger_release_fx", fx }, `Release: ${fx}`);
+    }
+  };
+
+  const handleArmDropSnapback = (quantized: boolean, releaseFx: ReleaseFx = "off") => {
+    armDropSnapback(quantized, releaseFx);
+    if (songStudio.liveFxRecEnabled && songStudio.songMode && telemetry.playing) {
+      songStudio.recordLiveFxAction(
+        { kind: "trigger_drop_snapback", release_fx: releaseFx },
+        "DROP Snapback!"
+      );
+    }
+  };
+
+  const handleResetMasterDj = () => {
+    resetMasterDj();
+    if (songStudio.liveFxRecEnabled && songStudio.songMode && telemetry.playing) {
+      songStudio.recordLiveFxAction({ kind: "reset_master_dj" }, "Reset Master DJ");
+    }
+  };
 
   const [selectedTrack, setSelectedTrack] = useState<SelectedTrack>("BD");
   const [col4Track, setCol4Track] = useState<"HC" | "TOM">("HC");
@@ -171,6 +308,7 @@ export default function App() {
 
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [djStageOpen, setDjStageOpen] = useState<boolean>(false);
+  const [songStudioOpen, setSongStudioOpen] = useState<boolean>(false);
   const [quickJumpTarget, setQuickJumpTarget] = useState<"t8" | "dj">("t8");
   const [liveKeysEnabled, setLiveKeysEnabled] = useState<boolean>(true);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
@@ -983,11 +1121,11 @@ export default function App() {
     controlAll,
     looper,
     loopSlotLoaded: telemetry.loop_slot_loaded ?? [false, false, false, false],
-    updateMasterDj,
-    setPunchInFx,
-    setCrossfader,
+    updateMasterDj: handleMasterDjUpdate,
+    setPunchInFx: handlePunchInFx,
+    setCrossfader: handleCrossfaderChange,
     updateControlAll,
-    armDropSnapback,
+    armDropSnapback: handleArmDropSnapback,
     cancelDropSnapback,
     updateTransitionLooper,
     toggleTransitionFreeze,
@@ -2249,6 +2387,17 @@ export default function App() {
         </div>
         <div className="t8-top-status-right">
           <button
+            className={`t8-desk-pill t8-studio-entry ${songStudioOpen ? "is-active" : ""} ${
+              songStudio.songMode ? "is-song-on" : ""
+            }`}
+            aria-expanded={songStudioOpen}
+            onClick={() => setSongStudioOpen((open) => !open)}
+            title="Abrir Song Studio (Playlist multi-capa, variaciones de patrón, drops y exportación WAV)"
+          >
+            <Layers size={11} /> STUDIO
+            {songStudio.songMode && <span className="t8-studio-dot" aria-label="Modo SONG activo" />}
+          </button>
+          <button
             className={`t8-desk-pill t8-dj-entry ${djStageOpen ? "is-active" : ""}`}
             aria-expanded={djStageOpen}
             onClick={() => setDjStageOpen((open) => !open)}
@@ -2370,6 +2519,19 @@ export default function App() {
         </div>
       </div>
 
+      {songStudioOpen && (
+        <SongStudioPanel
+          studio={songStudio}
+          bank={bank}
+          telemetry={telemetry}
+          sampleRate={sampleRate}
+          onTogglePlay={togglePlay}
+          onAcquireMicAudioContext={acquireMicAudioContext}
+          onReleaseMicAudioContext={releaseMicAudioContext}
+          onClose={() => setSongStudioOpen(false)}
+        />
+      )}
+
       {djStageOpen && (
         <MasterDjStagePanel
           masterDj={masterDj}
@@ -2384,15 +2546,15 @@ export default function App() {
           loopSlotLabels={loopSlotLabels}
           loopSlotWaveforms={loopSlotWaveforms}
           sampleRate={sampleRate}
-          onUpdateMasterDj={updateMasterDj}
-          onSetPunchInFx={setPunchInFx}
-          onTriggerReleaseFx={triggerReleaseFx}
-          onReset={resetMasterDj}
+          onUpdateMasterDj={handleMasterDjUpdate}
+          onSetPunchInFx={handlePunchInFx}
+          onTriggerReleaseFx={handleTriggerReleaseFx}
+          onReset={handleResetMasterDj}
           onSetSceneA={setSceneA}
           onSetSceneB={setSceneB}
-          onSetCrossfader={setCrossfader}
+          onSetCrossfader={handleCrossfaderChange}
           onUpdateControlAll={updateControlAll}
-          onArmDropSnapback={armDropSnapback}
+          onArmDropSnapback={handleArmDropSnapback}
           onCancelDropSnapback={cancelDropSnapback}
           onUpdateTransitionLooper={updateTransitionLooper}
           onToggleTransitionFreeze={toggleTransitionFreeze}
