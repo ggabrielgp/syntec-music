@@ -979,7 +979,7 @@ export function SongStudioPanel({
           onClick={() => setShowAllLayers((v) => !v)}
         >
           {showAllLayers ? <Layers size={11} /> : <Plus size={11} />}
-          {showAllLayers ? "Ocultar capas vacías (5–8)" : "+ Mostrar 8 Capas"}
+          {showAllLayers ? "Ocultar capas vacías (5–8)" : "Mostrar 8 Capas"}
         </button>
 
         <button
@@ -1322,11 +1322,11 @@ export function SongStudioPanel({
                 className="ss-mini-num"
                 min={1}
                 max={4}
-                step={0.25}
-                value={Number((selectedAutomationEvent.beat + 1).toFixed(2))}
+                step={1}
+                value={Math.floor(selectedAutomationEvent.beat) + 1}
                 onChange={(e) =>
                   studio.updateAutomationEvent(selectedAutomationEvent.id, {
-                    beat: clamp(Number(e.target.value) - 1, 0, 3.99),
+                    beat: clamp(Math.round(Number(e.target.value)) - 1, 0, 3),
                   })
                 }
               />
@@ -1342,15 +1342,15 @@ export function SongStudioPanel({
                     className="ss-mini-num"
                     min={0}
                     max={16}
-                    step={0.5}
-                    value={selectedAutomationEvent.action.ramp_bars}
+                    step={1}
+                    value={Math.round(selectedAutomationEvent.action.ramp_bars)}
                     onChange={(e) => {
                       const act = selectedAutomationEvent.action;
                       if (act.kind === "set_master_filter" || act.kind === "set_crossfader") {
                         studio.updateAutomationEvent(selectedAutomationEvent.id, {
                           action: {
                             ...act,
-                            ramp_bars: clamp(Number(e.target.value), 0, 16),
+                            ramp_bars: clamp(Math.round(Number(e.target.value)), 0, 16),
                           },
                         });
                       }

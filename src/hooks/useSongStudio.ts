@@ -132,7 +132,7 @@ function clampBar(bar: number, maxBar = MAX_SONG_BARS - 1): number {
 }
 
 function clampBeat(beat: number): number {
-  return clamp(finiteOr(beat, 0), 0, 3.99);
+  return clamp(Math.floor(finiteOr(beat, 0)), 0, 3);
 }
 
 function sortAutomationEvents(events: SongAutomationEvent[]): SongAutomationEvent[] {
@@ -1177,7 +1177,7 @@ export function useSongStudio(opts: UseSongStudioOptions) {
           bar: 4,
           beat: 0,
           label: "HPF Build Sweep",
-          action: { kind: "set_master_filter", value: 0.68, ramp_bars: 3.5 },
+          action: { kind: "set_master_filter", value: 0.68, ramp_bars: 4 },
         },
         {
           id: nextAutomationIdRef.current++,

@@ -77,6 +77,25 @@ export function normalizeSongArrangement(raw: Partial<SongArrangement> | null | 
     normalizeTrackParams(rawTracks[idx], idx)
   );
 
+  const automationEvents = Array.isArray(raw.automation_events)
+    ? raw.automation_events.map((evt) => {
+        const action = evt.action;
+        const normalizedAction =
+          action && (action.kind === "set_master_filter" || action.kind === "set_crossfader")
+            ? {
+                ...action,
+                ramp_bars: clamp(Math.round(finiteOr(action.ramp_bars, 0)), 0, 16),
+              }
+            : action;
+        return {
+          ...evt,
+          bar: clamp(Math.floor(finiteOr(evt.bar, 0)), 0, Math.max(0, totalBars - 1)),
+          beat: clamp(Math.floor(finiteOr(evt.beat, 0)), 0, 3),
+          action: normalizedAction,
+        };
+      })
+    : [];
+
   return {
     name: typeof raw.name === "string" && raw.name.trim().length > 0 ? raw.name : fallback.name,
     total_bars: totalBars,
@@ -86,7 +105,7 @@ export function normalizeSongArrangement(raw: Partial<SongArrangement> | null | 
     tracks,
     pattern_clips: Array.isArray(raw.pattern_clips) ? raw.pattern_clips : [],
     audio_clips: Array.isArray(raw.audio_clips) ? raw.audio_clips : [],
-    automation_events: Array.isArray(raw.automation_events) ? raw.automation_events : [],
+    automation_events: automationEvents,
   };
 }
 
