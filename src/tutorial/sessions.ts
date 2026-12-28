@@ -483,8 +483,8 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
     // 3. Bloquear tonalidad en LIVE DJ (A# Minor / B♭m · 3A, sin Sampler)
     {
       instruction:
-        "Abre LIVE DJ (sin usar Sampler) y activa HARMONIC SCALE LOCK en A# (B♭) · Minor (Camelot 3A).",
-      compactInstruction: "LIVE DJ → SCALE LOCK: A# Minor (3A)",
+        "Abre LIVE DJ (sin usar Sampler) y activa HARMONIC SCALE LOCK en A# (B♭) · Minor (Camelot 3A) para que todo el bajo 303 y las transiciones queden afinados en la tonalidad oscura de GIRLBOSS.",
+      compactInstruction: "LIVE DJ → SCALE LOCK: A# Minor (3A) para afinar todo el track",
       confirmLabel: "✓ Escala bloqueada en A# Minor (B♭m · 3A)",
       targets: [
         { kind: "ui", ui: "open_dj" },
@@ -498,7 +498,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
             ui: "open_dj",
             badge: { label: "Pulsa LIVE DJ", direction: "action" },
             instruction:
-              "Pulsa LIVE DJ en la barra superior para abrir el escenario DJ (sin usar Sampler).",
+              "Pulsa LIVE DJ en la barra superior para abrir el escenario DJ y bloquear la escala armónica (no usaremos el Sampler).",
             compactInstruction: "Pulsa LIVE DJ arriba",
           };
         }
@@ -507,7 +507,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
             ui: "scale_lock_toggle",
             badge: { label: "Activa SCALE LOCK", direction: "action" },
             instruction:
-              "Pulsa SCALE LOCK en la barra armónica para bloquear la tonalidad.",
+              "Pulsa SCALE LOCK en la barra armónica para cuantizar cualquier nota o transición a la escala de GIRLBOSS.",
             compactInstruction: "Activa SCALE LOCK",
           };
         }
@@ -585,14 +585,14 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
     // 6. Sound Shapers Hard Techno
     {
       instruction:
-        "En Sound Shapers: BD TR-909 + Od.On, HC en NOISE TOM, BASS SAW + Od.On, y sube Sidechain (SC) hacia ~85%.",
-      compactInstruction: "Shapers: 909 + BD/BASS Od.On · HC NOISE TOM · SC ~85%",
+        "En Sound Shapers: BD TR-909 + Od.On, HC en HAND CLAP (TR-909 con overdrive), BASS SAW + Od.On, y sube Sidechain (SC) hacia ~85%.",
+      compactInstruction: "Shapers: 909 + BD/BASS Od.On · HC HAND CLAP · SC ~85%",
       confirmLabel: "✓ Motor Hard Techno + Sidechain al 85%",
       openDrawerTab: "shapers",
       shaperTargets: [
         "bd_model_909",
         "bd_od",
-        "hc_noise_tom",
+        "hc_clap",
         "bass_wave_saw",
         "bass_od",
         "sidechain",
@@ -602,13 +602,13 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
       },
       shaperHint: {
         instruction:
-          "En Sound Shapers: BD TR-909 + Od.On, HC NOISE TOM, BASS SAW + Od.On y Sidechain ~85%.",
-        compactInstruction: "909 + Od.On · NOISE TOM · SAW · SC 85%",
+          "En Sound Shapers: BD TR-909 + Od.On, HC HAND CLAP (TR-909), BASS SAW + Od.On y Sidechain ~85%.",
+        compactInstruction: "909 + Od.On · HC CLAP · SAW · SC 85%",
       },
       targets: [
         { kind: "shaper", shaper: "bd_model_909" },
         { kind: "shaper", shaper: "bd_od" },
-        { kind: "shaper", shaper: "hc_noise_tom" },
+        { kind: "shaper", shaper: "hc_clap" },
         { kind: "shaper", shaper: "bass_wave_saw" },
         { kind: "shaper", shaper: "bass_od" },
         { kind: "shaper", shaper: "sidechain" },
@@ -625,9 +625,13 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
             level: 1.0,
           },
           HC: {
-            hc_mode: "noise_tom",
-            color: 0.72,
-            tune: 0.56,
+            model: "tr909",
+            hc_mode: "hand_clap",
+            tune: 0.52,
+            decay: 0.36,
+            color: 0.62,
+            overdrive_on: true,
+            overdrive_send: 0.42,
             level: 0.86,
           },
         },
@@ -644,7 +648,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
       isComplete: (ctx) =>
         ctx.pattern.kit.voices[trackIndex("BD")].model === "tr909" &&
         ctx.pattern.kit.voices[trackIndex("BD")].overdrive_on &&
-        ctx.pattern.kit.voices[trackIndex("HC")].hc_mode === "noise_tom" &&
+        ctx.pattern.kit.voices[trackIndex("HC")].hc_mode === "hand_clap" &&
         ctx.pattern.bass.waveform === "saw" &&
         ctx.pattern.bass.overdrive_on &&
         ctx.pattern.fx.sidechain_depth >= 0.65,
@@ -652,8 +656,8 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
     // 7. Abrir STUDIO, activar SONG y armar bloques de GIRLBOSS
     {
       instruction:
-        "Abre STUDIO, activa modo SONG y arma 4 bloques de 4B: Intro (1–4 con mutes -SD/-HC/-303), Groove (5–8), Drop 1 (9–12) y Drop 1B (13–16).",
-      compactInstruction: "STUDIO → SONG + bloques Intro / Groove / Drop 1 / Drop 1B",
+        "Abre STUDIO, activa SONG y arma 4 bloques de 4B: Intro (1–4, con mutes -SD/-HC/-303 para arrancar solo con bombo y hats), Groove (5–8, entra todo), Drop 1 (9–12) y Drop 1B (13–16). Recuerda: PLAY STUDIO reproduce el Playlist completo y es independiente del PLAY del T-8.",
+      compactInstruction: "STUDIO → SONG: Intro (-SD/-HC/-303) · Groove · Drop 1 · Drop 1B",
       confirmLabel: "✓ Estructura 16B de GIRLBOSS en STUDIO",
       targets: [
         { kind: "ui", ui: "open_studio" },
@@ -666,7 +670,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
             ui: "open_studio",
             badge: { label: "Pulsa STUDIO", direction: "action" },
             instruction:
-              "Pulsa STUDIO en la barra superior para abrir el Playlist multi-capa.",
+              "Pulsa STUDIO en la barra superior para abrir el Playlist multi-capa (PLAY STUDIO es independiente de PLAY T-8).",
             compactInstruction: "Pulsa STUDIO arriba",
           };
         }
@@ -675,7 +679,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
             ui: "studio_song_mode",
             badge: { label: "Activa SONG", direction: "action" },
             instruction:
-              "Pulsa SONG para activar la reproducción del arreglo en Playlist.",
+              "Pulsa SONG para que el motor siga la línea de tiempo del Playlist en lugar de un solo patrón.",
             compactInstruction: "Activa SONG",
           };
         }
@@ -683,7 +687,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
           ui: "studio_pattern_lane",
           badge: { label: "Clic compás 1", direction: "action" },
           instruction:
-            "Haz clic en el compás 1 de T-8 PATTERNS para insertar los 4 bloques de 4B de GIRLBOSS.",
+            "Haz clic en el compás 1 de T-8 PATTERNS para insertar los 4 bloques: Intro (-SD/-HC/-303), Groove, Drop 1 y Drop 1B.",
           compactInstruction: "Clic en compás 1 (T-8 PATTERNS)",
         };
       },
@@ -702,8 +706,8 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
     // 8. Grabar Capa 1 (Layer 1 — Rumble Sub-Kick)
     {
       instruction:
-        "Graba la Capa 1 (Layer 1 · Rumble Sub-Kick) con Solo Drums (1B/2B o LIBRE + ■ PARAR Y GUARDAR) y filtra con FLT hacia -55%.",
-      compactInstruction: "STUDIO: ● REC CAPA en Layer 1 (Solo Drums + ▼ FLT -55%)",
+        "Graba Layer 1 (Rumble Sub-Kick) con Solo Drums (1B/2B o LIBRE + ■ PARAR Y GUARDAR) y baja su filtro FLT a -55%: el paso-bajo elimina agudos y medios para dejar solo un subgrave retumbante (Rumble) debajo del bombo 909.",
+      compactInstruction: "Layer 1: ● REC Solo Drums + ▼ FLT -55% (sub-bass Rumble)",
       confirmLabel: "✓ Capa 1 (Rumble Sub-Kick) grabada",
       targets: [
         { kind: "ui", ui: "studio_rec" },
@@ -735,7 +739,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
             ui: "studio_rec",
             badge: { label: "Graba Solo Drums", direction: "action" },
             instruction:
-              "Elige Solo Drums y pulsa ● REC CAPA para grabar Layer 1 (Rumble Sub-Kick).",
+              "Elige Solo Drums y pulsa ● REC CAPA para capturar el bombo en Layer 1 y convertirlo en un Rumble subgrave.",
             compactInstruction: "Solo Drums → ● REC CAPA",
           };
         }
@@ -745,7 +749,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
             ui: "studio_layer1_flt",
             badge: { label: "▼ Baja FLT a -55%", direction: "down" },
             instruction:
-              `Baja el slider FLT de Layer 1 hacia -55% (actual ${Math.round(flt * 100)}%) para esculpir el Rumble subgrave.`,
+              `Baja el slider FLT de Layer 1 hacia -55% (actual ${Math.round(flt * 100)}%) para recortar agudos y dejar solo el Rumble subgrave.`,
             compactInstruction: `Layer 1: ▼ Baja FLT a -55% (${Math.round(flt * 100)}%)`,
           };
         }
@@ -765,8 +769,8 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
     // 9. Grabar Capa 2 (Layer 2 — Acid Lead / Impacto corto)
     {
       instruction:
-        "Graba la Capa 2 (Layer 2 · Acid Lead / Impacto corto) con Solo 303 (1/2B, 1B o LIBRE + ■ PARAR Y GUARDAR).",
-      compactInstruction: "STUDIO: ● REC CAPA en Layer 2 (Solo 303)",
+        "Graba Layer 2 (Acid Lead 303) con Solo 303 (1/2B, 1B o LIBRE + ■ PARAR Y GUARDAR): así capturas una capa de audio independiente del sintetizador 303 que luego podrás estirar o apilar sobre el Drop.",
+      compactInstruction: "Layer 2: ● REC Solo 303 (capa Acid Lead independiente)",
       confirmLabel: "✓ Capa 2 (Acid Lead 303) grabada",
       targets: [
         { kind: "ui", ui: "studio_rec" },
@@ -793,7 +797,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
           ui: "studio_rec",
           badge: { label: "Graba Solo 303", direction: "action" },
           instruction:
-            "Elige Solo 303 en Capa 2 y pulsa ● REC CAPA para grabar el Acid Lead.",
+            "Elige Solo 303 en Capa 2 y pulsa ● REC CAPA para grabar el Acid Lead como capa independiente.",
           compactInstruction: "Solo 303 → ● REC CAPA (Layer 2)",
         };
       },
@@ -808,8 +812,8 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
     // 10. Variación Post-Drop con ★ Make Unique
     {
       instruction:
-        "Selecciona el bloque Drop 1B (compases 13–16) y pulsa ★ Make Unique para clonarlo a otro patrón con CUTOFF abierto y doble bombo en 15–16.",
-      compactInstruction: "Bloque 13–16 → ★ Make Unique (clímax post-drop)",
+        "Selecciona el bloque Drop 1B (compases 13–16) y pulsa ★ Make Unique: esto clona el bloque a un patrón nuevo del banco T-8 sin alterar Intro, Groove ni Drop 1, permitiéndote abrir el CUTOFF y meter doble bombo en 15–16.",
+      compactInstruction: "Drop 1B (13–16) → ★ Make Unique (clona a patrón propio)",
       confirmLabel: "✓ Variación única Post-Drop creada",
       targets: [{ kind: "ui", ui: "studio_make_unique" }],
       resolveUiFocus: (ctx) => {
@@ -825,7 +829,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
           ui: "studio_make_unique",
           badge: { label: "Pulsa ★ Make Unique", direction: "action" },
           instruction:
-            "Pulsa ★ Make Unique en el inspector del bloque Drop 1B (13–16) para clonar una variación única.",
+            "Pulsa ★ Make Unique en el inspector del bloque Drop 1B (13–16) para clonarlo a un patrón independiente.",
           compactInstruction: "Pulsa ★ Make Unique",
         };
       },
@@ -843,8 +847,8 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
     // 11. Regiones WYSIWYG en DROPS & DJ FX + Stretch BPM
     {
       instruction:
-        "Añade en DROPS & DJ FX: Filter ↑ (compás 5, 4B), Kill Bass acotado (compás 7, 2B), Tape Stop (8.75, 0.25B) y ⚡ DROP (compás 9), y prueba ↔ ESTIRAR (BPM) / Warp en Layer 2.",
-      compactInstruction: "FX: Kill Bass (7–8) + ⚡DROP (9) + ↔ ESTIRAR (BPM)",
+        "Añade en DROPS & DJ FX: Filter ↑ (5–8), Kill Bass (7–8), Tape Stop (8.75) y ⚡ DROP (9). Las regiones se apilan en sub-filas sin solaparse, actúan solo dentro de su ancho y se liberan automáticamente al caer ⚡ DROP en el compás 9. Luego prueba ↔ ESTIRAR (BPM) / Warp en Layer 2.",
+      compactInstruction: "FX apilados (Filter ↑ + Kill Bass → ⚡DROP en 9) + ↔ ESTIRAR Layer 2",
       confirmLabel: "✓ Regiones FX acotadas + Warp en Layer 2",
       targets: [
         { kind: "ui", ui: "studio_fx_kill_bass" },
@@ -868,7 +872,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
             ui: "studio_fx_kill_bass",
             badge: { label: "Pulsa Kill Bass", direction: "action" },
             instruction:
-              "Pulsa Kill Bass en DROPS & DJ FX para insertar un corte de graves acotado antes del drop.",
+              "Pulsa Kill Bass en DROPS & DJ FX: se apila bajo Filter ↑ y corta los graves solo en 7–8 antes de soltarse en el compás 9.",
             compactInstruction: "Pulsa Kill Bass (DROPS & DJ FX)",
           };
         }
@@ -877,7 +881,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
             ui: "studio_fx_drop",
             badge: { label: "Pulsa ⚡ DROP", direction: "action" },
             instruction:
-              "Ahora pulsa ⚡ DROP en DROPS & DJ FX para disparar el impacto de vuelta al beat.",
+              "Ahora pulsa ⚡ DROP en DROPS & DJ FX para disparar el impacto y liberar todos los filtros justo en el compás 9.",
             compactInstruction: "Pulsa ⚡ DROP (DROPS & DJ FX)",
           };
         }
@@ -885,7 +889,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
           ui: "studio_edge_stretch",
           badge: { label: "Pulsa ↔ ESTIRAR (BPM)", direction: "action" },
           instruction:
-            "Activa ↔ ESTIRAR (BPM) y arrastra el borde derecho de Layer 2 para estirar el audio.",
+            "Activa ↔ ESTIRAR (BPM) y arrastra el borde derecho de Layer 2 para estirar el Acid Lead sin perder el pulso.",
           compactInstruction: "Activa ↔ ESTIRAR (BPM) en Layer 2",
         };
       },
@@ -908,12 +912,12 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
     // 12. Audición final del Drop y EXPORTAR TRACK WAV
     {
       instruction:
-        "Arrastra el cabezal al compás 7 + PLAY (prueba M en T-8 para aislar capas) y pulsa EXPORTAR TRACK WAV para renderizar tu GIRLBOSS.",
-      compactInstruction: "Escucha el Drop (compás 7) + EXPORTAR TRACK WAV",
+        "Arrastra el cabezal al compás 7 y pulsa PLAY STUDIO (independiente del PLAY del T-8; prueba M en T-8 PATTERNS para aislar tus capas grabadas). Cuando estés listo, pulsa EXPORTAR TRACK WAV para renderizar tu GIRLBOSS completo.",
+      compactInstruction: "Compás 7 + PLAY STUDIO (prueba M en T-8) + EXPORTAR TRACK WAV",
       confirmLabel: "✓ ¡GIRLBOSS (160 BPM · B♭m) completado!",
       holdSeconds: 6,
       holdInstruction:
-        "¡Escucha el Kill Bass en 7–8, el Tape Stop en 8.75 y la explosión del ⚡ DROP en el compás 9!",
+        "¡Escucha cómo Filter ↑ y Kill Bass en 7–8 preparan el Tape Stop en 8.75 y se liberan con el ⚡ DROP en el compás 9!",
       holdCompactInstruction: "Escuchando el ⚡ DROP de GIRLBOSS...",
       holdNextCue: "¡Track GIRLBOSS completado!",
       targets: [{ kind: "ui", ui: "studio_export" }],
@@ -922,7 +926,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
           return {
             ui: "open_studio",
             badge: { label: "Pulsa STUDIO", direction: "action" },
-            instruction: "Pulsa STUDIO para exportar tu track GIRLBOSS en WAV.",
+            instruction: "Pulsa STUDIO para escuchar el drop y exportar tu track GIRLBOSS en WAV.",
             compactInstruction: "Pulsa STUDIO",
           };
         }
@@ -930,7 +934,7 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
           ui: "studio_export",
           badge: { label: "Exporta Track WAV", direction: "action" },
           instruction:
-            "Pulsa Exportar Track WAV para renderizar tu GIRLBOSS completo.",
+            "Pulsa Exportar Track WAV para renderizar el Playlist multi-capa + DJ FX a un archivo WAV.",
           compactInstruction: "Pulsa Exportar Track WAV",
         };
       },
@@ -1129,7 +1133,16 @@ export const SESSION_RECIPES: readonly LessonRecipe[] = [
       drums: {
         BD: { model: "tr909", level: 1.0, tune: 0.38, decay: 0.74, attack: 0.76 },
         SD: { level: 0.84, tune: 0.56, decay: 0.38, snappy: 0.82 },
-        HC: { level: 0.86, tune: 0.56, color: 0.70 },
+        HC: {
+          model: "tr909",
+          hc_mode: "hand_clap",
+          level: 0.86,
+          tune: 0.52,
+          decay: 0.36,
+          color: 0.62,
+          overdrive_on: true,
+          overdrive_send: 0.42,
+        },
         TOM: { level: 0.78, tune: 0.42, decay: 0.46 },
         CH: { level: 0.74, decay: 0.24 },
         OH: { level: 0.80, decay: 0.54 },
@@ -1229,19 +1242,27 @@ export const SESSION_RECIPES: readonly LessonRecipe[] = [
       confirmLabel: "✓ Relleno de TOM listo",
     },
     expertoVoices: {
-      shaperTargets: ["bd_model_909", "bd_od", "hc_noise_tom", "bass_wave_saw", "bass_od"],
+      shaperTargets: ["bd_model_909", "bd_od", "hc_clap", "bass_wave_saw", "bass_od"],
       drums: {
         BD: { model: "tr909", overdrive_on: true, overdrive_send: 0.78 },
-        HC: { hc_mode: "noise_tom", color: 0.72 },
+        HC: {
+          model: "tr909",
+          hc_mode: "hand_clap",
+          tune: 0.52,
+          decay: 0.36,
+          color: 0.62,
+          overdrive_on: true,
+          overdrive_send: 0.42,
+        },
       },
       bass: { waveform: "saw", overdrive_on: true, overdrive_send: 0.68 },
-      instruction: "Activa BD TR-909 + Od.On, HC NOISE TOM y BASS SAW + Od.On.",
-      compactInstruction: "909 + Od.On · NOISE TOM · SAW",
+      instruction: "Activa BD TR-909 + Od.On, HC HAND CLAP (TR-909) y BASS SAW + Od.On.",
+      compactInstruction: "909 + Od.On · HC CLAP · SAW",
       confirmLabel: "✓ Voces Hard Techno listas",
       check: (pattern) =>
         pattern.kit.voices[trackIndex("BD")].model === "tr909" &&
         pattern.kit.voices[trackIndex("BD")].overdrive_on &&
-        pattern.kit.voices[trackIndex("HC")].hc_mode === "noise_tom" &&
+        pattern.kit.voices[trackIndex("HC")].hc_mode === "hand_clap" &&
         pattern.bass.waveform === "saw" &&
         pattern.bass.overdrive_on,
     },

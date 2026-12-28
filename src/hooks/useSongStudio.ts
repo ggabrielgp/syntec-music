@@ -45,6 +45,11 @@ export type DropPresetId =
 
 export type SongTemplateId = "club_drop" | "blank";
 
+export type SongClipboardItem =
+  | { kind: "pattern"; clip: Omit<SongPatternClip, "id"> }
+  | { kind: "audio"; clip: Omit<SongAudioClip, "id"> }
+  | { kind: "automation"; event: Omit<SongAutomationEvent, "id"> };
+
 export interface UseSongStudioOptions {
   bank: PatternBank;
   telemetry: TelemetrySnapshot;
@@ -105,6 +110,61 @@ interface PendingCaptureMeta {
 }
 
 const AUTOSAVE_DEBOUNCE_MS = 350;
+const MAX_UNDO_HISTORY = 30;
+const OVERLAP_EPS = 1e-4;
+
+function findNonOverlappingPatternStart(
+  others: SongPatternClip[],
+  desiredStart: number,
+  lengthBars: number,
+  fallbackStart: number
+): number {
+  const maxStart = Math.max(0, MAX_SONG_BARS - lengthBars);
+  const target = clamp(desiredStart, 0, maxStart);
+  const sorted = others
+    .slice()
+    .sort((a, b) => a.start_bar - b.start_bar || a.id - b.id);
+
+  const overlapsAny = (start: number) =>
+    sorted.some(
+      (o) =>
+        start < o.start_bar + o.length_bars - OVERLAP_EPS &&
+        start + lengthBars > o.start_bar + OVERLAP_EPS
+    );
+
+  if (!overlapsAny(target)) {
+    return target;
+  }
+
+  const gaps: { start: number; end: number }[] = [];
+  let cursor = 0;
+  for (const o of sorted) {
+    if (o.start_bar - cursor >= lengthBars - OVERLAP_EPS) {
+      gaps.push({ start: cursor, end: o.start_bar - lengthBars });
+    }
+    cursor = Math.max(cursor, o.start_bar + o.length_bars);
+  }
+  if (MAX_SONG_BARS - cursor >= lengthBars - OVERLAP_EPS) {
+    gaps.push({ start: cursor, end: MAX_SONG_BARS - lengthBars });
+  }
+
+  if (gaps.length === 0) {
+    return clamp(fallbackStart, 0, maxStart);
+  }
+
+  let bestStart = clamp(fallbackStart, 0, maxStart);
+  let bestDist = Infinity;
+  for (const gap of gaps) {
+    const candidate = clamp(target, gap.start, Math.max(gap.start, gap.end));
+    const snapped = clamp(snapQuarterBar(candidate), gap.start, Math.max(gap.start, gap.end));
+    const dist = Math.abs(snapped - target);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestStart = snapped;
+    }
+  }
+  return bestStart;
+}
 
 const CAPTURE_SOURCE_LABELS: Record<SongCaptureSource, string> = {
   live_t8_no_song: "T-8 Mix",
@@ -297,9 +357,11 @@ export function useSongStudio(opts: UseSongStudioOptions) {
   const [liveFxRecEnabled, setLiveFxRecEnabled] = useState<boolean>(false);
   const [exportingWav, setExportingWav] = useState<boolean>(false);
   const [studioStatus, setStudioStatus] = useState<string>("Song Studio listo");
+  const [canUndo, setCanUndo] = useState<boolean>(false);
 
   const arrangementRef = useRef<SongArrangement>(arrangement);
   arrangementRef.current = arrangement;
+  const undoStackRef = useRef<SongArrangement[]>([]);
   const bankRef = useRef<PatternBank>(bank);
   bankRef.current = bank;
   const telemetryRef = useRef<TelemetrySnapshot>(telemetry);
@@ -336,10 +398,21 @@ export function useSongStudio(opts: UseSongStudioOptions) {
   }, []);
 
   const commitArrangement = useCallback(
-    (updater: SongArrangement | ((prev: SongArrangement) => SongArrangement)): SongArrangement => {
+    (
+      updater: SongArrangement | ((prev: SongArrangement) => SongArrangement),
+      options?: { skipHistory?: boolean }
+    ): SongArrangement => {
       const prev = arrangementRef.current;
       const rawNext = typeof updater === "function" ? updater(prev) : updater;
       const next = normalizeSongArrangement(rawNext);
+      if (!options?.skipHistory) {
+        const stack = undoStackRef.current;
+        stack.push(structuredClone(prev));
+        if (stack.length > MAX_UNDO_HISTORY) {
+          stack.splice(0, stack.length - MAX_UNDO_HISTORY);
+        }
+        setCanUndo(stack.length > 0);
+      }
       arrangementRef.current = next;
       setArrangementState(next);
       setSongArrangement(next);
@@ -348,6 +421,16 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     },
     [scheduleAutosave, setSongArrangement]
   );
+
+  const undo = useCallback(() => {
+    const stack = undoStackRef.current;
+    if (stack.length === 0) return;
+    const previous = stack.pop();
+    setCanUndo(stack.length > 0);
+    if (!previous) return;
+    commitArrangement(previous, { skipHistory: true });
+    setStudioStatus("Acción deshecha (Ctrl+Z)");
+  }, [commitArrangement]);
 
   const syncIdCounters = useCallback(
     (arr: SongArrangement, buffers: StoredSongBufferRecord[]) => {
@@ -699,15 +782,34 @@ export function useSongStudio(opts: UseSongStudioOptions) {
 
   const movePatternClip = useCallback(
     (id: number, newStartBar: number) => {
+      const currentArr = arrangementRef.current;
+      const clip = currentArr.pattern_clips.find((c) => c.id === id);
+      if (!clip) return;
+      const others = currentArr.pattern_clips.filter((c) => c.id !== id);
       const snapped = clampFractionalBar(snapQuarterBar(newStartBar));
-      updatePatternClip(id, { start_bar: snapped });
+      const safeStart = findNonOverlappingPatternStart(
+        others,
+        snapped,
+        clip.length_bars,
+        clip.start_bar
+      );
+      if (Math.abs(safeStart - clip.start_bar) <= OVERLAP_EPS) return;
+      updatePatternClip(id, { start_bar: safeStart });
     },
     [updatePatternClip]
   );
 
   const resizePatternClip = useCallback(
     (id: number, newLengthBars: number) => {
-      const snapped = Math.max(0.25, snapQuarterBar(finiteOr(newLengthBars, 1)));
+      const currentArr = arrangementRef.current;
+      const clip = currentArr.pattern_clips.find((c) => c.id === id);
+      if (!clip) return;
+      const nextClipStart = currentArr.pattern_clips
+        .filter((c) => c.id !== id && c.start_bar >= clip.start_bar + OVERLAP_EPS)
+        .reduce((minStart, c) => Math.min(minStart, c.start_bar), MAX_SONG_BARS);
+      const maxLen = Math.max(0.25, nextClipStart - clip.start_bar);
+      const snapped = clamp(Math.max(0.25, snapQuarterBar(finiteOr(newLengthBars, 1))), 0.25, maxLen);
+      if (Math.abs(snapped - clip.length_bars) <= OVERLAP_EPS) return;
       updatePatternClip(id, { length_bars: snapped });
     },
     [updatePatternClip]
@@ -715,11 +817,25 @@ export function useSongStudio(opts: UseSongStudioOptions) {
 
   const duplicatePatternClip = useCallback(
     (id: number): SongPatternClip | null => {
-      const source = arrangementRef.current.pattern_clips.find((c) => c.id === id);
+      const currentArr = arrangementRef.current;
+      const source = currentArr.pattern_clips.find((c) => c.id === id);
       if (!source) return null;
 
-      const startBar = clampFractionalBar(source.start_bar + source.length_bars);
-      const lengthBars = clampClipLength(source.length_bars, startBar, 0.25);
+      const desiredStart = clampFractionalBar(source.start_bar + source.length_bars);
+      const startBar = findNonOverlappingPatternStart(
+        currentArr.pattern_clips,
+        desiredStart,
+        source.length_bars,
+        desiredStart
+      );
+      const nextClipStart = currentArr.pattern_clips
+        .filter((c) => c.start_bar >= startBar + OVERLAP_EPS)
+        .reduce((minStart, c) => Math.min(minStart, c.start_bar), MAX_SONG_BARS);
+      const lengthBars = clamp(
+        clampClipLength(source.length_bars, startBar, 0.25),
+        0.25,
+        Math.max(0.25, nextClipStart - startBar)
+      );
       const newClip: SongPatternClip = {
         ...source,
         id: nextPatternClipIdRef.current++,
@@ -1136,6 +1252,11 @@ export function useSongStudio(opts: UseSongStudioOptions) {
       }));
 
       const usedIds = new Set<number>(nextArr.audio_clips.map((c) => c.buffer_id));
+      for (const snap of undoStackRef.current) {
+        for (const c of snap.audio_clips) {
+          usedIds.add(c.buffer_id);
+        }
+      }
       if (!usedIds.has(target.buffer_id)) {
         removeSongBuffer(target.buffer_id);
         hydratedBuffersRef.current = hydratedBuffersRef.current.filter(
@@ -1279,6 +1400,139 @@ export function useSongStudio(opts: UseSongStudioOptions) {
         ...prev,
         automation_events: prev.automation_events.filter((e) => e.id !== id),
       }));
+    },
+    [commitArrangement]
+  );
+
+  const duplicateAutomationEvent = useCallback(
+    (id: number): SongAutomationEvent | null => {
+      const source = arrangementRef.current.automation_events.find((e) => e.id === id);
+      if (!source) return null;
+
+      const sourceStart = source.bar + source.beat * 0.25;
+      const offset = source.duration_bars > 0 ? source.duration_bars : 1;
+      const nextPos = clampFractionalBar(snapQuarterBar(sourceStart + offset));
+      const totalBeats = Math.round(nextPos * 4);
+      const bar = clampBar(Math.floor(totalBeats / 4));
+      const beat = clampBeat(totalBeats % 4);
+      const maxDur = Math.max(0, MAX_SONG_BARS - (bar + beat * 0.25));
+      const durationBars = source.duration_bars > 0 ? clamp(source.duration_bars, 0.25, Math.max(0.25, maxDur)) : 0;
+
+      const created: SongAutomationEvent = {
+        ...source,
+        id: nextAutomationIdRef.current++,
+        bar,
+        beat,
+        duration_bars: durationBars,
+      };
+
+      const rangeEnd = Math.max(bar + 1, bar + beat * 0.25 + durationBars);
+      commitArrangement((prev) =>
+        expandArrangementForRange(
+          {
+            ...prev,
+            automation_events: sortAutomationEvents([...prev.automation_events, created]),
+          },
+          rangeEnd
+        )
+      );
+
+      return created;
+    },
+    [commitArrangement]
+  );
+
+  const pasteItem = useCallback(
+    (
+      clipboardItem: SongClipboardItem,
+      targetBar: number
+    ): { kind: "pattern" | "audio" | "automation"; id: number } | null => {
+      const snappedTarget = clampFractionalBar(snapQuarterBar(targetBar));
+
+      if (clipboardItem.kind === "pattern") {
+        const currentArr = arrangementRef.current;
+        const desiredLen = Math.max(0.25, clipboardItem.clip.length_bars);
+        const startBar = findNonOverlappingPatternStart(
+          currentArr.pattern_clips,
+          snappedTarget,
+          desiredLen,
+          snappedTarget
+        );
+        const nextClipStart = currentArr.pattern_clips
+          .filter((c) => c.start_bar >= startBar + OVERLAP_EPS)
+          .reduce((minStart, c) => Math.min(minStart, c.start_bar), MAX_SONG_BARS);
+        const lengthBars = clamp(
+          clampClipLength(desiredLen, startBar, 0.25),
+          0.25,
+          Math.max(0.25, nextClipStart - startBar)
+        );
+        const newClip: SongPatternClip = {
+          ...clipboardItem.clip,
+          id: nextPatternClipIdRef.current++,
+          start_bar: startBar,
+          length_bars: lengthBars,
+        };
+        commitArrangement((prev) =>
+          expandArrangementForRange(
+            {
+              ...prev,
+              pattern_clips: [...prev.pattern_clips, newClip],
+            },
+            startBar + lengthBars
+          )
+        );
+        setStudioStatus(`Pegado patrón "${newClip.label}" en compás ${Math.floor(startBar) + 1}`);
+        return { kind: "pattern", id: newClip.id };
+      }
+
+      if (clipboardItem.kind === "audio") {
+        const lengthBars = clampClipLength(clipboardItem.clip.length_bars, snappedTarget, 0.125);
+        const newClip: SongAudioClip = {
+          ...clipboardItem.clip,
+          id: nextAudioClipIdRef.current++,
+          start_bar: snappedTarget,
+          length_bars: lengthBars,
+        };
+        commitArrangement((prev) =>
+          expandArrangementForRange(
+            {
+              ...prev,
+              audio_clips: [...prev.audio_clips, newClip],
+            },
+            snappedTarget + lengthBars
+          )
+        );
+        setStudioStatus(`Pegado audio "${newClip.label}" en compás ${Math.floor(snappedTarget) + 1}`);
+        return { kind: "audio", id: newClip.id };
+      }
+
+      const totalBeats = Math.round(snappedTarget * 4);
+      const bar = clampBar(Math.floor(totalBeats / 4));
+      const beat = clampBeat(totalBeats % 4);
+      const maxDur = Math.max(0, MAX_SONG_BARS - (bar + beat * 0.25));
+      const durationBars =
+        clipboardItem.event.duration_bars > 0
+          ? clamp(clipboardItem.event.duration_bars, 0.25, Math.max(0.25, maxDur))
+          : 0;
+      const newEvt: SongAutomationEvent = {
+        ...clipboardItem.event,
+        id: nextAutomationIdRef.current++,
+        bar,
+        beat,
+        duration_bars: durationBars,
+      };
+      const rangeEnd = Math.max(bar + 1, bar + beat * 0.25 + durationBars);
+      commitArrangement((prev) =>
+        expandArrangementForRange(
+          {
+            ...prev,
+            automation_events: sortAutomationEvents([...prev.automation_events, newEvt]),
+          },
+          rangeEnd
+        )
+      );
+      setStudioStatus(`Pegado FX "${newEvt.label}" en compás ${bar + 1}`);
+      return { kind: "automation", id: newEvt.id };
     },
     [commitArrangement]
   );
@@ -1566,6 +1820,8 @@ export function useSongStudio(opts: UseSongStudioOptions) {
 
     pendingCaptureRef.current = null;
     hydratedBuffersRef.current = [];
+    undoStackRef.current = [];
+    setCanUndo(false);
     setWaveforms({});
 
     const fresh = createDefaultSongArrangement("Untitled Track");
@@ -1592,6 +1848,9 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     exportingWav,
     liveFxRecEnabled,
     setLiveFxRecEnabled,
+    canUndo,
+    undo,
+    pasteItem,
     // Pattern lane
     addPatternClip,
     updatePatternClip,
@@ -1618,6 +1877,7 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     updateAutomationEvent,
     moveAutomationEvent,
     resizeAutomationEvent,
+    duplicateAutomationEvent,
     deleteAutomationEvent,
     recordLiveFxAction,
     // Transport & song

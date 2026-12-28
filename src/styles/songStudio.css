@@ -223,6 +223,19 @@
   box-shadow: 0 0 10px rgba(34, 197, 94, 0.32);
 }
 
+.ss-link-btn.is-separate {
+  border-color: rgba(56, 232, 255, 0.35);
+  background: rgba(56, 232, 255, 0.08);
+  color: #a5f3fc;
+}
+
+.ss-link-btn.is-linked {
+  border-color: rgba(255, 122, 28, 0.8);
+  background: rgba(255, 122, 28, 0.22);
+  color: #ffedd5;
+  box-shadow: 0 0 9px rgba(255, 122, 28, 0.3);
+}
+
 .ss-btn.is-rec-fx.is-active {
   border-color: rgba(244, 63, 94, 0.85);
   background: rgba(244, 63, 94, 0.24);
@@ -865,12 +878,12 @@
 }
 
 .ss-lane-fx {
-  height: 46px;
+  min-height: 46px;
   background: rgba(18, 13, 24, 0.52);
 }
 
 .ss-lane-audio {
-  height: 62px;
+  min-height: 62px;
   background: rgba(10, 13, 18, 0.72);
 }
 
@@ -1352,6 +1365,22 @@
 
 .ss-status-error {
   color: #fda4af;
+}
+
+.ss-shortcut-legend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 5px;
+  background: rgba(8, 11, 16, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: #64748b;
 }
 
 @keyframes ssPulse {

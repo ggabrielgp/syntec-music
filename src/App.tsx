@@ -321,7 +321,40 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [djStageOpen, setDjStageOpen] = useState<boolean>(false);
   const [songStudioOpen, setSongStudioOpen] = useState<boolean>(false);
+  const [linkTransport, setLinkTransport] = useState<boolean>(false);
   const [songWavExported, setSongWavExported] = useState<boolean>(false);
+
+  const handleT8PlayToggle = () => {
+    if (linkTransport) {
+      togglePlay();
+      return;
+    }
+    if (telemetry.playing && !songStudio.songMode) {
+      sendCommand({ type: "set_playing", playing: false });
+    } else {
+      if (songStudio.songMode) {
+        songStudio.toggleSongMode(false);
+      }
+      sendCommand({ type: "set_playing", playing: true });
+    }
+  };
+
+  const handleStudioPlayToggle = () => {
+    if (linkTransport) {
+      togglePlay();
+      return;
+    }
+    if (telemetry.playing && songStudio.songMode) {
+      sendCommand({ type: "set_playing", playing: false });
+    } else {
+      if (!songStudio.songMode) {
+        songStudio.toggleSongMode(true);
+      }
+      sendCommand({ type: "set_playing", playing: true });
+    }
+  };
+
+  const t8PlayLit = telemetry.playing && (!songStudio.songMode || linkTransport);
   const [quickJumpTarget, setQuickJumpTarget] = useState<"t8" | "dj">("t8");
   const [liveKeysEnabled, setLiveKeysEnabled] = useState<boolean>(true);
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("MIXER");
@@ -572,6 +605,18 @@ export default function App() {
     }
 
     if (action === "apply_girlboss_fx_regions") {
+      const targetKeys = new Set([
+        "4:0:set_master_filter",
+        "6:0:set_isolator",
+        "7:3:set_punch_in_fx",
+        "8:0:trigger_drop_snapback",
+      ]);
+      for (const existing of songStudio.arrangement.automation_events) {
+        const key = `${existing.bar}:${existing.beat}:${existing.action.kind}`;
+        if (targetKeys.has(key)) {
+          songStudio.deleteAutomationEvent(existing.id);
+        }
+      }
       songStudio.addAutomationEvent({
         bar: 4,
         beat: 0,
@@ -1374,7 +1419,13 @@ export default function App() {
   useEffect(() => {
     const liveShortcutsActive = djStageOpen && liveKeysEnabled;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) {
+      if (
+        e.repeat ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable)
+      ) {
         return;
       }
       if (e.code === "Space") {
@@ -2868,6 +2919,9 @@ export default function App() {
           bank={bank}
           telemetry={telemetry}
           sampleRate={sampleRate}
+          linkTransport={linkTransport}
+          onToggleLinkTransport={() => setLinkTransport((v) => !v)}
+          onStudioPlayToggle={handleStudioPlayToggle}
           onSetPlaying={(playing) => sendCommand({ type: "set_playing", playing })}
           onAcquireMicAudioContext={acquireMicAudioContext}
           onReleaseMicAudioContext={releaseMicAudioContext}
@@ -3100,15 +3154,19 @@ export default function App() {
 
                     <div className="t8-btn-cell">
                       <button
-                        className={`t8-rubber-btn ${telemetry.playing ? "is-lit-green" : ""}`}
+                        className={`t8-rubber-btn ${t8PlayLit ? "is-lit-green" : ""}`}
                         style={{ touchAction: "none" }}
-                        {...createInstantPressProps(togglePlay)}
-                        title="Play / Stop (Espacio)"
+                        {...createInstantPressProps(handleT8PlayToggle)}
+                        title={
+                          linkTransport
+                            ? "Play / Stop compartido (Espacio)"
+                            : "Play / Stop solo patrón T-8 (sin capas de STUDIO)"
+                        }
                         {...tutAttr(tutPlay, tutorial.isArrowTarget({ play: true }))}
                         {...hwAttr("play")}
                       >
                         <span className="t8-btn-led" />
-                        <span className={`t8-play-tri ${telemetry.playing ? "is-playing" : ""}`} />
+                        <span className={`t8-play-tri ${t8PlayLit ? "is-playing" : ""}`} />
                       </button>
                     </div>
 

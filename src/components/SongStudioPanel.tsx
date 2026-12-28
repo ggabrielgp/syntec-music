@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import {
   DropPresetId,
+  SongClipboardItem,
   SongTemplateId,
   useSongStudio,
 } from "../hooks/useSongStudio";
@@ -117,13 +118,43 @@ export interface SongStudioPanelProps {
   bank: PatternBank;
   telemetry: TelemetrySnapshot;
   sampleRate: number;
-  onSetPlaying: (playing: boolean) => void;
+  linkTransport: boolean;
+  onToggleLinkTransport: () => void;
+  onStudioPlayToggle: () => void;
+  onSetPlaying?: (playing: boolean) => void;
   onAcquireMicAudioContext?: () => AudioContext | null;
   onReleaseMicAudioContext?: () => void;
   isTutorialTarget?: (ui: TutorialUiTargetId) => boolean;
   isTutorialArrowTarget?: (ui: TutorialUiTargetId) => boolean;
   onExportedWav?: () => void;
   onClose: () => void;
+}
+
+function assignSubLanes(
+  items: { id: number; start: number; end: number }[]
+): { rowById: Map<number, number>; rowCount: number } {
+  const sorted = items
+    .slice()
+    .sort((a, b) => a.start - b.start || a.end - b.end || a.id - b.id);
+  const rowEnds: number[] = [];
+  const rowById = new Map<number, number>();
+  const EPS = 1e-4;
+  for (const item of sorted) {
+    let assignedRow = -1;
+    for (let r = 0; r < rowEnds.length; r++) {
+      if (rowEnds[r] <= item.start + EPS) {
+        assignedRow = r;
+        rowEnds[r] = Math.max(item.end, item.start + 0.05);
+        break;
+      }
+    }
+    if (assignedRow === -1) {
+      assignedRow = rowEnds.length;
+      rowEnds.push(Math.max(item.end, item.start + 0.05));
+    }
+    rowById.set(item.id, assignedRow);
+  }
+  return { rowById, rowCount: Math.max(1, rowEnds.length) };
 }
 
 function clamp(v: number, min: number, max: number): number {
@@ -166,7 +197,9 @@ export function SongStudioPanel({
   bank,
   telemetry,
   sampleRate,
-  onSetPlaying,
+  linkTransport,
+  onToggleLinkTransport,
+  onStudioPlayToggle,
   onAcquireMicAudioContext,
   onReleaseMicAudioContext,
   isTutorialTarget,
@@ -177,6 +210,7 @@ export function SongStudioPanel({
   const { arrangement, waveforms } = studio;
   const [selectedBar, setSelectedBar] = useState<number>(0);
   const [selection, setSelection] = useState<Selection>(null);
+  const [clipboard, setClipboard] = useState<SongClipboardItem | null>(null);
   const [captureSource, setCaptureSource] = useState<CaptureSourceChoice>("live_t8_no_song");
   const [captureBars, setCaptureBars] = useState<number>(4);
   const [captureTrack, setCaptureTrack] = useState<number>(0);
@@ -217,6 +251,14 @@ export function SongStudioPanel({
   edgeModeRef.current = edgeMode;
   const studioRef = useRef<SongStudioController>(studio);
   studioRef.current = studio;
+  const selectionRef = useRef<Selection>(selection);
+  selectionRef.current = selection;
+  const clipboardRef = useRef<SongClipboardItem | null>(clipboard);
+  clipboardRef.current = clipboard;
+  const selectedBarRef = useRef<number>(selectedBar);
+  selectedBarRef.current = selectedBar;
+  const telemetryRef = useRef<TelemetrySnapshot>(telemetry);
+  telemetryRef.current = telemetry;
   const micAutoStopTimerRef = useRef<number | null>(null);
   const micTargetRef = useRef<{ trackIndex: number; startBar: number; bars: number }>({
     trackIndex: 0,
@@ -433,6 +475,167 @@ export function SongStudioPanel({
   useEffect(() => {
     return () => {
       clearMicAutoStopTimer();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      const ctrl = studioRef.current;
+      const sel = selectionRef.current;
+
+      if (mod && key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        ctrl.undo();
+        return;
+      }
+
+      if (mod && key === "c") {
+        if (!sel) return;
+        const arr = ctrl.arrangement;
+        if (sel.kind === "pattern") {
+          const clip = arr.pattern_clips.find((c) => c.id === sel.id);
+          if (!clip) return;
+          const { id: _id, ...rest } = clip;
+          setClipboard({ kind: "pattern", clip: rest });
+          ctrl.setStudioStatus(`Copiado: ${clip.label}`);
+          e.preventDefault();
+        } else if (sel.kind === "audio") {
+          const clip = arr.audio_clips.find((c) => c.id === sel.id);
+          if (!clip) return;
+          const { id: _id, ...rest } = clip;
+          setClipboard({ kind: "audio", clip: rest });
+          ctrl.setStudioStatus(`Copiado: ${clip.label}`);
+          e.preventDefault();
+        } else {
+          const evt = arr.automation_events.find((ev) => ev.id === sel.id);
+          if (!evt) return;
+          const { id: _id, ...rest } = evt;
+          setClipboard({ kind: "automation", event: rest });
+          ctrl.setStudioStatus(`Copiado: ${evt.label}`);
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (mod && key === "v") {
+        const item = clipboardRef.current;
+        if (!item) return;
+        e.preventDefault();
+        const snap = telemetryRef.current;
+        const targetBar =
+          snap.playing && ctrl.songMode ? snap.song_bar : selectedBarRef.current;
+        const pasted = ctrl.pasteItem(item, targetBar);
+        if (pasted) {
+          setSelection(pasted);
+        }
+        return;
+      }
+
+      if (mod && key === "d") {
+        if (!sel) return;
+        e.preventDefault();
+        if (sel.kind === "pattern") {
+          const copy = ctrl.duplicatePatternClip(sel.id);
+          if (copy) {
+            setSelection({ kind: "pattern", id: copy.id });
+            setSelectedBar(Math.floor(copy.start_bar));
+            ctrl.setStudioStatus(`Duplicado: ${copy.label}`);
+          }
+        } else if (sel.kind === "audio") {
+          const copy = ctrl.duplicateAudioClip(sel.id);
+          if (copy) {
+            setSelection({ kind: "audio", id: copy.id });
+            setSelectedBar(Math.floor(copy.start_bar));
+            ctrl.setStudioStatus(`Duplicado: ${copy.label}`);
+          }
+        } else {
+          const copy = ctrl.duplicateAutomationEvent(sel.id);
+          if (copy) {
+            setSelection({ kind: "automation", id: copy.id });
+            setSelectedBar(copy.bar);
+            ctrl.setStudioStatus(`Duplicado: ${copy.label}`);
+          }
+        }
+        return;
+      }
+
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (!sel) return;
+        e.preventDefault();
+        if (sel.kind === "pattern") {
+          ctrl.deletePatternClip(sel.id);
+        } else if (sel.kind === "audio") {
+          ctrl.deleteAudioClip(sel.id);
+        } else {
+          ctrl.deleteAutomationEvent(sel.id);
+        }
+        setSelection(null);
+        ctrl.setStudioStatus("Elemento eliminado (Ctrl+Z para deshacer)");
+        return;
+      }
+
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        if (!sel) return;
+        e.preventDefault();
+        const delta = (e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 1 : 0.25);
+        const arr = ctrl.arrangement;
+        if (sel.kind === "pattern") {
+          const clip = arr.pattern_clips.find((c) => c.id === sel.id);
+          if (!clip) return;
+          const nextStart = clamp(
+            snapQuarterBar(clip.start_bar + delta),
+            0,
+            Math.max(0, MAX_SONG_BARS - 0.25)
+          );
+          ctrl.movePatternClip(clip.id, nextStart);
+          setSelectedBar(Math.floor(nextStart));
+        } else if (sel.kind === "audio") {
+          const clip = arr.audio_clips.find((c) => c.id === sel.id);
+          if (!clip) return;
+          const nextStart = clamp(
+            snapQuarterBar(clip.start_bar + delta),
+            0,
+            Math.max(0, MAX_SONG_BARS - 0.25)
+          );
+          ctrl.moveAudioClip(clip.id, nextStart, clip.track_index);
+          setSelectedBar(Math.floor(nextStart));
+        } else {
+          const evt = arr.automation_events.find((ev) => ev.id === sel.id);
+          if (!evt) return;
+          const nextPos = clamp(
+            snapQuarterBar(evt.bar + evt.beat * 0.25 + delta),
+            0,
+            Math.max(0, MAX_SONG_BARS - 0.25)
+          );
+          ctrl.moveAutomationEvent(evt.id, nextPos);
+          setSelectedBar(Math.floor(nextPos));
+        }
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (sel) {
+          e.preventDefault();
+          setSelection(null);
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
     };
   }, []);
 
@@ -660,16 +863,20 @@ export function SongStudioPanel({
     }
   };
 
-  const handleStudioPlayToggle = () => {
-    if (telemetry.playing) {
-      onSetPlaying(false);
-      return;
-    }
-    if (!studio.songMode) {
-      studio.toggleSongMode(true);
-    }
-    onSetPlaying(true);
-  };
+  const studioPlaying = telemetry.playing && (studio.songMode || linkTransport);
+
+  const fxSubLanes = useMemo(
+    () =>
+      assignSubLanes(
+        arrangement.automation_events
+          .filter((evt) => evt.duration_bars > 0)
+          .map((evt) => {
+            const start = evt.bar + evt.beat / 4;
+            return { id: evt.id, start, end: start + evt.duration_bars };
+          })
+      ),
+    [arrangement.automation_events]
+  );
 
   const handleSeekStart = () => {
     setSelectedBar(0);
@@ -756,12 +963,28 @@ export function SongStudioPanel({
             </button>
             <button
               type="button"
-              className={`ss-btn is-play ${telemetry.playing ? "is-playing" : ""}`}
-              onClick={handleStudioPlayToggle}
-              title="Play / Stop (Espacio)"
+              className={`ss-btn is-play ${studioPlaying ? "is-playing" : ""}`}
+              onClick={onStudioPlayToggle}
+              title={
+                linkTransport
+                  ? "Play / Stop compartido (Espacio)"
+                  : "Play / Stop STUDIO Playlist (independiente del PLAY del T-8)"
+              }
             >
-              {telemetry.playing ? <Square size={11} /> : <Play size={11} />}
-              {telemetry.playing ? "STOP" : "PLAY"}
+              {studioPlaying ? <Square size={11} /> : <Play size={11} />}
+              {studioPlaying ? "STOP STUDIO" : "PLAY STUDIO"}
+            </button>
+            <button
+              type="button"
+              className={`ss-btn ss-link-btn ${linkTransport ? "is-linked" : "is-separate"}`}
+              onClick={onToggleLinkTransport}
+              title={
+                linkTransport
+                  ? "Transporte sincronizado: T-8 PLAY y PLAY STUDIO comparten modo"
+                  : "Transporte separado: T-8 PLAY toca solo patrón; PLAY STUDIO toca el Playlist"
+              }
+            >
+              {linkTransport ? "🔗 Sync" : "SEPARADO"}
             </button>
             <button
               type="button"
@@ -853,6 +1076,15 @@ export function SongStudioPanel({
         </div>
 
         <div className="ss-header-right">
+          <button
+            type="button"
+            className="ss-btn"
+            disabled={!studio.canUndo}
+            onClick={() => studio.undo()}
+            title="Deshacer último cambio en STUDIO (Ctrl+Z)"
+          >
+            ↶ Deshacer
+          </button>
           <button
             type="button"
             className="ss-btn is-accent"
@@ -1265,7 +1497,13 @@ export function SongStudioPanel({
               </div>
               <span className="ss-lane-sub">Regiones WYSIWYG (arrastra o redimensiona)</span>
             </div>
-            <div className="ss-lane-canvas ss-lane-fx" style={{ width: totalWidthPx }}>
+            <div
+              className="ss-lane-canvas ss-lane-fx"
+              style={{
+                width: totalWidthPx,
+                height: Math.max(46, fxSubLanes.rowCount * 30 + 12),
+              }}
+            >
               {Array.from({ length: arrangement.total_bars }, (_, barIdx) => (
                 <div
                   key={barIdx}
@@ -1289,6 +1527,7 @@ export function SongStudioPanel({
                 const isPunch = evt.action.kind === "set_punch_in_fx";
 
                 if (evt.duration_bars > 0) {
+                  const subRow = fxSubLanes.rowById.get(evt.id) ?? 0;
                   return (
                     <div
                       key={evt.id}
@@ -1298,6 +1537,9 @@ export function SongStudioPanel({
                       style={{
                         left: posX,
                         width: Math.max(24, evt.duration_bars * BAR_WIDTH_PX),
+                        top: 6 + subRow * 30,
+                        height: 26,
+                        bottom: "auto",
                       }}
                       onPointerDown={(e) =>
                         beginDrag(e, {
@@ -1377,6 +1619,15 @@ export function SongStudioPanel({
             const track = arrangement.tracks[trackIdx];
             const color = TRACK_COLORS[trackIdx % TRACK_COLORS.length];
             const trackClips = arrangement.audio_clips.filter((c) => c.track_index === trackIdx);
+            const audioSubLanes = assignSubLanes(
+              trackClips.map((c) => ({
+                id: c.id,
+                start: c.start_bar,
+                end: c.start_bar + c.length_bars,
+              }))
+            );
+            const isStacked = audioSubLanes.rowCount > 1;
+            const audioLaneHeight = isStacked ? audioSubLanes.rowCount * 46 + 8 : 62;
             const isTarget = captureTrack === trackIdx;
             return (
               <div key={trackIdx} className="ss-row">
@@ -1503,7 +1754,10 @@ export function SongStudioPanel({
                   </div>
                 </div>
 
-                <div className="ss-lane-canvas ss-lane-audio" style={{ width: totalWidthPx }}>
+                <div
+                  className="ss-lane-canvas ss-lane-audio"
+                  style={{ width: totalWidthPx, height: audioLaneHeight }}
+                >
                   {Array.from({ length: arrangement.total_bars }, (_, barIdx) => (
                     <div
                       key={barIdx}
@@ -1523,6 +1777,7 @@ export function SongStudioPanel({
                     const isStretched = Math.abs(clip.playback_rate - 1) > 0.01;
                     const effectiveBpm = Math.round(bpm * clip.playback_rate);
                     const wavePath = buildWaveformPath(waveforms[clip.buffer_id]);
+                    const subRow = audioSubLanes.rowById.get(clip.id) ?? 0;
                     return (
                       <div
                         key={clip.id}
@@ -1533,6 +1788,9 @@ export function SongStudioPanel({
                           left: clip.start_bar * BAR_WIDTH_PX + 2,
                           width: Math.max(24, clip.length_bars * BAR_WIDTH_PX - 4),
                           borderColor: color,
+                          top: 4 + subRow * 46,
+                          height: isStacked ? 42 : 54,
+                          bottom: "auto",
                         }}
                         onPointerDown={(e) =>
                           beginDrag(e, {
@@ -2150,6 +2408,11 @@ export function SongStudioPanel({
       <div className="ss-status-banner">
         <span>{studio.studioStatus}</span>
         {micRecorder.error && <span className="ss-status-error">{micRecorder.error}</span>}
+      </div>
+
+      {/* KEYBOARD SHORTCUT LEGEND */}
+      <div className="ss-shortcut-legend" aria-label="Atajos de teclado de Song Studio">
+        Ctrl+C/V Copiar/Pegar · Ctrl+D Duplicar · Supr Eliminar · Ctrl+Z Deshacer · ←/→ Mover
       </div>
     </section>
   );
