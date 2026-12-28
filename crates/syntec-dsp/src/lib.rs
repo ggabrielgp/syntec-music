@@ -1148,7 +1148,7 @@ impl SynthEngine {
 
         let l = fx_out.left;
         let r = fx_out.right;
-        if self.song_studio.capture_recording() {
+        if self.playing && self.song_studio.capture_recording() {
             self.song_studio.feed_capture_frame(
                 drum_out.dry_l + bass_out.dry,
                 drum_out.dry_r + bass_out.dry,

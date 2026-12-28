@@ -26,14 +26,17 @@ struct SongMirrorState {
 }
 
 struct AppState {
-    audio: AudioHost,
+    audio: Mutex<AudioHost>,
     bank: Mutex<PatternBank>,
     song: Mutex<SongMirrorState>,
     bank_path: PathBuf,
 }
 
 fn sync_captured_buffers(state: &AppState) {
-    let drained = state.audio.drain_captured_buffers();
+    let drained = match state.audio.lock() {
+        Ok(audio) => audio.drain_captured_buffers(),
+        Err(_) => return,
+    };
     if drained.is_empty() {
         return;
     }
@@ -274,12 +277,117 @@ fn send_command(state: State<'_, AppState>, cmd: EngineCommand) -> Result<(), St
             mirror_command_to_song(&mut song_guard, &cmd);
         }
     }
-    state.audio.push_command(cmd)
+    let audio = state
+        .audio
+        .lock()
+        .map_err(|_| "Audio host lock poisoned".to_string())?;
+    audio.push_command(cmd)
 }
 
 #[tauri::command]
 fn get_telemetry(state: State<'_, AppState>) -> TelemetrySnapshot {
-    state.audio.telemetry()
+    state
+        .audio
+        .lock()
+        .map(|audio| audio.telemetry())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+fn list_audio_output_devices() -> Vec<String> {
+    AudioHost::list_output_devices()
+}
+
+#[tauri::command]
+fn get_audio_output_device(state: State<'_, AppState>) -> Result<String, String> {
+    let audio = state
+        .audio
+        .lock()
+        .map_err(|_| "Audio host lock poisoned".to_string())?;
+    Ok(audio.device_name().to_string())
+}
+
+#[tauri::command]
+fn set_audio_output_device(
+    state: State<'_, AppState>,
+    device_name: String,
+) -> Result<String, String> {
+    sync_captured_buffers(&state);
+
+    let bank = state
+        .bank
+        .lock()
+        .map_err(|_| "Pattern bank lock poisoned".to_string())?
+        .clone();
+
+    let (arrangement, buffers, master_dj, scene_a, scene_b, crossfader, control_all, scale_lock) = {
+        let song = state
+            .song
+            .lock()
+            .map_err(|_| "Song state lock poisoned".to_string())?;
+        (
+            song.arrangement.clone(),
+            song.buffers.clone(),
+            song.master_dj,
+            song.scene_a,
+            song.scene_b,
+            song.crossfader,
+            song.control_all,
+            song.scale_lock,
+        )
+    };
+
+    let (was_playing, was_song_mode) = state
+        .audio
+        .lock()
+        .map(|audio| {
+            let t = audio.telemetry();
+            (t.playing, t.song_mode)
+        })
+        .unwrap_or((false, false));
+
+    let preferred = if device_name.trim().is_empty() {
+        None
+    } else {
+        Some(device_name.as_str())
+    };
+    let new_audio = AudioHost::start_with_device(&bank, preferred)?;
+
+    for (buffer_id, buf) in buffers {
+        new_audio.push_command(EngineCommand::LoadSongBuffer {
+            buffer_id,
+            samples_l: buf.samples_l,
+            samples_r: buf.samples_r,
+        })?;
+    }
+    new_audio.push_command(EngineCommand::SetSongArrangement {
+        arrangement: Box::new(arrangement),
+    })?;
+    new_audio.push_command(EngineCommand::SetMasterDjParams { params: master_dj })?;
+    new_audio.push_command(EngineCommand::SetSceneA { scene: scene_a })?;
+    new_audio.push_command(EngineCommand::SetSceneB { scene: scene_b })?;
+    new_audio.push_command(EngineCommand::SetCrossfader {
+        position: crossfader,
+    })?;
+    new_audio.push_command(EngineCommand::SetControlAll {
+        params: control_all,
+    })?;
+    new_audio.push_command(EngineCommand::SetScaleLock { params: scale_lock })?;
+    if was_song_mode {
+        new_audio.push_command(EngineCommand::SetSongMode { enabled: true })?;
+    }
+    if was_playing {
+        new_audio.push_command(EngineCommand::SetPlaying { playing: true })?;
+    }
+
+    let active_name = new_audio.device_name().to_string();
+    let mut audio_guard = state
+        .audio
+        .lock()
+        .map_err(|_| "Audio host lock poisoned".to_string())?;
+    *audio_guard = new_audio;
+
+    Ok(active_name)
 }
 
 #[tauri::command]
@@ -295,15 +403,21 @@ fn save_bank(state: State<'_, AppState>) -> Result<String, String> {
 #[tauri::command]
 fn reset_factory_bank(state: State<'_, AppState>) -> Result<PatternBank, String> {
     let fresh = PatternBank::default();
-    for (idx, pattern) in fresh.patterns.iter().enumerate() {
-        state.audio.push_command(EngineCommand::LoadPattern {
-            index: idx,
-            pattern: Box::new(pattern.clone()),
+    {
+        let audio = state
+            .audio
+            .lock()
+            .map_err(|_| "Audio host lock poisoned".to_string())?;
+        for (idx, pattern) in fresh.patterns.iter().enumerate() {
+            audio.push_command(EngineCommand::LoadPattern {
+                index: idx,
+                pattern: Box::new(pattern.clone()),
+            })?;
+        }
+        audio.push_command(EngineCommand::SelectPattern {
+            index: fresh.active_pattern,
         })?;
     }
-    state.audio.push_command(EngineCommand::SelectPattern {
-        index: fresh.active_pattern,
-    })?;
     {
         let mut guard = state
             .bank
@@ -316,7 +430,11 @@ fn reset_factory_bank(state: State<'_, AppState>) -> Result<PatternBank, String>
 
 #[tauri::command]
 fn get_sample_rate(state: State<'_, AppState>) -> f32 {
-    state.audio.sample_rate()
+    state
+        .audio
+        .lock()
+        .map(|audio| audio.sample_rate())
+        .unwrap_or(48_000.0)
 }
 
 #[tauri::command]
@@ -328,7 +446,11 @@ fn export_wav(state: State<'_, AppState>, path: String, bars: u32) -> Result<Str
             .map_err(|_| "Pattern bank lock poisoned".to_string())?;
         guard.patterns[guard.active_pattern].clone()
     };
-    let sr = state.audio.sample_rate().round() as u32;
+    let sr = state
+        .audio
+        .lock()
+        .map(|audio| audio.sample_rate().round() as u32)
+        .unwrap_or(48_000);
     let out_path = PathBuf::from(&path);
     let frames = export_pattern_to_wav(&pattern, bars, sr, &out_path)?;
     Ok(format!("Exported {} frames ({} bars) to {}", frames, bars, out_path.display()))
@@ -341,7 +463,11 @@ fn load_mix_in_wav(state: State<'_, AppState>, path: String) -> Result<String, S
     let spec = reader.spec();
     let channels = spec.channels.max(1) as usize;
     let src_sr = spec.sample_rate as f32;
-    let dst_sr = state.audio.sample_rate();
+    let dst_sr = state
+        .audio
+        .lock()
+        .map(|audio| audio.sample_rate())
+        .unwrap_or(48_000.0);
 
     let raw_interleaved: Vec<f32> = match spec.sample_format {
         hound::SampleFormat::Float => reader
@@ -377,11 +503,15 @@ fn load_mix_in_wav(state: State<'_, AppState>, path: String) -> Result<String, S
         right.push(r);
     }
 
-    state.audio.push_command(EngineCommand::LoadMixIn {
-        samples_l: left,
-        samples_r: right,
-        looping: true,
-    })?;
+    state
+        .audio
+        .lock()
+        .map_err(|_| "Audio host lock poisoned".to_string())?
+        .push_command(EngineCommand::LoadMixIn {
+            samples_l: left,
+            samples_r: right,
+            looping: true,
+        })?;
 
     Ok(format!("Loaded MIX IN ({:.1}s loop)", dst_frames as f32 / dst_sr))
 }
@@ -458,7 +588,11 @@ fn export_song_wav(state: State<'_, AppState>) -> Result<Vec<u8>, String> {
         .song
         .lock()
         .map_err(|_| "Song state lock poisoned".to_string())?;
-    let sr = state.audio.sample_rate().round() as u32;
+    let sr = state
+        .audio
+        .lock()
+        .map(|audio| audio.sample_rate().round() as u32)
+        .unwrap_or(48_000);
     let (bytes, _) = export_song_to_wav_bytes(
         &bank,
         &song.arrangement,
@@ -488,7 +622,7 @@ pub fn run() {
             let audio = AudioHost::start(&initial_bank)?;
 
             app.manage(AppState {
-                audio,
+                audio: Mutex::new(audio),
                 bank: Mutex::new(initial_bank),
                 song: Mutex::new(SongMirrorState::default()),
                 bank_path,
@@ -499,6 +633,9 @@ pub fn run() {
             get_bank,
             send_command,
             get_telemetry,
+            list_audio_output_devices,
+            get_audio_output_device,
+            set_audio_output_device,
             save_bank,
             reset_factory_bank,
             get_sample_rate,

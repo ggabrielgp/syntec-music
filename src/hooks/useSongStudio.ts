@@ -365,9 +365,27 @@ export function useSongStudio(opts: UseSongStudioOptions) {
       .then(([storedProject, storedBuffers]) => {
         if (!active) return;
 
-        const hydratedArrangement = storedProject
+        const rawHydratedArrangement = storedProject
           ? normalizeSongArrangement(storedProject.arrangement)
           : arrangementRef.current;
+
+        const storedBufferIds = new Set(storedBuffers.map((b) => b.bufferId));
+        const filteredAudioClips = rawHydratedArrangement.audio_clips.filter((c) =>
+          storedBufferIds.has(c.buffer_id)
+        );
+        const removedOrphans =
+          rawHydratedArrangement.audio_clips.length - filteredAudioClips.length;
+        const hydratedArrangement =
+          removedOrphans > 0
+            ? normalizeSongArrangement({
+                ...rawHydratedArrangement,
+                audio_clips: filteredAudioClips,
+              })
+            : rawHydratedArrangement;
+
+        if (removedOrphans > 0) {
+          void saveStoredSongArrangement(hydratedArrangement);
+        }
 
         hydratedBuffersRef.current = storedBuffers;
         syncIdCounters(hydratedArrangement, storedBuffers);
@@ -754,6 +772,23 @@ export function useSongStudio(opts: UseSongStudioOptions) {
           ? captureOpts.label.trim()
           : `${sourceLabel} B${startBar + 1}`;
 
+      const isT8Source =
+        captureOpts.source === "live_t8_no_song" ||
+        captureOpts.source === "drums_only" ||
+        captureOpts.source === "bass_only";
+
+      if (isT8Source) {
+        const cur = arrangementRef.current;
+        const needsUnmute = cur.t8_muted || cur.tracks.some((t) => t.solo);
+        if (needsUnmute) {
+          commitArrangement((prev) => ({
+            ...prev,
+            t8_muted: false,
+            tracks: prev.tracks.map((t) => (t.solo ? { ...t, solo: false } : t)),
+          }));
+        }
+      }
+
       pendingCaptureRef.current = {
         trackIndex: trackIdx,
         startBar,
@@ -763,6 +798,16 @@ export function useSongStudio(opts: UseSongStudioOptions) {
         clipId,
         label,
       };
+
+      if (captureOpts.autoPlay !== false) {
+        setSongArrangement(arrangementRef.current);
+        if (!songModeRef.current) {
+          songModeRef.current = true;
+          setSongModeState(true);
+        }
+        setSongMode(true);
+        seekSongBar(startBar);
+      }
 
       armSongCapture({
         track_index: trackIdx,
@@ -775,13 +820,6 @@ export function useSongStudio(opts: UseSongStudioOptions) {
       });
 
       if (captureOpts.autoPlay !== false) {
-        setSongArrangement(arrangementRef.current);
-        if (!songModeRef.current) {
-          songModeRef.current = true;
-          setSongModeState(true);
-          setSongMode(true);
-        }
-        seekSongBar(startBar);
         setPlaying(true);
       }
 
@@ -792,7 +830,7 @@ export function useSongStudio(opts: UseSongStudioOptions) {
 
       return { bufferId, clipId };
     },
-    [armSongCapture, seekSongBar, setPlaying, setSongArrangement, setSongMode]
+    [armSongCapture, commitArrangement, seekSongBar, setPlaying, setSongArrangement, setSongMode]
   );
 
   const cancelLayerCapture = useCallback(() => {

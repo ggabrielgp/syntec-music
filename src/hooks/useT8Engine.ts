@@ -318,6 +318,8 @@ function telemetryUiEqual(a: TelemetrySnapshot, b: TelemetrySnapshot): boolean {
     a.bar_count === b.bar_count &&
     a.phrase_step === b.phrase_step &&
     Math.round(a.beat_phase * 12) === Math.round(b.beat_phase * 12) &&
+    meterUiEqual(a.peak_left, b.peak_left) &&
+    meterUiEqual(a.peak_right, b.peak_right) &&
     meterUiEqual(a.band_low, b.band_low) &&
     meterUiEqual(a.band_mid, b.band_mid) &&
     meterUiEqual(a.band_high, b.band_high) &&
@@ -569,6 +571,8 @@ export function useT8Engine() {
     isTauriRuntime() ? "Rust DSP Audio Ready" : "Web WASM DSP — Click PLAY or any pad to start audio"
   );
   const [sampleRate, setSampleRate] = useState<number>(48000);
+  const [audioDevices, setAudioDevices] = useState<string[]>([]);
+  const [activeAudioDevice, setActiveAudioDevice] = useState<string>("");
   const [stepLoopLen, setStepLoopLen] = useState<number>(0);
   const [loaded, setLoaded] = useState<boolean>(false);
 
@@ -727,12 +731,16 @@ export function useT8Engine() {
         invoke<PatternBank>("get_bank"),
         invoke<number>("get_sample_rate"),
         invoke<TelemetrySnapshot>("get_telemetry"),
+        invoke<string[]>("list_audio_output_devices").catch(() => [] as string[]),
+        invoke<string>("get_audio_output_device").catch(() => ""),
       ])
-        .then(([b, sr, t]) => {
+        .then(([b, sr, t, devices, activeDev]) => {
           if (!active) return;
           setBank(b);
           committedBankRef.current = structuredClone(b);
           setSampleRate(sr);
+          setAudioDevices(devices);
+          setActiveAudioDevice(activeDev);
           applyTelemetrySnapshot(t);
           setLoaded(true);
         })
@@ -1521,6 +1529,25 @@ export function useT8Engine() {
     return bytes;
   }, []);
 
+  const selectAudioDevice = useCallback(async (name: string) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const active = await invoke<string>("set_audio_output_device", { deviceName: name });
+      setActiveAudioDevice(active);
+      const [sr, devices] = await Promise.all([
+        invoke<number>("get_sample_rate").catch(() => sampleRateRef.current),
+        invoke<string[]>("list_audio_output_devices").catch(() => [] as string[]),
+      ]);
+      setSampleRate(sr);
+      if (devices.length > 0) {
+        setAudioDevices(devices);
+      }
+      setStatusMessage(`Audio output: ${active}`);
+    } catch (err) {
+      setStatusMessage(`Audio device switch failed: ${String(err)}`);
+    }
+  }, []);
+
   const activePattern = bank.patterns[bank.active_pattern] ?? bank.patterns[0];
 
   return {
@@ -1538,6 +1565,9 @@ export function useT8Engine() {
     loopSlotLabels,
     loopSlotWaveforms,
     sampleRate,
+    audioDevices,
+    activeAudioDevice,
+    selectAudioDevice,
     loaded,
     stepLoopLen,
     statusMessage,

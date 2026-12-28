@@ -226,6 +226,7 @@ pub struct AudioHost {
     telemetry: Arc<AtomicTelemetry>,
     captured_rx: Mutex<Receiver<(u32, SongAudioBuffer)>>,
     sample_rate: f32,
+    device_name: String,
     _stream: Option<cpal::Stream>,
 }
 
@@ -234,7 +235,30 @@ unsafe impl Send for AudioHost {}
 unsafe impl Sync for AudioHost {}
 
 impl AudioHost {
+    pub fn list_output_devices() -> Vec<String> {
+        let host = cpal::default_host();
+        let Ok(devices) = host.output_devices() else {
+            return Vec::new();
+        };
+        let mut names = Vec::new();
+        for dev in devices {
+            if let Ok(name) = dev.name() {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        names
+    }
+
     pub fn start(initial_bank: &PatternBank) -> Result<Self, String> {
+        Self::start_with_device(initial_bank, None)
+    }
+
+    pub fn start_with_device(
+        initial_bank: &PatternBank,
+        preferred_device: Option<&str>,
+    ) -> Result<Self, String> {
         let (mut producer, consumer) = RingBuffer::<EngineCommand>::new(1024);
         let (captured_tx, captured_rx) = mpsc::channel::<(u32, SongAudioBuffer)>();
         let telemetry = Arc::new(AtomicTelemetry::default());
@@ -242,7 +266,22 @@ impl AudioHost {
         // Pre-seed the audio engine with the loaded pattern bank via commands before stream starts
         // or directly inside the engine constructor.
         let host = cpal::default_host();
-        let Some(device) = host.default_output_device() else {
+        let device = if let Some(target_name) = preferred_device.filter(|s| !s.trim().is_empty()) {
+            let devices = host
+                .output_devices()
+                .map_err(|e| format!("Failed to enumerate audio output devices: {e}"))?;
+            let found = devices
+                .into_iter()
+                .find(|d| d.name().ok().as_deref() == Some(target_name));
+            match found {
+                Some(dev) => Some(dev),
+                None => return Err(format!("Audio output device not found: {target_name}")),
+            }
+        } else {
+            host.default_output_device()
+        };
+
+        let Some(device) = device else {
             // Headless / CI fallback: keep queue & telemetry active without a hardware stream
             let mut engine = SynthEngine::new(48_000.0);
             load_bank_into_engine(&mut engine, initial_bank);
@@ -252,9 +291,14 @@ impl AudioHost {
                 telemetry,
                 captured_rx: Mutex::new(captured_rx),
                 sample_rate: 48_000.0,
+                device_name: "Headless (No Audio Device)".to_string(),
                 _stream: None,
             });
         };
+
+        let device_name = device
+            .name()
+            .unwrap_or_else(|_| "Default Output".to_string());
 
         let supported_config = device
             .default_output_config()
@@ -318,8 +362,13 @@ impl AudioHost {
             telemetry,
             captured_rx: Mutex::new(captured_rx),
             sample_rate,
+            device_name,
             _stream: Some(stream),
         })
+    }
+
+    pub fn device_name(&self) -> &str {
+        &self.device_name
     }
 
     pub fn drain_captured_buffers(&self) -> Vec<(u32, SongAudioBuffer)> {
@@ -361,6 +410,11 @@ fn load_bank_into_engine(engine: &mut SynthEngine, bank: &PatternBank) {
     engine.apply_command(EngineCommand::SelectPattern {
         index: bank.active_pattern,
     });
+    if !bank.chain.is_empty() {
+        engine.apply_command(EngineCommand::SetPatternChain {
+            chain: bank.chain.clone(),
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
