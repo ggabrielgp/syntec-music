@@ -1506,6 +1506,7 @@ pub enum EngineCommand {
     SetSongMode { enabled: bool },
     SetSongArrangement { arrangement: Box<SongArrangement> },
     SeekSongBar { bar: u16 },
+    SeekSongPosition { bar_pos: f32 },
     LoadSongBuffer { buffer_id: u32, samples_l: Vec<f32>, samples_r: Vec<f32> },
     RemoveSongBuffer { buffer_id: u32 },
     ArmSongCapture {

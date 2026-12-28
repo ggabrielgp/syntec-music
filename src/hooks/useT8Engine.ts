@@ -1407,6 +1407,14 @@ export function useT8Engine() {
     [sendCommand]
   );
 
+  const seekSongPosition = useCallback(
+    (barPos: number) => {
+      const clampedPos = Math.max(0, finiteOr(barPos, 0));
+      sendCommand({ type: "seek_song_position", bar_pos: clampedPos });
+    },
+    [sendCommand]
+  );
+
   const loadSongBufferPcm = useCallback(
     (bufferId: number, samplesL: Float32Array | number[], samplesR: Float32Array | number[]) => {
       const id = Math.max(0, Math.floor(finiteOr(bufferId, 0)));
@@ -1456,34 +1464,47 @@ export function useT8Engine() {
 
   const requestSongBufferWaveform = useCallback(
     async (bufferId: number, bins = 64): Promise<number[]> => {
-      if (isTauriRuntime()) return [];
+      const id = Math.max(0, Math.floor(finiteOr(bufferId, 0)));
+      const safeBins = clamp(Math.floor(finiteOr(bins, 64)), 8, 256);
+      if (isTauriRuntime()) {
+        return invoke<number[]>("get_song_buffer_waveform", { bufferId: id, bins: safeBins });
+      }
       const bridge = webBridgeRef.current;
       if (!bridge) return [];
-      return bridge.requestSongBufferWaveform(bufferId, bins);
+      return bridge.requestSongBufferWaveform(id, safeBins);
     },
     []
   );
 
   const requestSongBufferPcm = useCallback(
     async (bufferId: number): Promise<{ samplesL: Float32Array; samplesR: Float32Array }> => {
-      if (isTauriRuntime() || !webBridgeRef.current) {
+      const id = Math.max(0, Math.floor(finiteOr(bufferId, 0)));
+      if (isTauriRuntime()) {
+        const [l, r] = await invoke<[number[], number[]]>("get_song_buffer_pcm", { bufferId: id });
+        return { samplesL: new Float32Array(l), samplesR: new Float32Array(r) };
+      }
+      if (!webBridgeRef.current) {
         return { samplesL: new Float32Array(0), samplesR: new Float32Array(0) };
       }
-      return webBridgeRef.current.requestSongBufferPcm(bufferId);
+      return webBridgeRef.current.requestSongBufferPcm(id);
     },
     []
   );
 
   const exportSongWav = useCallback(async (fileName?: string): Promise<Uint8Array> => {
+    let bytes: Uint8Array;
     if (isTauriRuntime()) {
-      throw new Error("Song WAV export via web bridge is unavailable in Tauri runtime");
+      setStatusMessage("Rendering full Song WAV in Rust DSP...");
+      const rawBytes = await invoke<number[]>("export_song_wav");
+      bytes = new Uint8Array(rawBytes);
+    } else {
+      const bridge = webBridgeRef.current;
+      if (!bridge) {
+        throw new Error("Web audio bridge is not ready");
+      }
+      setStatusMessage("Rendering full Song WAV in Rust WebAssembly...");
+      bytes = await bridge.exportSongWav(bankRef.current);
     }
-    const bridge = webBridgeRef.current;
-    if (!bridge) {
-      throw new Error("Web audio bridge is not ready");
-    }
-    setStatusMessage("Rendering full Song WAV in Rust WebAssembly...");
-    const bytes = await bridge.exportSongWav(bankRef.current);
     if (fileName) {
       const wavBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
       const blob = new Blob([wavBuffer as ArrayBuffer], { type: "audio/wav" });
@@ -1557,6 +1578,7 @@ export function useT8Engine() {
     setSongMode,
     setSongArrangement,
     seekSongBar,
+    seekSongPosition,
     loadSongBufferPcm,
     removeSongBuffer,
     armSongCapture,

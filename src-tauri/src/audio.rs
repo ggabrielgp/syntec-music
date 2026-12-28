@@ -1,11 +1,14 @@
 use std::sync::{
     atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU8, AtomicUsize, Ordering},
+    mpsc::{self, Receiver, Sender},
     Arc, Mutex,
 };
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rtrb::{Consumer, Producer, RingBuffer};
-use syntec_dsp::{EngineCommand, PatternBank, SynthEngine, TelemetrySnapshot, NUM_LOOP_SLOTS};
+use syntec_dsp::{
+    EngineCommand, PatternBank, SongAudioBuffer, SynthEngine, TelemetrySnapshot, NUM_LOOP_SLOTS,
+};
 
 /// Lock-free atomic snapshot shared between the real-time audio callback (single writer)
 /// and UI/Tauri polling threads (readers).
@@ -221,6 +224,7 @@ impl AtomicTelemetry {
 pub struct AudioHost {
     producer: Mutex<Producer<EngineCommand>>,
     telemetry: Arc<AtomicTelemetry>,
+    captured_rx: Mutex<Receiver<(u32, SongAudioBuffer)>>,
     sample_rate: f32,
     _stream: Option<cpal::Stream>,
 }
@@ -232,6 +236,7 @@ unsafe impl Sync for AudioHost {}
 impl AudioHost {
     pub fn start(initial_bank: &PatternBank) -> Result<Self, String> {
         let (mut producer, consumer) = RingBuffer::<EngineCommand>::new(1024);
+        let (captured_tx, captured_rx) = mpsc::channel::<(u32, SongAudioBuffer)>();
         let telemetry = Arc::new(AtomicTelemetry::default());
 
         // Pre-seed the audio engine with the loaded pattern bank via commands before stream starts
@@ -245,6 +250,7 @@ impl AudioHost {
             return Ok(Self {
                 producer: Mutex::new(producer),
                 telemetry,
+                captured_rx: Mutex::new(captured_rx),
                 sample_rate: 48_000.0,
                 _stream: None,
             });
@@ -274,6 +280,7 @@ impl AudioHost {
                 engine,
                 consumer,
                 telemetry_cb,
+                captured_tx,
                 err_fn,
             ),
             cpal::SampleFormat::I16 => build_stream::<i16>(
@@ -283,6 +290,7 @@ impl AudioHost {
                 engine,
                 consumer,
                 telemetry_cb,
+                captured_tx,
                 err_fn,
             ),
             cpal::SampleFormat::U16 => build_stream::<u16>(
@@ -292,6 +300,7 @@ impl AudioHost {
                 engine,
                 consumer,
                 telemetry_cb,
+                captured_tx,
                 err_fn,
             ),
             other => {
@@ -307,9 +316,20 @@ impl AudioHost {
         Ok(Self {
             producer: Mutex::new(producer),
             telemetry,
+            captured_rx: Mutex::new(captured_rx),
             sample_rate,
             _stream: Some(stream),
         })
+    }
+
+    pub fn drain_captured_buffers(&self) -> Vec<(u32, SongAudioBuffer)> {
+        let mut out = Vec::new();
+        if let Ok(guard) = self.captured_rx.lock() {
+            while let Ok(item) = guard.try_recv() {
+                out.push(item);
+            }
+        }
+        out
     }
 
     pub fn push_command(&self, cmd: EngineCommand) -> Result<(), String> {
@@ -343,6 +363,7 @@ fn load_bank_into_engine(engine: &mut SynthEngine, bank: &PatternBank) {
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
@@ -350,11 +371,13 @@ fn build_stream<T>(
     mut engine: SynthEngine,
     mut consumer: Consumer<EngineCommand>,
     telemetry: Arc<AtomicTelemetry>,
+    captured_tx: Sender<(u32, SongAudioBuffer)>,
     err_fn: impl FnMut(cpal::StreamError) + Send + 'static,
 ) -> Result<cpal::Stream, String>
 where
     T: cpal::SizedSample + cpal::FromSample<f32>,
 {
+    let mut last_sent_capture: Option<(u32, u32)> = None;
     device
         .build_output_stream(
             config,
@@ -380,7 +403,21 @@ where
                     }
                 }
 
-                telemetry.store(engine.telemetry());
+                let snap = engine.telemetry();
+                if let (Some(buf_id), Some(clip_id)) = (
+                    snap.song_last_captured_buffer_id,
+                    snap.song_last_captured_clip_id,
+                ) {
+                    let key = (buf_id, clip_id);
+                    if last_sent_capture != Some(key) {
+                        last_sent_capture = Some(key);
+                        if let Some(buf) = engine.song_buffer(buf_id) {
+                            let _ = captured_tx.send((buf_id, buf.clone()));
+                        }
+                    }
+                }
+
+                telemetry.store(snap);
             },
             err_fn,
             None,

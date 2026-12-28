@@ -102,6 +102,8 @@ export function normalizeSongArrangement(raw: Partial<SongArrangement> | null | 
     loop_enabled: typeof raw.loop_enabled === "boolean" ? raw.loop_enabled : fallback.loop_enabled,
     loop_start_bar: loopStart,
     loop_end_bar: loopEnd,
+    t8_muted: Boolean(raw.t8_muted),
+    t8_solo: Boolean(raw.t8_solo),
     tracks,
     pattern_clips: Array.isArray(raw.pattern_clips) ? raw.pattern_clips : [],
     audio_clips: Array.isArray(raw.audio_clips) ? raw.audio_clips : [],

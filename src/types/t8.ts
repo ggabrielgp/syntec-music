@@ -417,6 +417,8 @@ export interface SongArrangement {
   loop_enabled: boolean;
   loop_start_bar: number;
   loop_end_bar: number;
+  t8_muted: boolean;
+  t8_solo: boolean;
   tracks: SongTrackParams[];
   pattern_clips: SongPatternClip[];
   audio_clips: SongAudioClip[];
@@ -453,6 +455,8 @@ export function createDefaultSongArrangement(name = "Untitled Track"): SongArran
     loop_enabled: true,
     loop_start_bar: 0,
     loop_end_bar: 16,
+    t8_muted: false,
+    t8_solo: false,
     tracks: createDefaultSongTracks(),
     pattern_clips: [],
     audio_clips: [],
@@ -575,6 +579,7 @@ export type EngineCommand =
   | { type: "set_song_mode"; enabled: boolean }
   | { type: "set_song_arrangement"; arrangement: SongArrangement }
   | { type: "seek_song_bar"; bar: number }
+  | { type: "seek_song_position"; bar_pos: number }
   | { type: "load_song_buffer"; buffer_id: number; samples_l: number[]; samples_r: number[] }
   | { type: "remove_song_buffer"; buffer_id: number }
   | {

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useMemo, useRef, useState, type ChangeEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
   Copy,
   Download,
@@ -81,7 +81,7 @@ export interface SongStudioPanelProps {
   bank: PatternBank;
   telemetry: TelemetrySnapshot;
   sampleRate: number;
-  onTogglePlay: () => void;
+  onSetPlaying: (playing: boolean) => void;
   onAcquireMicAudioContext?: () => AudioContext | null;
   onReleaseMicAudioContext?: () => void;
   onClose: () => void;
@@ -119,7 +119,7 @@ export function SongStudioPanel({
   bank,
   telemetry,
   sampleRate,
-  onTogglePlay,
+  onSetPlaying,
   onAcquireMicAudioContext,
   onReleaseMicAudioContext,
   onClose,
@@ -133,6 +133,8 @@ export function SongStudioPanel({
   const [showAllLayers, setShowAllLayers] = useState<boolean>(false);
 
   const audioFileInputRef = useRef<HTMLInputElement | null>(null);
+  const rulerRef = useRef<HTMLDivElement | null>(null);
+  const scrubbingPointerIdRef = useRef<number | null>(null);
   const micTargetRef = useRef<{ trackIndex: number; startBar: number; bars: number }>({
     trackIndex: 0,
     startBar: 0,
@@ -299,9 +301,60 @@ export function SongStudioPanel({
     }
   };
 
-  const handleBarRulerClick = (barIdx: number) => {
-    setSelectedBar(barIdx);
-    studio.seekBar(barIdx);
+  const scrubFromClientX = (clientX: number) => {
+    const el = rulerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const relX = clientX - rect.left;
+    const maxPos = Math.max(0, arrangement.total_bars - 0.25);
+    const barPos = clamp(Math.round((relX / BAR_WIDTH_PX) * 4) / 4, 0, maxPos);
+    setSelectedBar(Math.floor(barPos));
+    studio.seekPosition(barPos);
+  };
+
+  const handleRulerPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    e.preventDefault();
+    scrubbingPointerIdRef.current = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    scrubFromClientX(e.clientX);
+  };
+
+  const handleRulerPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (scrubbingPointerIdRef.current !== e.pointerId) return;
+    e.preventDefault();
+    scrubFromClientX(e.clientX);
+  };
+
+  const handleRulerPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (scrubbingPointerIdRef.current !== e.pointerId) return;
+    scrubbingPointerIdRef.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  const handleStudioPlayToggle = () => {
+    if (telemetry.playing) {
+      onSetPlaying(false);
+      return;
+    }
+    if (!studio.songMode) {
+      studio.toggleSongMode(true);
+    }
+    onSetPlaying(true);
+  };
+
+  const handleSeekStart = () => {
+    setSelectedBar(0);
+    studio.seekPosition(0);
+  };
+
+  const handleStepBar = (delta: number) => {
+    const currentBar = Math.floor(telemetry.song_playhead_bars);
+    const nextBar = clamp(currentBar + delta, 0, Math.max(0, arrangement.total_bars - 1));
+    setSelectedBar(nextBar);
+    studio.seekPosition(nextBar);
   };
 
   const handlePatternCellClick = (barIdx: number) => {
@@ -354,15 +407,44 @@ export function SongStudioPanel({
             </button>
           </div>
 
-          <button
-            type="button"
-            className={`ss-btn is-play ${telemetry.playing ? "is-playing" : ""}`}
-            onClick={onTogglePlay}
-            title="Play / Stop (Espacio)"
-          >
-            {telemetry.playing ? <Square size={11} /> : <Play size={11} />}
-            {telemetry.playing ? "STOP" : "PLAY"}
-          </button>
+          <div className="ss-nav-group" role="group" aria-label="Navegación de transporte">
+            <button
+              type="button"
+              className="ss-btn ss-nav-btn"
+              onClick={handleSeekStart}
+              title="Inicio (compás 1)"
+              aria-label="Ir al inicio (compás 1)"
+            >
+              |◄
+            </button>
+            <button
+              type="button"
+              className="ss-btn ss-nav-btn"
+              onClick={() => handleStepBar(-1)}
+              title="Retroceder 1 compás"
+              aria-label="Retroceder 1 compás"
+            >
+              ◄
+            </button>
+            <button
+              type="button"
+              className={`ss-btn is-play ${telemetry.playing ? "is-playing" : ""}`}
+              onClick={handleStudioPlayToggle}
+              title="Play / Stop (Espacio)"
+            >
+              {telemetry.playing ? <Square size={11} /> : <Play size={11} />}
+              {telemetry.playing ? "STOP" : "PLAY"}
+            </button>
+            <button
+              type="button"
+              className="ss-btn ss-nav-btn"
+              onClick={() => handleStepBar(1)}
+              title="Avanzar 1 compás"
+              aria-label="Avanzar 1 compás"
+            >
+              ►
+            </button>
+          </div>
 
           <div className="ss-led-readout" aria-live="off">
             <span>
@@ -621,7 +703,16 @@ export function SongStudioPanel({
               <span>PISTAS / COMPASES</span>
               <span>{arrangement.total_bars}B</span>
             </div>
-            <div className="ss-lane-canvas ss-ruler-canvas" style={{ width: totalWidthPx }}>
+            <div
+              ref={rulerRef}
+              className="ss-lane-canvas ss-ruler-canvas ss-ruler-track"
+              style={{ width: totalWidthPx }}
+              onPointerDown={handleRulerPointerDown}
+              onPointerMove={handleRulerPointerMove}
+              onPointerUp={handleRulerPointerUp}
+              onPointerCancel={handleRulerPointerUp}
+              title="Haz clic o arrastra para mover el playhead"
+            >
               {arrangement.loop_enabled && (
                 <div
                   className="ss-loop-overlay"
@@ -640,8 +731,6 @@ export function SongStudioPanel({
                     selectedBar === barIdx ? "is-selected" : ""
                   }`}
                   style={{ width: BAR_WIDTH_PX }}
-                  onClick={() => handleBarRulerClick(barIdx)}
-                  title={`Ir al compás ${barIdx + 1}`}
                 >
                   <span>{barIdx + 1}</span>
                 </div>
@@ -657,7 +746,27 @@ export function SongStudioPanel({
             <div className="ss-row-header">
               <div className="ss-lane-title-row">
                 <span className="ss-lane-badge is-pattern">T-8 PATTERNS</span>
-                <span className="ss-lane-sub">{patternCode(bank.active_pattern)} activo</span>
+                <div className="ss-t8-ms-group">
+                  <span className="ss-lane-sub">{patternCode(bank.active_pattern)}</span>
+                  <button
+                    type="button"
+                    className={`ss-mini-toggle is-mute ${arrangement.t8_muted ? "is-on" : ""}`}
+                    onClick={() => studio.setT8Muted(!arrangement.t8_muted)}
+                    title="Silenciar T-8 para escuchar solo las capas grabadas"
+                    aria-label="Silenciar T-8"
+                  >
+                    M
+                  </button>
+                  <button
+                    type="button"
+                    className={`ss-mini-toggle is-solo ${arrangement.t8_solo ? "is-on" : ""}`}
+                    onClick={() => studio.setT8Solo(!arrangement.t8_solo)}
+                    title="Solo T-8"
+                    aria-label="Solo T-8"
+                  >
+                    S
+                  </button>
+                </div>
               </div>
               <span className="ss-lane-sub">Clic en celda vacía para insertar patrón</span>
             </div>
@@ -679,7 +788,7 @@ export function SongStudioPanel({
                   <div
                     key={clip.id}
                     className={`ss-clip ss-pattern-clip ${isSel ? "is-selected" : ""} ${
-                      clip.muted ? "is-muted" : ""
+                      clip.muted || arrangement.t8_muted ? "is-muted" : ""
                     }`}
                     style={{
                       left: clip.start_bar * BAR_WIDTH_PX + 2,

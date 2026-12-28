@@ -156,6 +156,7 @@ export default function App() {
     setSongMode,
     setSongArrangement,
     seekSongBar,
+    seekSongPosition,
     loadSongBufferPcm,
     removeSongBuffer,
     armSongCapture,
@@ -177,6 +178,7 @@ export default function App() {
     setSongMode,
     setSongArrangement,
     seekSongBar,
+    seekSongPosition,
     loadSongBufferPcm,
     removeSongBuffer,
     armSongCapture,
@@ -2525,7 +2527,7 @@ export default function App() {
           bank={bank}
           telemetry={telemetry}
           sampleRate={sampleRate}
-          onTogglePlay={togglePlay}
+          onSetPlaying={(playing) => sendCommand({ type: "set_playing", playing })}
           onAcquireMicAudioContext={acquireMicAudioContext}
           onReleaseMicAudioContext={releaseMicAudioContext}
           onClose={() => setSongStudioOpen(false)}

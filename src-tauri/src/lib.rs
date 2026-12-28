@@ -1,19 +1,101 @@
 mod audio;
 mod storage;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use audio::AudioHost;
 use syntec_dsp::{
-    export_pattern_to_wav, EngineCommand, PatternBank, StepMotion, TelemetrySnapshot, MAX_STEPS,
+    export_pattern_to_wav, export_song_to_wav_bytes, ControlAllParams, EngineCommand,
+    MasterDjParams, PatternBank, PerformanceScene, ScaleLockParams, SongArrangement,
+    SongAudioBuffer, StepMotion, TelemetrySnapshot, MAX_STEPS,
 };
 use tauri::{Manager, State};
+
+#[derive(Default)]
+struct SongMirrorState {
+    arrangement: SongArrangement,
+    buffers: BTreeMap<u32, SongAudioBuffer>,
+    master_dj: MasterDjParams,
+    scene_a: PerformanceScene,
+    scene_b: PerformanceScene,
+    crossfader: f32,
+    control_all: ControlAllParams,
+    scale_lock: ScaleLockParams,
+}
 
 struct AppState {
     audio: AudioHost,
     bank: Mutex<PatternBank>,
+    song: Mutex<SongMirrorState>,
     bank_path: PathBuf,
+}
+
+fn sync_captured_buffers(state: &AppState) {
+    let drained = state.audio.drain_captured_buffers();
+    if drained.is_empty() {
+        return;
+    }
+    if let Ok(mut guard) = state.song.lock() {
+        for (id, buf) in drained {
+            guard.buffers.insert(id, buf);
+        }
+    }
+}
+
+fn mirror_command_to_song(song: &mut SongMirrorState, cmd: &EngineCommand) {
+    match cmd {
+        EngineCommand::SetSongArrangement { arrangement } => {
+            song.arrangement = (**arrangement).clone().normalized();
+        }
+        EngineCommand::LoadSongBuffer {
+            buffer_id,
+            samples_l,
+            samples_r,
+        } => {
+            let len = samples_l.len().min(samples_r.len());
+            if len == 0 {
+                song.buffers.remove(buffer_id);
+            } else {
+                song.buffers.insert(
+                    *buffer_id,
+                    SongAudioBuffer {
+                        samples_l: samples_l[..len].to_vec(),
+                        samples_r: samples_r[..len].to_vec(),
+                    },
+                );
+            }
+        }
+        EngineCommand::RemoveSongBuffer { buffer_id } => {
+            song.buffers.remove(buffer_id);
+        }
+        EngineCommand::SetMasterDjParams { params } => {
+            song.master_dj = *params;
+        }
+        EngineCommand::SetPunchInFx { fx } => {
+            song.master_dj.punch_in = *fx;
+        }
+        EngineCommand::ResetMasterDj => {
+            song.master_dj = MasterDjParams::default();
+        }
+        EngineCommand::SetSceneA { scene } => {
+            song.scene_a = scene.clamped();
+        }
+        EngineCommand::SetSceneB { scene } => {
+            song.scene_b = scene.clamped();
+        }
+        EngineCommand::SetCrossfader { position } => {
+            song.crossfader = position.clamp(0.0, 1.0);
+        }
+        EngineCommand::SetControlAll { params } => {
+            song.control_all = params.clamped();
+        }
+        EngineCommand::SetScaleLock { params } => {
+            song.scale_lock = params.clamped();
+        }
+        _ => {}
+    }
 }
 
 fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
@@ -161,6 +243,7 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         | EngineCommand::SetSongMode { .. }
         | EngineCommand::SetSongArrangement { .. }
         | EngineCommand::SeekSongBar { .. }
+        | EngineCommand::SeekSongPosition { .. }
         | EngineCommand::LoadSongBuffer { .. }
         | EngineCommand::RemoveSongBuffer { .. }
         | EngineCommand::ArmSongCapture { .. }
@@ -185,6 +268,11 @@ fn send_command(state: State<'_, AppState>, cmd: EngineCommand) -> Result<(), St
             .lock()
             .map_err(|_| "Pattern bank lock poisoned".to_string())?;
         mirror_command_to_bank(&mut guard, &cmd);
+    }
+    {
+        if let Ok(mut song_guard) = state.song.lock() {
+            mirror_command_to_song(&mut song_guard, &cmd);
+        }
     }
     state.audio.push_command(cmd)
 }
@@ -298,6 +386,94 @@ fn load_mix_in_wav(state: State<'_, AppState>, path: String) -> Result<String, S
     Ok(format!("Loaded MIX IN ({:.1}s loop)", dst_frames as f32 / dst_sr))
 }
 
+#[tauri::command]
+fn get_song_buffer_waveform(
+    state: State<'_, AppState>,
+    buffer_id: u32,
+    bins: usize,
+) -> Result<Vec<f32>, String> {
+    sync_captured_buffers(&state);
+    let guard = state
+        .song
+        .lock()
+        .map_err(|_| "Song state lock poisoned".to_string())?;
+    let Some(buf) = guard.buffers.get(&buffer_id) else {
+        return Ok(Vec::new());
+    };
+    let len = buf.samples_l.len().min(buf.samples_r.len());
+    let safe_bins = bins.clamp(8, 256);
+    if len == 0 {
+        return Ok(Vec::new());
+    }
+    let mut peaks = vec![0.0_f32; safe_bins];
+    let mut global_max = 0.0_f32;
+    for (i, peak) in peaks.iter_mut().enumerate() {
+        let start = (i * len) / safe_bins;
+        let end = (((i + 1) * len) / safe_bins).max(start + 1).min(len);
+        let mut local_max = 0.0_f32;
+        for idx in start..end {
+            let amp = buf.samples_l[idx].abs().max(buf.samples_r[idx].abs());
+            if amp > local_max {
+                local_max = amp;
+            }
+        }
+        *peak = local_max;
+        if local_max > global_max {
+            global_max = local_max;
+        }
+    }
+    if global_max > 1.0e-6 {
+        for p in &mut peaks {
+            *p = (*p / global_max).clamp(0.0, 1.0);
+        }
+    }
+    Ok(peaks)
+}
+
+#[tauri::command]
+fn get_song_buffer_pcm(
+    state: State<'_, AppState>,
+    buffer_id: u32,
+) -> Result<(Vec<f32>, Vec<f32>), String> {
+    sync_captured_buffers(&state);
+    let guard = state
+        .song
+        .lock()
+        .map_err(|_| "Song state lock poisoned".to_string())?;
+    let Some(buf) = guard.buffers.get(&buffer_id) else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    Ok((buf.samples_l.clone(), buf.samples_r.clone()))
+}
+
+#[tauri::command]
+fn export_song_wav(state: State<'_, AppState>) -> Result<Vec<u8>, String> {
+    sync_captured_buffers(&state);
+    let bank = state
+        .bank
+        .lock()
+        .map_err(|_| "Pattern bank lock poisoned".to_string())?
+        .clone();
+    let song = state
+        .song
+        .lock()
+        .map_err(|_| "Song state lock poisoned".to_string())?;
+    let sr = state.audio.sample_rate().round() as u32;
+    let (bytes, _) = export_song_to_wav_bytes(
+        &bank,
+        &song.arrangement,
+        &song.buffers,
+        song.master_dj,
+        song.scene_a,
+        song.scene_b,
+        song.crossfader,
+        song.control_all,
+        song.scale_lock,
+        sr,
+    )?;
+    Ok(bytes)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -314,6 +490,7 @@ pub fn run() {
             app.manage(AppState {
                 audio,
                 bank: Mutex::new(initial_bank),
+                song: Mutex::new(SongMirrorState::default()),
                 bank_path,
             });
             Ok(())
@@ -326,7 +503,10 @@ pub fn run() {
             reset_factory_bank,
             get_sample_rate,
             export_wav,
-            load_mix_in_wav
+            load_mix_in_wav,
+            get_song_buffer_waveform,
+            get_song_buffer_pcm,
+            export_song_wav
         ])
         .run(tauri::generate_context!())
         .expect("error while running syntec-music tauri application");

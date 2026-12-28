@@ -820,6 +820,12 @@ impl SynthEngine {
                     self.sequencer.reset();
                 }
             }
+            EngineCommand::SeekSongPosition { bar_pos } => {
+                self.song_studio.seek_position(bar_pos);
+                if self.playing {
+                    self.sequencer.reset();
+                }
+            }
             EngineCommand::LoadSongBuffer {
                 buffer_id,
                 samples_l,
@@ -3455,5 +3461,77 @@ mod tests {
         }
         assert_eq!(engine.telemetry().song_bar, 2);
         assert_eq!(engine.telemetry().song_beat, 1);
+    }
+
+    #[test]
+    fn song_t8_mute_and_layer_solo_silence_live_t8_and_seek_position_works() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+
+        // Load a steady layer on Track 0
+        engine.apply_command(EngineCommand::LoadSongBuffer {
+            buffer_id: 7,
+            samples_l: vec![0.30; 96_000],
+            samples_r: vec![0.30; 96_000],
+        });
+
+        let mut arr = SongArrangement::default();
+        arr.total_bars = 4;
+        arr.t8_muted = true; // No pattern clips placed; mute T-8 explicitly
+        arr.tracks[0].level = 1.0;
+        arr.tracks[0].sidechain = 0.0;
+        arr.audio_clips.push(SongAudioClip {
+            id: 70,
+            track_index: 0,
+            buffer_id: 7,
+            start_bar: 0,
+            length_bars: 4,
+            gain: 1.0,
+            muted: false,
+            loop_buffer: true,
+            label: "Solo Layer".to_string(),
+        });
+
+        engine.apply_command(EngineCommand::SetSongArrangement {
+            arrangement: Box::new(arr.clone()),
+        });
+        engine.apply_command(EngineCommand::SetSongMode { enabled: true });
+        engine.apply_command(EngineCommand::SeekSongPosition { bar_pos: 1.5 });
+        assert_eq!(engine.telemetry().song_bar, 1);
+        assert_eq!(engine.telemetry().song_beat, 2);
+
+        // Now mute Layer 0 as well -> with t8_muted=true, output must be completely silent
+        arr.tracks[0].muted = true;
+        engine.apply_command(EngineCommand::SetSongArrangement {
+            arrangement: Box::new(arr.clone()),
+        });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        let mut silent_peak = 0.0_f32;
+        for _ in 0..8_192 {
+            let (l, r) = engine.process_frame();
+            silent_peak = silent_peak.max(l.abs().max(r.abs()));
+        }
+        assert!(
+            silent_peak < 1e-4,
+            "t8_muted + muted layer must stay silent even with empty pattern_clips (peak={silent_peak})"
+        );
+
+        // Unmute T-8, unmute Layer 0 and SOLO Layer 0 -> T-8 must stay silenced while Layer 0 plays
+        arr.t8_muted = false;
+        arr.tracks[0].muted = false;
+        arr.tracks[0].solo = true;
+        engine.apply_command(EngineCommand::SetSongArrangement {
+            arrangement: Box::new(arr),
+        });
+        let mut layer_peak = 0.0_f32;
+        for _ in 0..4_096 {
+            let (l, r) = engine.process_frame();
+            layer_peak = layer_peak.max(l.abs().max(r.abs()));
+        }
+        assert!(
+            layer_peak > 0.2,
+            "Soloed audio layer must play cleanly (peak={layer_peak})"
+        );
     }
 }

@@ -54,6 +54,7 @@ export interface UseSongStudioOptions {
   setSongMode: (enabled: boolean) => void;
   setSongArrangement: (arrangement: SongArrangement) => void;
   seekSongBar: (bar: number) => void;
+  seekSongPosition: (barPos: number) => void;
   loadSongBufferPcm: (
     bufferId: number,
     samplesL: Float32Array | number[],
@@ -250,6 +251,7 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     setSongMode,
     setSongArrangement,
     seekSongBar,
+    seekSongPosition,
     loadSongBufferPcm,
     removeSongBuffer,
     armSongCapture,
@@ -1097,6 +1099,35 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     [seekSongBar]
   );
 
+  const seekPosition = useCallback(
+    (barPos: number) => {
+      const maxPos = Math.max(0, arrangementRef.current.total_bars - 0.25);
+      const clamped = clamp(finiteOr(barPos, 0), 0, maxPos);
+      seekSongPosition(clamped);
+    },
+    [seekSongPosition]
+  );
+
+  const setT8Muted = useCallback(
+    (muted: boolean) => {
+      commitArrangement((prev) => ({
+        ...prev,
+        t8_muted: Boolean(muted),
+      }));
+    },
+    [commitArrangement]
+  );
+
+  const setT8Solo = useCallback(
+    (solo: boolean) => {
+      commitArrangement((prev) => ({
+        ...prev,
+        t8_solo: Boolean(solo),
+      }));
+    },
+    [commitArrangement]
+  );
+
   const setSongName = useCallback(
     (name: string) => {
       commitArrangement((prev) => ({
@@ -1317,6 +1348,9 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     setTotalBars,
     setLoopRegion,
     seekBar,
+    seekPosition,
+    setT8Muted,
+    setT8Solo,
     setSongName,
     applyStarterTemplate,
     downloadSongWav,

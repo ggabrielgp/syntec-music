@@ -207,6 +207,12 @@ pub struct SongArrangement {
     pub audio_clips: Vec<SongAudioClip>,
     #[serde(default)]
     pub automation_events: Vec<SongAutomationEvent>,
+    /// When true, silences the live T-8 drums & 303 in Song mode so recorded audio layers can be auditioned alone.
+    #[serde(default)]
+    pub t8_muted: bool,
+    /// When true, solos the live T-8 in Song mode (silencing non-soloed audio layers).
+    #[serde(default)]
+    pub t8_solo: bool,
 }
 
 impl Default for SongArrangement {
@@ -223,6 +229,8 @@ impl Default for SongArrangement {
             pattern_clips: Vec::new(),
             audio_clips: Vec::new(),
             automation_events: Vec::new(),
+            t8_muted: false,
+            t8_solo: false,
         }
     }
 }
@@ -485,6 +493,16 @@ impl SongStudio {
 
     pub fn seek_bar(&mut self, bar: u16) {
         let clamped = bar.min(self.arrangement.total_bars.saturating_sub(1));
+        self.seek_position(clamped as f32);
+    }
+
+    pub fn seek_position(&mut self, bar_pos: f32) {
+        let max_pos = (self.arrangement.total_bars as f32 - 0.0625).max(0.0);
+        let clamped = if bar_pos.is_finite() {
+            bar_pos.clamp(0.0, max_pos)
+        } else {
+            0.0
+        };
         self.playhead_bars = clamped as f64;
         self.last_evaluated_beat = None;
         self.last_pattern_index = None;
@@ -685,6 +703,9 @@ impl SongStudio {
         let global_beat = (bar_idx as u32) * 4 + (beat_idx as u32);
 
         // 1. Evaluate Pattern Lane for current bar
+        let any_audio_solo = self.arrangement.tracks.iter().any(|t| t.solo);
+        let t8_silenced = self.arrangement.t8_muted || (any_audio_solo && !self.arrangement.t8_solo);
+
         if !self.arrangement.pattern_clips.is_empty() {
             dir.pattern_eval.lane_controls_pattern = true;
             if let Some(clip) = self.arrangement.pattern_clips.iter().find(|c| {
@@ -693,8 +714,8 @@ impl SongStudio {
                     && bar_idx < c.start_bar.saturating_add(c.length_bars)
             }) {
                 dir.pattern_eval.active_pattern = Some(clip.pattern_index);
-                dir.pattern_eval.drum_mute_mask = clip.drum_mute_mask;
-                dir.pattern_eval.bass_muted = clip.bass_muted;
+                dir.pattern_eval.drum_mute_mask = if t8_silenced { 0x3F } else { clip.drum_mute_mask };
+                dir.pattern_eval.bass_muted = t8_silenced || clip.bass_muted;
                 if self.last_pattern_index != Some(clip.pattern_index) {
                     dir.pattern_eval.pattern_changed = true;
                     self.last_pattern_index = Some(clip.pattern_index);
@@ -706,6 +727,10 @@ impl SongStudio {
                 dir.pattern_eval.bass_muted = true;
                 self.last_pattern_index = None;
             }
+        } else if t8_silenced {
+            // No pattern clips yet, but user muted T-8 or soloed an audio layer -> silence live T-8 cleanly
+            dir.pattern_eval.drum_mute_mask = 0x3F;
+            dir.pattern_eval.bass_muted = true;
         }
 
         // 2. Fire bar/beat-aligned Automation Events on beat entry
@@ -811,7 +836,7 @@ impl SongStudio {
         let samples_per_bar = (60.0 / safe_bpm) * 4.0 * sr as f64;
         let pos_bars = self.playhead_bars;
 
-        let any_solo = self.arrangement.tracks.iter().any(|t| t.solo);
+        let any_solo = self.arrangement.t8_solo || self.arrangement.tracks.iter().any(|t| t.solo);
         let mut track_l = [0.0_f32; MAX_SONG_AUDIO_TRACKS];
         let mut track_r = [0.0_f32; MAX_SONG_AUDIO_TRACKS];
         let mut track_active = [false; MAX_SONG_AUDIO_TRACKS];
