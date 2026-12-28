@@ -3427,6 +3427,26 @@ html.t8-compact-landscape .t8-backup-confirm p {
   z-index: 6;
 }
 
+.t8-desk-pill[data-tutorial-active="true"],
+.dj-scale-toggle[data-tutorial-active="true"],
+.dj-select[data-tutorial-active="true"],
+.ss-btn[data-tutorial-active="true"],
+.ss-mode-btn[data-tutorial-active="true"],
+.ss-rec-btn[data-tutorial-active="true"],
+.ss-edge-btn[data-tutorial-active="true"],
+.ss-preset-pill[data-tutorial-active="true"],
+.ss-chip[data-tutorial-active="true"],
+.ss-slider-cell[data-tutorial-active="true"],
+.ss-mini-slider[data-tutorial-active="true"],
+.ss-bar-cell[data-tutorial-active="true"],
+.t8-mini-slider[data-tutorial-active="true"],
+.t8-seg-switch button[data-tutorial-active="true"],
+.t8-shaper-pill[data-tutorial-active="true"],
+.t8-shaper-slider[data-tutorial-active="true"] {
+  position: relative;
+  box-shadow: 0 0 0 2px #38e8ff, 0 0 14px rgba(56, 232, 255, 0.55);
+}
+
 [data-tutorial-active="true"]::after {
   content: "";
   position: absolute;
@@ -3461,7 +3481,7 @@ html.t8-compact-landscape .t8-backup-confirm p {
 
 .t8-tutorial-arrow {
   position: fixed;
-  z-index: 40;
+  z-index: 80;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3515,7 +3535,8 @@ html.t8-compact-landscape .t8-backup-confirm p {
   white-space: nowrap;
 }
 
-.t8-tutorial-arrow-badge.is-up {
+.t8-tutorial-arrow-badge.is-up,
+.t8-tutorial-arrow-badge.is-action {
   background: rgba(6, 26, 32, 0.96);
   border: 1px solid #38e8ff;
   color: #6df3ff;

@@ -150,20 +150,45 @@ export type TutorialShaperId =
   | "bd_od"
   | "sd_od"
   | "sidechain"
+  | "bd_attack"
+  | "sd_snappy"
+  | "tom_color"
+  | "hc_color"
+  | "od_drive"
+  | "delay_feedback"
   | "delay_sync"
   | "shaper_character";
 
 export type TutorialUiTargetId =
   | "open_dj"
   | "scale_lock"
+  | "scale_lock_toggle"
+  | "scale_lock_root"
+  | "scale_lock_scale"
   | "open_studio"
   | "studio_song_mode"
-  | "studio_rec"
   | "studio_pattern_lane"
+  | "studio_rec"
+  | "studio_stop_save"
+  | "studio_layer1_flt"
   | "studio_make_unique"
+  | "studio_fx_kill_bass"
+  | "studio_fx_drop"
   | "studio_fx_bar"
   | "studio_edge_stretch"
   | "studio_export";
+
+export interface TutorialArrowBadgeSpec {
+  label: string;
+  direction: "up" | "down" | "action";
+}
+
+export interface TutorialUiFocusResolution {
+  ui: TutorialUiTargetId;
+  badge?: TutorialArrowBadgeSpec | null;
+  instruction?: string;
+  compactInstruction?: string;
+}
 
 export type TutorialStudioAction =
   | "setup_girlboss_arrangement"
@@ -230,6 +255,7 @@ export interface TutorialCheckContext {
   songMode?: boolean;
   songArrangement?: SongArrangement;
   songWavExported?: boolean;
+  songCaptureRecording?: boolean;
 }
 
 export interface TutorialStepApply {
@@ -258,12 +284,14 @@ export interface TutorialStep {
   confirmLabel: string;
   targets: TutorialTarget[];
   resolveUiTarget?: (ctx: TutorialCheckContext) => TutorialUiTargetId | null;
+  resolveUiFocus?: (ctx: TutorialCheckContext) => TutorialUiFocusResolution | null;
   requireTracks?: SelectedTrack[];
   drumHits?: DrumHitSpec[];
   bassHits?: BassHitSpec[];
   knobGoals?: KnobGoal[];
   knobHint?: { instruction: string; compactInstruction: string };
   shaperTargets?: TutorialShaperId[];
+  shaperGoals?: Partial<Record<TutorialShaperId, number>>;
   shaperHint?: { instruction: string; compactInstruction: string };
   openDrawerTab?: "shapers";
   holdSeconds?: number;

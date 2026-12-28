@@ -367,14 +367,26 @@ export function MasterDjStagePanel({
   isTutorialArrowTarget,
   onClose,
 }: MasterDjStagePanelProps) {
-  const [stageMode, setStageMode] = useState<StageViewMode>("party");
-  const scaleLockTargeted = Boolean(isTutorialTarget?.("scale_lock"));
+  const scaleLockBarTargeted = Boolean(isTutorialTarget?.("scale_lock"));
+  const scaleLockAnyTargeted =
+    scaleLockBarTargeted ||
+    Boolean(isTutorialTarget?.("scale_lock_toggle")) ||
+    Boolean(isTutorialTarget?.("scale_lock_root")) ||
+    Boolean(isTutorialTarget?.("scale_lock_scale"));
+  const [stageMode, setStageMode] = useState<StageViewMode>(() =>
+    scaleLockAnyTargeted ? "pro" : "party"
+  );
 
   useEffect(() => {
-    if (scaleLockTargeted && stageMode !== "pro") {
+    if (scaleLockAnyTargeted && stageMode !== "pro") {
       setStageMode("pro");
     }
-  }, [scaleLockTargeted, stageMode]);
+  }, [scaleLockAnyTargeted, stageMode]);
+
+  const tutUiProps = (ui: TutorialUiTargetId) => ({
+    ...(isTutorialTarget?.(ui) ? ({ "data-tutorial-active": "true" } as const) : {}),
+    ...(isTutorialArrowTarget?.(ui) ? ({ "data-tutorial-arrow": "true" } as const) : {}),
+  });
   const [selectedSlot, setSelectedSlot] = useState<number>(0);
   const [resampleTargetBars, setResampleTargetBars] = useState<1 | 2>(1);
   const [xyMode, setXyMode] = useState<XyPadMode>("filter_reso");
@@ -2249,19 +2261,17 @@ export function MasterDjStagePanel({
 
           {/* ROW 3: PHASE 3 HARMONIC SCALE LOCK */}
           <div
-            className={`dj-scale-bar ${scaleLockTargeted ? "is-tutorial-target" : ""}`}
+            className={`dj-scale-bar ${scaleLockAnyTargeted ? "is-tutorial-target" : ""}`}
             role="region"
             aria-label="Harmonic Scale Lock"
-            {...(scaleLockTargeted ? ({ "data-tutorial-active": "true" } as const) : {})}
-            {...(isTutorialArrowTarget?.("scale_lock")
-              ? ({ "data-tutorial-arrow": "true" } as const)
-              : {})}
+            {...tutUiProps("scale_lock")}
           >
             <div className="dj-scale-left">
               <button
                 type="button"
                 aria-pressed={scaleLock.enabled}
                 className={`dj-scale-toggle ${scaleLock.enabled ? "is-active" : ""}`}
+                {...tutUiProps("scale_lock_toggle")}
                 {...createMultiTouchTapProps(() =>
                   onUpdateScaleLock({ enabled: !scaleLock.enabled })
                 )}
@@ -2282,6 +2292,7 @@ export function MasterDjStagePanel({
                   aria-label="Scale lock root note"
                   className="dj-select"
                   value={scaleLock.root}
+                  {...tutUiProps("scale_lock_root")}
                   onChange={(e) =>
                     onUpdateScaleLock({ root: Number(e.target.value) })
                   }
@@ -2299,6 +2310,7 @@ export function MasterDjStagePanel({
                   aria-label="Scale lock scale"
                   className="dj-select"
                   value={scaleLock.scale}
+                  {...tutUiProps("scale_lock_scale")}
                   onChange={(e) =>
                     onUpdateScaleLock({
                       scale: e.target.value as MusicalScale,

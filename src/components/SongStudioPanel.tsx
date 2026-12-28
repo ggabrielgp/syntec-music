@@ -1025,9 +1025,10 @@ export function SongStudioPanel({
           {(isInternalRecording || micRecorder.isRecording) && (
             <button
               type="button"
-              className="ss-btn is-save-capture"
+              className={`ss-btn is-save-capture ${tutUiClass("studio_stop_save")}`}
               onClick={handleFinishCaptureEarly}
               title="Detener inmediatamente y guardar el audio grabado hasta ahora"
+              {...tutUiProps("studio_stop_save")}
             >
               ■ PARAR Y GUARDAR
             </button>
@@ -1073,16 +1074,27 @@ export function SongStudioPanel({
           {...tutUiProps("studio_fx_bar")}
         >
           <span className="ss-fx-preset-label">DROPS &amp; DJ FX (Compás {selectedBar + 1}):</span>
-          {DROP_PRESET_BUTTONS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={`ss-preset-pill ${p.isDrop ? "is-drop" : ""}`}
-              onClick={() => handleAddDropPreset(p.id)}
-            >
-              {p.label}
-            </button>
-          ))}
+          {DROP_PRESET_BUTTONS.map((p) => {
+            const presetUi: TutorialUiTargetId | null =
+              p.id === "kill_bass"
+                ? "studio_fx_kill_bass"
+                : p.id === "drop_impact"
+                  ? "studio_fx_drop"
+                  : null;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                className={`ss-preset-pill ${p.isDrop ? "is-drop" : ""} ${
+                  presetUi ? tutUiClass(presetUi) : ""
+                }`}
+                onClick={() => handleAddDropPreset(p.id)}
+                {...(presetUi ? tutUiProps(presetUi) : {})}
+              >
+                {p.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -1134,10 +1146,7 @@ export function SongStudioPanel({
           </div>
 
           {/* LANE 0 — T-8 PATTERNS */}
-          <div
-            className={`ss-row ${tutUiClass("studio_pattern_lane")}`}
-            {...tutUiProps("studio_pattern_lane")}
-          >
+          <div className="ss-row">
             <div className="ss-row-header">
               <div className="ss-lane-title-row">
                 <span className="ss-lane-badge is-pattern">T-8 PATTERNS</span>
@@ -1169,10 +1178,13 @@ export function SongStudioPanel({
               {Array.from({ length: arrangement.total_bars }, (_, barIdx) => (
                 <div
                   key={barIdx}
-                  className={`ss-bar-cell ${barIdx % 4 === 0 ? "is-phrase" : ""}`}
+                  className={`ss-bar-cell ${barIdx % 4 === 0 ? "is-phrase" : ""} ${
+                    barIdx === 0 ? tutUiClass("studio_pattern_lane") : ""
+                  }`}
                   style={{ width: BAR_WIDTH_PX }}
                   onClick={() => handlePatternCellClick(barIdx)}
                   title={`Añadir patrón ${patternCode(bank.active_pattern)} en compás ${barIdx + 1}`}
+                  {...(barIdx === 0 ? tutUiProps("studio_pattern_lane") : {})}
                 />
               ))}
 
@@ -1434,7 +1446,13 @@ export function SongStudioPanel({
                         }
                       />
                     </label>
-                    <label className="ss-slider-cell" title={`Filtro bipolar ${Math.round(track.filter * 100)}%`}>
+                    <label
+                      className={`ss-slider-cell ${
+                        trackIdx === 0 ? tutUiClass("studio_layer1_flt") : ""
+                      }`}
+                      title={`Filtro bipolar ${Math.round(track.filter * 100)}%`}
+                      {...(trackIdx === 0 ? tutUiProps("studio_layer1_flt") : {})}
+                    >
                       <span className="ss-slider-label">
                         <span>FLT</span>
                         <span>{Math.round(track.filter * 100)}</span>

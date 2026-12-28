@@ -52,6 +52,7 @@ interface UseTutorialArgs {
   songMode?: boolean;
   songArrangement?: SongArrangement;
   songWavExported?: boolean;
+  songCaptureRecording?: boolean;
   sendCommand: (cmd: EngineCommand) => void;
   replacePattern: (index: number, pattern: Pattern) => void;
   onSelectTrack: (track: SelectedTrack) => void;
@@ -86,6 +87,7 @@ export function useTutorial({
   songMode,
   songArrangement,
   songWavExported,
+  songCaptureRecording,
   sendCommand,
   replacePattern,
   onSelectTrack,
@@ -473,6 +475,7 @@ export function useTutorial({
       songMode,
       songArrangement,
       songWavExported,
+      songCaptureRecording,
     });
     if (done) beginHoldOrAdvance(step);
   }, [
@@ -484,6 +487,7 @@ export function useTutorial({
     scaleLock,
     selectedTrack,
     songArrangement,
+    songCaptureRecording,
     songMode,
     songStudioOpen,
     songWavExported,
@@ -551,6 +555,7 @@ export function useTutorial({
             songMode,
             songArrangement,
             songWavExported,
+            songCaptureRecording,
           })
         : null;
 

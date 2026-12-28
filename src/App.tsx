@@ -642,6 +642,7 @@ export default function App() {
     songMode: songStudio.songMode,
     songArrangement: songStudio.arrangement,
     songWavExported,
+    songCaptureRecording: telemetry.song_capture_recording,
     sendCommand,
     replacePattern,
     onSelectTrack: (track) => {
@@ -3979,7 +3980,7 @@ export default function App() {
       <TutorialArrow
         enabled={tutorial.active}
         badge={tutorial.focus?.arrowBadge}
-        token={`${tutorial.stepIndex}-${JSON.stringify(tutorial.focus?.arrow ?? null)}-${tutorial.focus?.arrowBadge?.direction ?? ""}-${tutorial.focus?.instruction ?? ""}-${selectedTrack}-${telemetry.playing}-${view3D}-${menuOpen}-${drawerTab}-${djStageOpen}-${songStudioOpen}-${songStudio.songMode}-${songStudio.arrangement.pattern_clips.length}-${songStudio.arrangement.audio_clips.length}-${songStudio.arrangement.automation_events.length}`}
+        token={`${tutorial.stepIndex}-${JSON.stringify(tutorial.focus?.arrow ?? null)}-${tutorial.focus?.arrowBadge?.direction ?? ""}-${tutorial.focus?.arrowBadge?.label ?? ""}-${tutorial.focus?.instruction ?? ""}-${selectedTrack}-${telemetry.playing}-${view3D}-${menuOpen}-${drawerTab}-${djStageOpen}-${scaleLock.enabled}-${scaleLock.root}-${scaleLock.scale}-${songStudioOpen}-${songStudio.songMode}-${telemetry.song_capture_recording}-${songStudio.arrangement.pattern_clips.length}-${songStudio.arrangement.audio_clips.length}-${songStudio.arrangement.automation_events.length}-${Math.round((songStudio.arrangement.tracks[0]?.filter ?? 0) * 100)}-${activePattern.kit.voices[trackIndex("BD")].model}-${activePattern.kit.voices[trackIndex("BD")].overdrive_on}-${Math.round(activePattern.kit.voices[trackIndex("BD")].attack * 100)}-${activePattern.kit.voices[trackIndex("HC")].hc_mode}-${activePattern.kit.voices[trackIndex("TOM")].tom_mode}-${activePattern.bass.waveform}-${activePattern.bass.overdrive_on}-${Math.round(activePattern.fx.sidechain_depth * 100)}-${Math.round(activePattern.fx.overdrive_drive * 100)}-${Math.round(activePattern.fx.delay_feedback * 100)}-${activePattern.fx.delay_sync}`}
       />
 
       <HowItWorksPanel controller={howItWorks} />

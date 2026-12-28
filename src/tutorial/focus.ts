@@ -3,15 +3,15 @@ import {
   DrumHitSpec,
   KnobGoal,
   readKnobValue,
+  TutorialArrowBadgeSpec,
+  TutorialCheckContext,
   TutorialKnobId,
+  TutorialShaperId,
   TutorialStep,
   TutorialTarget,
 } from "./lessons";
 
-export interface TutorialArrowBadge {
-  label: string;
-  direction: "up" | "down";
-}
+export type TutorialArrowBadge = TutorialArrowBadgeSpec;
 
 export interface TutorialFocus {
   targets: TutorialTarget[];
@@ -356,6 +356,280 @@ function knobCopy(step: TutorialStep): FocusCopy {
   return { instruction: step.instruction, compactInstruction: step.compactInstruction };
 }
 
+interface EvaluatedShaper {
+  shaper: TutorialShaperId;
+  done: boolean;
+  badge: TutorialArrowBadge;
+  instruction: string;
+  compactInstruction: string;
+  shortLabel: string;
+}
+
+function evaluateShaperTarget(
+  pattern: Pattern,
+  step: TutorialStep,
+  shaper: TutorialShaperId
+): EvaluatedShaper {
+  const bd = pattern.kit.voices[trackIndex("BD")];
+  const sd = pattern.kit.voices[trackIndex("SD")];
+  const tom = pattern.kit.voices[trackIndex("TOM")];
+  const hc = pattern.kit.voices[trackIndex("HC")];
+  const explicitGoal = step.shaperGoals?.[shaper];
+
+  const evalSlider = (
+    name: string,
+    currentVal: number,
+    targetVal: number,
+    scaleMax: number,
+    toleranceUnits: number
+  ): EvaluatedShaper => {
+    const cur = Math.round(Math.max(0, Math.min(1, currentVal)) * scaleMax);
+    const tgt = Math.round(Math.max(0, Math.min(1, targetVal)) * scaleMax);
+    const diff = tgt - cur;
+    const done = Math.abs(diff) <= toleranceUnits;
+    const dir: "up" | "down" = diff >= 0 ? "up" : "down";
+    const arrow = dir === "up" ? "▲ Sube" : "▼ Baja";
+    return {
+      shaper,
+      done,
+      badge: {
+        label: done ? `${name} ${cur}` : `${arrow} ${name} ${cur} → ${tgt}`,
+        direction: dir,
+      },
+      instruction:
+        dir === "up"
+          ? `Sube ${name} de ${cur} hacia ${tgt} en Sound Shapers.`
+          : `Baja ${name} de ${cur} hacia ${tgt} en Sound Shapers.`,
+      compactInstruction: `${arrow} ${name} ${cur} → ${tgt}`,
+      shortLabel: `${name} ${tgt}`,
+    };
+  };
+
+  switch (shaper) {
+    case "bd_model_909":
+      return {
+        shaper,
+        done: bd.model === "tr909",
+        badge: { label: "Pulsa TR-909", direction: "action" },
+        instruction: "En Sound Shapers, pulsa BD: TR-909 para seleccionar el motor 909.",
+        compactInstruction: "Pulsa BD: TR-909",
+        shortLabel: "TR-909",
+      };
+    case "bd_model_808":
+      return {
+        shaper,
+        done: bd.model === "tr808",
+        badge: { label: "Pulsa TR-808", direction: "action" },
+        instruction: "En Sound Shapers, pulsa BD: TR-808 para seleccionar el motor 808.",
+        compactInstruction: "Pulsa BD: TR-808",
+        shortLabel: "TR-808",
+      };
+    case "bd_model_606":
+      return {
+        shaper,
+        done: bd.model === "tr606",
+        badge: { label: "Pulsa TR-606", direction: "action" },
+        instruction: "En Sound Shapers, pulsa BD: TR-606 para seleccionar el motor 606.",
+        compactInstruction: "Pulsa BD: TR-606",
+        shortLabel: "TR-606",
+      };
+    case "hc_clap":
+      return {
+        shaper,
+        done: hc.hc_mode === "hand_clap",
+        badge: { label: "Pulsa CLAP", direction: "action" },
+        instruction: "En Sound Shapers, pulsa CLAP para el modo de HC.",
+        compactInstruction: "Pulsa CLAP",
+        shortLabel: "CLAP",
+      };
+    case "hc_noise_tom":
+      return {
+        shaper,
+        done: hc.hc_mode === "noise_tom",
+        badge: { label: "Pulsa NOISE TOM", direction: "action" },
+        instruction: "En Sound Shapers, pulsa NOISE TOM para cambiar el carácter de HC.",
+        compactInstruction: "Pulsa NOISE TOM",
+        shortLabel: "NOISE TOM",
+      };
+    case "hc_high_tom":
+      return {
+        shaper,
+        done: hc.hc_mode === "high_tom",
+        badge: { label: "Pulsa HIGH TOM", direction: "action" },
+        instruction: "En Sound Shapers, pulsa HIGH TOM para el modo de HC.",
+        compactInstruction: "Pulsa HIGH TOM",
+        shortLabel: "HIGH TOM",
+      };
+    case "tom_low":
+      return {
+        shaper,
+        done: tom.tom_mode === "tom1",
+        badge: { label: "Pulsa tON1 (LOW)", direction: "action" },
+        instruction: "En Sound Shapers, pulsa tON1 (LOW) para el modo de TOM.",
+        compactInstruction: "Pulsa tON1 (LOW)",
+        shortLabel: "tON1",
+      };
+    case "tom_mid":
+      return {
+        shaper,
+        done: tom.tom_mode === "tom2",
+        badge: { label: "Pulsa tON2 (MID)", direction: "action" },
+        instruction: "En Sound Shapers, pulsa tON2 (MID) para el modo de TOM.",
+        compactInstruction: "Pulsa tON2 (MID)",
+        shortLabel: "tON2",
+      };
+    case "bass_wave_saw":
+      return {
+        shaper,
+        done: pattern.bass.waveform === "saw",
+        badge: { label: "Pulsa 303 SAW", direction: "action" },
+        instruction: "En Sound Shapers, pulsa 303 SAW para seleccionar onda diente de sierra.",
+        compactInstruction: "Pulsa 303 SAW",
+        shortLabel: "303 SAW",
+      };
+    case "bass_wave_square":
+      return {
+        shaper,
+        done: pattern.bass.waveform === "square",
+        badge: { label: "Pulsa 303 SQR", direction: "action" },
+        instruction: "En Sound Shapers, pulsa 303 SQR para seleccionar onda cuadrada.",
+        compactInstruction: "Pulsa 303 SQR",
+        shortLabel: "303 SQR",
+      };
+    case "bd_od":
+      return {
+        shaper,
+        done: Boolean(bd.overdrive_on),
+        badge: { label: "Activa BD Od.On", direction: "action" },
+        instruction: "En Sound Shapers, pulsa BD Od.On para activar el Overdrive del bombo.",
+        compactInstruction: "Activa BD Od.On",
+        shortLabel: "BD Od.On",
+      };
+    case "sd_od":
+      return {
+        shaper,
+        done: Boolean(sd.overdrive_on),
+        badge: { label: "Activa SD Od.On", direction: "action" },
+        instruction: "En Sound Shapers, pulsa SD Od.On para activar el Overdrive de caja.",
+        compactInstruction: "Activa SD Od.On",
+        shortLabel: "SD Od.On",
+      };
+    case "bass_od":
+      return {
+        shaper,
+        done: Boolean(pattern.bass.overdrive_on),
+        badge: { label: "Activa BASS Od.On", direction: "action" },
+        instruction: "En Sound Shapers, pulsa BASS Od.On para saturar el bajo 303.",
+        compactInstruction: "Activa BASS Od.On",
+        shortLabel: "BASS Od.On",
+      };
+    case "delay_sync":
+      return {
+        shaper,
+        done: Boolean(pattern.fx.delay_sync),
+        badge: { label: "Activa d.Syn", direction: "action" },
+        instruction: "En Sound Shapers, pulsa d.Syn para sincronizar el Delay al tempo.",
+        compactInstruction: "Activa d.Syn",
+        shortLabel: "d.Syn",
+      };
+    case "sidechain":
+      return evalSlider(
+        "SC",
+        pattern.fx.sidechain_depth,
+        explicitGoal ?? step.apply.fx?.sidechain_depth ?? 0.5,
+        100,
+        5
+      );
+    case "bd_attack":
+    case "shaper_character":
+      return evalSlider(
+        "BD AtK",
+        bd.attack,
+        explicitGoal ?? step.apply.drums?.BD?.attack ?? 0.72,
+        255,
+        12
+      );
+    case "sd_snappy":
+      return evalSlider(
+        "SD SnPy",
+        sd.snappy,
+        explicitGoal ?? step.apply.drums?.SD?.snappy ?? 0.7,
+        255,
+        12
+      );
+    case "tom_color":
+      return evalSlider(
+        "TOM CoLr",
+        tom.color,
+        explicitGoal ?? step.apply.drums?.TOM?.color ?? 0.65,
+        100,
+        5
+      );
+    case "hc_color":
+      return evalSlider(
+        "HC CoLr",
+        hc.color,
+        explicitGoal ?? step.apply.drums?.HC?.color ?? 0.65,
+        100,
+        5
+      );
+    case "od_drive":
+      return evalSlider(
+        "Od.dr",
+        pattern.fx.overdrive_drive,
+        explicitGoal ?? step.apply.fx?.overdrive_drive ?? 0.55,
+        127,
+        6
+      );
+    case "delay_feedback":
+      return evalSlider(
+        "DLY FB",
+        pattern.fx.delay_feedback,
+        explicitGoal ?? step.apply.fx?.delay_feedback ?? 0.45,
+        100,
+        5
+      );
+  }
+}
+
+function buildShaperGuidance(
+  pattern: Pattern,
+  step: TutorialStep
+): TutorialFocus {
+  const shapers = step.shaperTargets ?? [];
+  const evaluated = shapers.map((shaper) => evaluateShaperTarget(pattern, step, shaper));
+  const pending = evaluated.filter((item) => !item.done);
+  const doneCount = evaluated.length - pending.length;
+  const active = pending[0] ?? evaluated[0];
+  const rest = pending.slice(1);
+
+  if (!active) {
+    return {
+      targets: [],
+      arrow: null,
+      instruction: step.shaperHint?.instruction ?? step.instruction,
+      compactInstruction: step.shaperHint?.compactInstruction ?? step.compactInstruction,
+    };
+  }
+
+  const target: TutorialTarget = { kind: "shaper", shaper: active.shaper };
+  const progressTag = evaluated.length > 1 ? ` [${Math.min(doneCount + 1, evaluated.length)}/${evaluated.length}]` : "";
+  const restSummary =
+    rest.length > 0
+      ? ` · Luego: ${rest.map((item) => item.shortLabel).join(", ")}`
+      : "";
+  const restCompact =
+    rest.length > 0 ? ` · +${rest.map((item) => item.shortLabel).join(", ")}` : "";
+
+  return {
+    targets: [target],
+    arrow: target,
+    arrowBadge: active.badge,
+    instruction: `${active.instruction}${progressTag}${restSummary}`,
+    compactInstruction: `${active.compactInstruction}${restCompact}`,
+  };
+}
+
 export function resolveTutorialFocus(
   step: TutorialStep,
   ctx: {
@@ -368,21 +642,39 @@ export function resolveTutorialFocus(
     songMode?: boolean;
     songArrangement?: SongArrangement;
     songWavExported?: boolean;
+    songCaptureRecording?: boolean;
   }
 ): TutorialFocus {
+  const checkCtx: TutorialCheckContext = {
+    pattern: ctx.pattern,
+    playing: ctx.playing,
+    selectedTrack: ctx.selectedTrack,
+    knobBaseline: {},
+    djStageOpen: ctx.djStageOpen,
+    scaleLock: ctx.scaleLock,
+    songStudioOpen: ctx.songStudioOpen,
+    songMode: ctx.songMode,
+    songArrangement: ctx.songArrangement,
+    songWavExported: ctx.songWavExported,
+    songCaptureRecording: ctx.songCaptureRecording,
+  };
+
+  if (step.resolveUiFocus) {
+    const resolved = step.resolveUiFocus(checkCtx);
+    if (resolved) {
+      const target: TutorialTarget = { kind: "ui", ui: resolved.ui };
+      return {
+        targets: [target],
+        arrow: target,
+        arrowBadge: resolved.badge ?? null,
+        instruction: resolved.instruction ?? step.instruction,
+        compactInstruction: resolved.compactInstruction ?? step.compactInstruction,
+      };
+    }
+  }
+
   if (step.resolveUiTarget) {
-    const resolvedUi = step.resolveUiTarget({
-      pattern: ctx.pattern,
-      playing: ctx.playing,
-      selectedTrack: ctx.selectedTrack,
-      knobBaseline: {},
-      djStageOpen: ctx.djStageOpen,
-      scaleLock: ctx.scaleLock,
-      songStudioOpen: ctx.songStudioOpen,
-      songMode: ctx.songMode,
-      songArrangement: ctx.songArrangement,
-      songWavExported: ctx.songWavExported,
-    });
+    const resolvedUi = step.resolveUiTarget(checkCtx);
     if (resolvedUi) {
       const target: TutorialTarget = { kind: "ui", ui: resolvedUi };
       return {
@@ -483,16 +775,7 @@ export function resolveTutorialFocus(
   }
 
   if (step.shaperTargets && step.shaperTargets.length > 0) {
-    const targets: TutorialTarget[] = step.shaperTargets.map((shaper) => ({
-      kind: "shaper" as const,
-      shaper,
-    }));
-    return {
-      targets,
-      arrow: targets[0] ?? null,
-      instruction: step.shaperHint?.instruction ?? step.instruction,
-      compactInstruction: step.shaperHint?.compactInstruction ?? step.compactInstruction,
-    };
+    return buildShaperGuidance(ctx.pattern, step);
   }
 
   return {

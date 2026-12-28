@@ -123,9 +123,24 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
     "all" | "style" | "classic" | "modern"
   >("all");
   const shaperAttr = (id: TutorialShaperId, allowArrow = true) => ({
-    ...(isShaperTarget?.(id) ? ({ "data-tutorial-target": "active" } as const) : {}),
+    ...(isShaperTarget?.(id) ? ({ "data-tutorial-active": "true" } as const) : {}),
     ...(allowArrow && isShaperArrowTarget?.(id) ? ({ "data-tutorial-arrow": "true" } as const) : {}),
   });
+  const shaperMultiAttr = (
+    primary: TutorialShaperId,
+    fallback?: TutorialShaperId,
+    fallbackArrow = false
+  ) => {
+    const active = Boolean(isShaperTarget?.(primary) || (fallback && isShaperTarget?.(fallback)));
+    const arrow = Boolean(
+      isShaperArrowTarget?.(primary) ||
+        (fallbackArrow && fallback && isShaperArrowTarget?.(fallback))
+    );
+    return {
+      ...(active ? ({ "data-tutorial-active": "true" } as const) : {}),
+      ...(arrow ? ({ "data-tutorial-arrow": "true" } as const) : {}),
+    };
+  };
   const isBass = selectedTrack === "BASS";
   const activeDrumTrack: DrumTrack = isBass ? "BD" : selectedTrack;
   const activeDrumParams = pattern.kit.voices[trackIndex(activeDrumTrack)];
@@ -899,7 +914,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
           <div className="t8-drawer-row">
             <div className="t8-drawer-section">
               <span className="t8-drawer-tag">BD / SD / TOM / HC SHAPERS</span>
-              <label className="t8-mini-slider" {...shaperAttr("shaper_character", true)}>
+              <label className="t8-mini-slider" {...shaperMultiAttr("bd_attack", "shaper_character", true)}>
                 BD AtK {Math.round(bdParams.attack * 255)}
                 <input
                   type="range"
@@ -909,7 +924,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   onChange={(e) => updateDrumVoice("BD", { attack: Number(e.target.value) / 255 })}
                 />
               </label>
-              <label className="t8-mini-slider" {...shaperAttr("shaper_character", false)}>
+              <label className="t8-mini-slider" {...shaperMultiAttr("sd_snappy", "shaper_character", false)}>
                 SD SnPy {Math.round(sdParams.snappy * 255)}
                 <input
                   type="range"
@@ -919,7 +934,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   onChange={(e) => updateDrumVoice("SD", { snappy: Number(e.target.value) / 255 })}
                 />
               </label>
-              <label className="t8-mini-slider" {...shaperAttr("shaper_character", false)}>
+              <label className="t8-mini-slider" {...shaperMultiAttr("tom_color", "shaper_character", false)}>
                 TOM CoLr {Math.round(tomParams.color * 100)}
                 <input
                   type="range"
@@ -929,7 +944,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   onChange={(e) => updateDrumVoice("TOM", { color: Number(e.target.value) / 100 })}
                 />
               </label>
-              <label className="t8-mini-slider" {...shaperAttr("shaper_character", false)}>
+              <label className="t8-mini-slider" {...shaperMultiAttr("hc_color", "shaper_character", false)}>
                 HC CoLr {Math.round(hcParams.color * 100)}
                 <input
                   type="range"
@@ -1112,7 +1127,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   onChange={(e) => updateFx({ sidechain_time_ratio: Number(e.target.value) / 10 })}
                 />
               </label>
-              <label className="t8-mini-slider">
+              <label className="t8-mini-slider" {...shaperAttr("delay_feedback")}>
                 DLY FB {Math.round(pattern.fx.delay_feedback * 100)}
                 <input
                   type="range"
@@ -1128,7 +1143,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
           <div className="t8-drawer-row">
             <div className="t8-drawer-section">
               <span className="t8-drawer-tag">OVERDRIVE Od.On / Od.dr / Od.Lv</span>
-              <label className="t8-mini-slider">
+              <label className="t8-mini-slider" {...shaperAttr("od_drive")}>
                 Od.dr {Math.round(pattern.fx.overdrive_drive * 127)}
                 <input
                   type="range"

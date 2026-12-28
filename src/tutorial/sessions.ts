@@ -488,9 +488,46 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
       confirmLabel: "✓ Escala bloqueada en A# Minor (B♭m · 3A)",
       targets: [
         { kind: "ui", ui: "open_dj" },
-        { kind: "ui", ui: "scale_lock" },
+        { kind: "ui", ui: "scale_lock_toggle" },
+        { kind: "ui", ui: "scale_lock_root" },
+        { kind: "ui", ui: "scale_lock_scale" },
       ],
-      resolveUiTarget: (ctx) => (ctx.djStageOpen ? "scale_lock" : "open_dj"),
+      resolveUiFocus: (ctx) => {
+        if (!ctx.djStageOpen) {
+          return {
+            ui: "open_dj",
+            badge: { label: "Pulsa LIVE DJ", direction: "action" },
+            instruction:
+              "Pulsa LIVE DJ en la barra superior para abrir el escenario DJ (sin usar Sampler).",
+            compactInstruction: "Pulsa LIVE DJ arriba",
+          };
+        }
+        if (!ctx.scaleLock?.enabled) {
+          return {
+            ui: "scale_lock_toggle",
+            badge: { label: "Activa SCALE LOCK", direction: "action" },
+            instruction:
+              "Pulsa SCALE LOCK en la barra armónica para bloquear la tonalidad.",
+            compactInstruction: "Activa SCALE LOCK",
+          };
+        }
+        if (ctx.scaleLock.root !== 10) {
+          return {
+            ui: "scale_lock_root",
+            badge: { label: "Elige A#", direction: "action" },
+            instruction:
+              "En ROOT selecciona A# (B♭) para fijar la tónica de GIRLBOSS.",
+            compactInstruction: "ROOT → Elige A#",
+          };
+        }
+        return {
+          ui: "scale_lock_scale",
+          badge: { label: "Elige Minor", direction: "action" },
+          instruction:
+            "En SCALE selecciona Minor para completar A# Minor (Camelot 3A).",
+          compactInstruction: "SCALE → Elige Minor",
+        };
+      },
       apply: {
         openDjStage: true,
         scaleLock: { enabled: true, root: 10, scale: "minor" },
@@ -560,6 +597,9 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
         "bass_od",
         "sidechain",
       ],
+      shaperGoals: {
+        sidechain: 0.85,
+      },
       shaperHint: {
         instruction:
           "En Sound Shapers: BD TR-909 + Od.On, HC NOISE TOM, BASS SAW + Od.On y Sidechain ~85%.",
@@ -620,12 +660,33 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
         { kind: "ui", ui: "studio_song_mode" },
         { kind: "ui", ui: "studio_pattern_lane" },
       ],
-      resolveUiTarget: (ctx) =>
-        !ctx.songStudioOpen
-          ? "open_studio"
-          : !ctx.songMode
-            ? "studio_song_mode"
-            : "studio_pattern_lane",
+      resolveUiFocus: (ctx) => {
+        if (!ctx.songStudioOpen) {
+          return {
+            ui: "open_studio",
+            badge: { label: "Pulsa STUDIO", direction: "action" },
+            instruction:
+              "Pulsa STUDIO en la barra superior para abrir el Playlist multi-capa.",
+            compactInstruction: "Pulsa STUDIO arriba",
+          };
+        }
+        if (!ctx.songMode) {
+          return {
+            ui: "studio_song_mode",
+            badge: { label: "Activa SONG", direction: "action" },
+            instruction:
+              "Pulsa SONG para activar la reproducción del arreglo en Playlist.",
+            compactInstruction: "Activa SONG",
+          };
+        }
+        return {
+          ui: "studio_pattern_lane",
+          badge: { label: "Clic compás 1", direction: "action" },
+          instruction:
+            "Haz clic en el compás 1 de T-8 PATTERNS para insertar los 4 bloques de 4B de GIRLBOSS.",
+          compactInstruction: "Clic en compás 1 (T-8 PATTERNS)",
+        };
+      },
       apply: {
         openSongStudio: true,
         enableSongMode: true,
@@ -641,18 +702,65 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
     // 8. Grabar Capa 1 (Layer 1 — Rumble Sub-Kick)
     {
       instruction:
-        "Graba la Capa 1 (Layer 1 · Rumble Sub-Kick) con Solo Drums (1B/2B o LIBRE + ■ PARAR Y GUARDAR) y filtra con FLT hacia LP + SC alto.",
-      compactInstruction: "STUDIO: ● REC CAPA en Layer 1 (Solo Drums + LP/SC)",
+        "Graba la Capa 1 (Layer 1 · Rumble Sub-Kick) con Solo Drums (1B/2B o LIBRE + ■ PARAR Y GUARDAR) y filtra con FLT hacia -55%.",
+      compactInstruction: "STUDIO: ● REC CAPA en Layer 1 (Solo Drums + ▼ FLT -55%)",
       confirmLabel: "✓ Capa 1 (Rumble Sub-Kick) grabada",
-      targets: [{ kind: "ui", ui: "studio_rec" }],
-      resolveUiTarget: (ctx) => (!ctx.songStudioOpen ? "open_studio" : "studio_rec"),
+      targets: [
+        { kind: "ui", ui: "studio_rec" },
+        { kind: "ui", ui: "studio_stop_save" },
+        { kind: "ui", ui: "studio_layer1_flt" },
+      ],
+      resolveUiFocus: (ctx) => {
+        if (!ctx.songStudioOpen) {
+          return {
+            ui: "open_studio",
+            badge: { label: "Pulsa STUDIO", direction: "action" },
+            instruction: "Pulsa STUDIO para volver al Playlist y grabar Layer 1.",
+            compactInstruction: "Pulsa STUDIO",
+          };
+        }
+        if (ctx.songCaptureRecording) {
+          return {
+            ui: "studio_stop_save",
+            badge: { label: "■ PARAR Y GUARDAR", direction: "action" },
+            instruction: "Pulsa ■ PARAR Y GUARDAR cuando quieras cerrar y guardar Layer 1.",
+            compactInstruction: "Pulsa ■ PARAR Y GUARDAR",
+          };
+        }
+        const hasLayer1Clip = Boolean(
+          ctx.songArrangement?.audio_clips.some((clip) => clip.track_index === 0)
+        );
+        if (!hasLayer1Clip) {
+          return {
+            ui: "studio_rec",
+            badge: { label: "Graba Solo Drums", direction: "action" },
+            instruction:
+              "Elige Solo Drums y pulsa ● REC CAPA para grabar Layer 1 (Rumble Sub-Kick).",
+            compactInstruction: "Solo Drums → ● REC CAPA",
+          };
+        }
+        const flt = ctx.songArrangement?.tracks[0]?.filter ?? 0;
+        if (flt > -0.25) {
+          return {
+            ui: "studio_layer1_flt",
+            badge: { label: "▼ Baja FLT a -55%", direction: "down" },
+            instruction:
+              `Baja el slider FLT de Layer 1 hacia -55% (actual ${Math.round(flt * 100)}%) para esculpir el Rumble subgrave.`,
+            compactInstruction: `Layer 1: ▼ Baja FLT a -55% (${Math.round(flt * 100)}%)`,
+          };
+        }
+        return null;
+      },
       apply: {
         openSongStudio: true,
         enableSongMode: true,
         studioAction: "record_rumble_layer",
       },
       isComplete: (ctx) =>
-        Boolean(ctx.songArrangement?.audio_clips.some((clip) => clip.track_index === 0)),
+        Boolean(
+          ctx.songArrangement?.audio_clips.some((clip) => clip.track_index === 0) &&
+            (ctx.songArrangement?.tracks[0]?.filter ?? 0) <= -0.25
+        ),
     },
     // 9. Grabar Capa 2 (Layer 2 — Acid Lead / Impacto corto)
     {
@@ -660,8 +768,35 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
         "Graba la Capa 2 (Layer 2 · Acid Lead / Impacto corto) con Solo 303 (1/2B, 1B o LIBRE + ■ PARAR Y GUARDAR).",
       compactInstruction: "STUDIO: ● REC CAPA en Layer 2 (Solo 303)",
       confirmLabel: "✓ Capa 2 (Acid Lead 303) grabada",
-      targets: [{ kind: "ui", ui: "studio_rec" }],
-      resolveUiTarget: (ctx) => (!ctx.songStudioOpen ? "open_studio" : "studio_rec"),
+      targets: [
+        { kind: "ui", ui: "studio_rec" },
+        { kind: "ui", ui: "studio_stop_save" },
+      ],
+      resolveUiFocus: (ctx) => {
+        if (!ctx.songStudioOpen) {
+          return {
+            ui: "open_studio",
+            badge: { label: "Pulsa STUDIO", direction: "action" },
+            instruction: "Pulsa STUDIO para grabar Layer 2 (Acid Lead 303).",
+            compactInstruction: "Pulsa STUDIO",
+          };
+        }
+        if (ctx.songCaptureRecording) {
+          return {
+            ui: "studio_stop_save",
+            badge: { label: "■ PARAR Y GUARDAR", direction: "action" },
+            instruction: "Pulsa ■ PARAR Y GUARDAR para finalizar la toma de Layer 2.",
+            compactInstruction: "Pulsa ■ PARAR Y GUARDAR",
+          };
+        }
+        return {
+          ui: "studio_rec",
+          badge: { label: "Graba Solo 303", direction: "action" },
+          instruction:
+            "Elige Solo 303 en Capa 2 y pulsa ● REC CAPA para grabar el Acid Lead.",
+          compactInstruction: "Solo 303 → ● REC CAPA (Layer 2)",
+        };
+      },
       apply: {
         openSongStudio: true,
         enableSongMode: true,
@@ -677,7 +812,23 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
       compactInstruction: "Bloque 13–16 → ★ Make Unique (clímax post-drop)",
       confirmLabel: "✓ Variación única Post-Drop creada",
       targets: [{ kind: "ui", ui: "studio_make_unique" }],
-      resolveUiTarget: (ctx) => (!ctx.songStudioOpen ? "open_studio" : "studio_make_unique"),
+      resolveUiFocus: (ctx) => {
+        if (!ctx.songStudioOpen) {
+          return {
+            ui: "open_studio",
+            badge: { label: "Pulsa STUDIO", direction: "action" },
+            instruction: "Pulsa STUDIO para crear la variación Post-Drop.",
+            compactInstruction: "Pulsa STUDIO",
+          };
+        }
+        return {
+          ui: "studio_make_unique",
+          badge: { label: "Pulsa ★ Make Unique", direction: "action" },
+          instruction:
+            "Pulsa ★ Make Unique en el inspector del bloque Drop 1B (13–16) para clonar una variación única.",
+          compactInstruction: "Pulsa ★ Make Unique",
+        };
+      },
       apply: {
         openSongStudio: true,
         enableSongMode: true,
@@ -693,20 +844,50 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
     {
       instruction:
         "Añade en DROPS & DJ FX: Filter ↑ (compás 5, 4B), Kill Bass acotado (compás 7, 2B), Tape Stop (8.75, 0.25B) y ⚡ DROP (compás 9), y prueba ↔ ESTIRAR (BPM) / Warp en Layer 2.",
-      compactInstruction: "FX: Filter↑ + Kill Bass (7–8) + Tape Stop + ⚡DROP + Warp",
+      compactInstruction: "FX: Kill Bass (7–8) + ⚡DROP (9) + ↔ ESTIRAR (BPM)",
       confirmLabel: "✓ Regiones FX acotadas + Warp en Layer 2",
       targets: [
-        { kind: "ui", ui: "studio_fx_bar" },
+        { kind: "ui", ui: "studio_fx_kill_bass" },
+        { kind: "ui", ui: "studio_fx_drop" },
         { kind: "ui", ui: "studio_edge_stretch" },
       ],
-      resolveUiTarget: (ctx) => {
-        if (!ctx.songStudioOpen) return "open_studio";
+      resolveUiFocus: (ctx) => {
+        if (!ctx.songStudioOpen) {
+          return {
+            ui: "open_studio",
+            badge: { label: "Pulsa STUDIO", direction: "action" },
+            instruction: "Pulsa STUDIO para añadir las regiones FX y el ⚡ DROP.",
+            compactInstruction: "Pulsa STUDIO",
+          };
+        }
         const evts = ctx.songArrangement?.automation_events ?? [];
-        const hasFx =
-          evts.some((e) => e.action.kind === "set_master_filter") &&
-          evts.some((e) => e.action.kind === "set_isolator") &&
-          evts.some((e) => e.action.kind === "trigger_drop_snapback");
-        return hasFx ? "studio_edge_stretch" : "studio_fx_bar";
+        const hasKill = evts.some((e) => e.action.kind === "set_isolator");
+        const hasDrop = evts.some((e) => e.action.kind === "trigger_drop_snapback");
+        if (!hasKill) {
+          return {
+            ui: "studio_fx_kill_bass",
+            badge: { label: "Pulsa Kill Bass", direction: "action" },
+            instruction:
+              "Pulsa Kill Bass en DROPS & DJ FX para insertar un corte de graves acotado antes del drop.",
+            compactInstruction: "Pulsa Kill Bass (DROPS & DJ FX)",
+          };
+        }
+        if (!hasDrop) {
+          return {
+            ui: "studio_fx_drop",
+            badge: { label: "Pulsa ⚡ DROP", direction: "action" },
+            instruction:
+              "Ahora pulsa ⚡ DROP en DROPS & DJ FX para disparar el impacto de vuelta al beat.",
+            compactInstruction: "Pulsa ⚡ DROP (DROPS & DJ FX)",
+          };
+        }
+        return {
+          ui: "studio_edge_stretch",
+          badge: { label: "Pulsa ↔ ESTIRAR (BPM)", direction: "action" },
+          instruction:
+            "Activa ↔ ESTIRAR (BPM) y arrastra el borde derecho de Layer 2 para estirar el audio.",
+          compactInstruction: "Activa ↔ ESTIRAR (BPM) en Layer 2",
+        };
       },
       apply: {
         openSongStudio: true,
@@ -736,7 +917,23 @@ function buildGirlbossSteps(difficulty: TutorialDifficulty): TutorialStep[] {
       holdCompactInstruction: "Escuchando el ⚡ DROP de GIRLBOSS...",
       holdNextCue: "¡Track GIRLBOSS completado!",
       targets: [{ kind: "ui", ui: "studio_export" }],
-      resolveUiTarget: (ctx) => (!ctx.songStudioOpen ? "open_studio" : "studio_export"),
+      resolveUiFocus: (ctx) => {
+        if (!ctx.songStudioOpen) {
+          return {
+            ui: "open_studio",
+            badge: { label: "Pulsa STUDIO", direction: "action" },
+            instruction: "Pulsa STUDIO para exportar tu track GIRLBOSS en WAV.",
+            compactInstruction: "Pulsa STUDIO",
+          };
+        }
+        return {
+          ui: "studio_export",
+          badge: { label: "Exporta Track WAV", direction: "action" },
+          instruction:
+            "Pulsa Exportar Track WAV para renderizar tu GIRLBOSS completo.",
+          compactInstruction: "Pulsa Exportar Track WAV",
+        };
+      },
       apply: {
         openSongStudio: true,
         enableSongMode: true,

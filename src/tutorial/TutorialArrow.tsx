@@ -20,6 +20,9 @@ export const TutorialArrow: React.FC<{
       return;
     }
 
+    let scrolledThisToken = false;
+    let rafId: number | null = null;
+
     const update = () => {
       const el = document.querySelector<HTMLElement>("[data-tutorial-arrow='true']");
       if (!el) {
@@ -27,6 +30,17 @@ export const TutorialArrow: React.FC<{
         return;
       }
       const rect = el.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) {
+        setPos(null);
+        return;
+      }
+      if (
+        !scrolledThisToken &&
+        (rect.top < 16 || rect.bottom > window.innerHeight - 16)
+      ) {
+        scrolledThisToken = true;
+        el.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
+      }
       const topThreshold = badge ? 58 : 52;
       const place: ArrowPos["place"] = rect.top > topThreshold ? "above" : "below";
       setPos({
@@ -36,13 +50,31 @@ export const TutorialArrow: React.FC<{
       });
     };
 
+    const scheduleUpdate = () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        update();
+      });
+    };
+
     update();
+    const observer = new MutationObserver(scheduleUpdate);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-tutorial-arrow"],
+    });
+
     const onRigEnd = () => update();
     window.addEventListener("resize", update);
     window.addEventListener("scroll", update, true);
     document.querySelector(".t8-rig")?.addEventListener("transitionend", onRigEnd);
     const settle = window.setTimeout(update, 460);
     return () => {
+      observer.disconnect();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.clearTimeout(settle);
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
