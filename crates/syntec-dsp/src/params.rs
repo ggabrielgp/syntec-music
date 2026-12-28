@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::song_studio::{SongArrangement, SongCaptureSource};
+
 pub const NUM_DRUM_TRACKS: usize = 6;
 pub const MAX_STEPS: usize = 32;
 pub const NUM_PATTERNS: usize = 64;
@@ -1501,6 +1503,21 @@ pub enum EngineCommand {
     ReleaseSlotPitchNote { slot: usize },
     ArmSlotResample { slot: usize, bars: u8 },
     CancelSlotResample,
+    SetSongMode { enabled: bool },
+    SetSongArrangement { arrangement: Box<SongArrangement> },
+    SeekSongBar { bar: u16 },
+    LoadSongBuffer { buffer_id: u32, samples_l: Vec<f32>, samples_r: Vec<f32> },
+    RemoveSongBuffer { buffer_id: u32 },
+    ArmSongCapture {
+        track_index: usize,
+        start_bar: u16,
+        bars: u8,
+        source: SongCaptureSource,
+        buffer_id: u32,
+        clip_id: u32,
+        label: String,
+    },
+    CancelSongCapture,
 }
 
 fn default_phrase_step() -> u8 {
@@ -1585,6 +1602,33 @@ pub struct TelemetrySnapshot {
     /// Normalized capture progress (0.0..=1.0) for the internal resampler.
     #[serde(default)]
     pub resample_progress: f32,
+    /// True while Song Studio arrangement mode is active.
+    #[serde(default)]
+    pub song_mode: bool,
+    /// Current 0-indexed bar in the Song Studio timeline.
+    #[serde(default)]
+    pub song_bar: u16,
+    /// Current quarter-note beat (0..=3) inside `song_bar`.
+    #[serde(default)]
+    pub song_beat: u8,
+    /// Continuous fractional Song playhead in bars.
+    #[serde(default)]
+    pub song_playhead_bars: f32,
+    /// True while Song multi-layer capture is armed waiting for bar wrap.
+    #[serde(default)]
+    pub song_capture_armed: bool,
+    /// True while Song multi-layer capture is actively recording PCM.
+    #[serde(default)]
+    pub song_capture_recording: bool,
+    /// Normalized capture progress (0.0..=1.0) for Song multi-layer recording.
+    #[serde(default)]
+    pub song_capture_progress: f32,
+    /// Buffer ID of the most recently completed internal Song capture, if any.
+    #[serde(default)]
+    pub song_last_captured_buffer_id: Option<u32>,
+    /// Clip ID of the most recently completed internal Song capture, if any.
+    #[serde(default)]
+    pub song_last_captured_clip_id: Option<u32>,
 }
 
 impl Default for TelemetrySnapshot {
@@ -1623,6 +1667,15 @@ impl Default for TelemetrySnapshot {
             resample_slot: None,
             resample_recording: false,
             resample_progress: 0.0,
+            song_mode: false,
+            song_bar: 0,
+            song_beat: 0,
+            song_playhead_bars: 0.0,
+            song_capture_armed: false,
+            song_capture_recording: false,
+            song_capture_progress: 0.0,
+            song_last_captured_buffer_id: None,
+            song_last_captured_clip_id: None,
         }
     }
 }

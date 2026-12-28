@@ -157,7 +157,14 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         | EngineCommand::TriggerSlotPitchNote { .. }
         | EngineCommand::ReleaseSlotPitchNote { .. }
         | EngineCommand::ArmSlotResample { .. }
-        | EngineCommand::CancelSlotResample => {}
+        | EngineCommand::CancelSlotResample
+        | EngineCommand::SetSongMode { .. }
+        | EngineCommand::SetSongArrangement { .. }
+        | EngineCommand::SeekSongBar { .. }
+        | EngineCommand::LoadSongBuffer { .. }
+        | EngineCommand::RemoveSongBuffer { .. }
+        | EngineCommand::ArmSongCapture { .. }
+        | EngineCommand::CancelSongCapture => {}
     }
 }
 

@@ -9,11 +9,15 @@ pub mod params;
 pub mod performance;
 pub mod scale_lock;
 pub mod sequencer;
+pub mod song_studio;
 
 pub use bass303::{Bass303, BassOutput};
 pub use dj_fx::MasterDjStage;
 pub use drums::{DrumBusOutput, DrumKit};
-pub use export::{export_pattern_to_wav, export_pattern_to_wav_bytes};
+pub use export::{
+    export_pattern_to_wav, export_pattern_to_wav_bytes, export_song_to_wav,
+    export_song_to_wav_bytes,
+};
 pub use fx::{FxBus, FxInput, FxOutput};
 pub use loop_deck::LoopDeck;
 pub use looper::TransitionLooper;
@@ -21,6 +25,7 @@ pub use params::*;
 pub use performance::PerformanceProcessor;
 pub use scale_lock::{chord_notes_for_scale, quantize_midi_note, scale_intervals};
 pub use sequencer::{Sequencer, SequencerEvents};
+pub use song_studio::*;
 
 #[derive(Debug, Clone, Copy)]
 struct MotionSlew {
@@ -213,6 +218,8 @@ pub struct SynthEngine {
     resample_recording: bool,
     resample_write: usize,
     resample_target_len: usize,
+    // Engine-level Song Studio state (multi-layer audio tracks, pattern lane, drops/FX automation)
+    song_studio: SongStudio,
     // Telemetry
     peak_l: f32,
     peak_r: f32,
@@ -269,6 +276,7 @@ impl SynthEngine {
             resample_recording: false,
             resample_write: 0,
             resample_target_len: 0,
+            song_studio: SongStudio::new(),
             peak_l: 0.0,
             peak_r: 0.0,
             sidechain_gain: 1.0,
@@ -320,6 +328,34 @@ impl SynthEngine {
 
     pub fn slot_waveform_peaks(&self, slot: usize, bins: usize) -> Vec<f32> {
         self.loop_deck.slot_waveform_peaks(slot, bins)
+    }
+
+    pub fn song_studio(&self) -> &SongStudio {
+        &self.song_studio
+    }
+
+    pub fn song_buffer_waveform_peaks(&self, buffer_id: u32, bins: usize) -> Vec<f32> {
+        self.song_studio.buffer_waveform_peaks(buffer_id, bins)
+    }
+
+    pub fn song_buffer(&self, buffer_id: u32) -> Option<&SongAudioBuffer> {
+        self.song_studio.buffer(buffer_id)
+    }
+
+    pub fn export_song_wav_bytes(&self) -> Result<(Vec<u8>, usize), String> {
+        let sr = self.sample_rate.round() as u32;
+        export_song_to_wav_bytes(
+            &self.bank,
+            self.song_studio.arrangement(),
+            &self.song_studio.clone_buffers(),
+            self.master_dj,
+            self.scene_a,
+            self.scene_b,
+            self.crossfader,
+            self.control_all,
+            self.scale_lock,
+            sr,
+        )
     }
 
     fn execute_drop_snapback(&mut self, release_fx: ReleaseFx) {
@@ -401,11 +437,15 @@ impl SynthEngine {
                     self.bass.note_off();
                     self.active_motion = StepMotion::default();
                     self.motion_slew.reset();
+                    self.song_studio.reset_playhead_for_start();
                     if let Some(base) = self.base_pattern_before_fill.take() {
                         self.bank.active_pattern = base;
                     }
                     self.fill_active = false;
                     self.mix_in_pos = 0;
+                    self.sync_playheads_to_active();
+                } else if self.song_studio.enabled() {
+                    self.song_studio.reset_playhead_for_start();
                     self.sync_playheads_to_active();
                 } else if !self.bank.chain.is_empty() {
                     self.chain_pos = 0;
@@ -765,10 +805,144 @@ impl SynthEngine {
                 self.resample_write = 0;
                 self.resample_target_len = 0;
             }
+            EngineCommand::SetSongMode { enabled } => {
+                self.song_studio.set_enabled(enabled);
+                if enabled {
+                    self.fill_active = false;
+                }
+            }
+            EngineCommand::SetSongArrangement { arrangement } => {
+                self.song_studio.set_arrangement(*arrangement);
+            }
+            EngineCommand::SeekSongBar { bar } => {
+                self.song_studio.seek_bar(bar);
+                if self.playing {
+                    self.sequencer.reset();
+                }
+            }
+            EngineCommand::LoadSongBuffer {
+                buffer_id,
+                samples_l,
+                samples_r,
+            } => {
+                self.song_studio.load_buffer(buffer_id, samples_l, samples_r);
+            }
+            EngineCommand::RemoveSongBuffer { buffer_id } => {
+                self.song_studio.remove_buffer(buffer_id);
+            }
+            EngineCommand::ArmSongCapture {
+                track_index,
+                start_bar,
+                bars,
+                source,
+                buffer_id,
+                clip_id,
+                label,
+            } => {
+                let bpm = self.rhythm_pattern().bpm;
+                self.song_studio.arm_capture(
+                    track_index,
+                    start_bar,
+                    bars,
+                    source,
+                    buffer_id,
+                    clip_id,
+                    label,
+                    bpm,
+                    self.sample_rate,
+                    self.playing,
+                );
+            }
+            EngineCommand::CancelSongCapture => {
+                self.song_studio.cancel_capture();
+            }
         }
     }
 
     pub fn process_frame(&mut self) -> (f32, f32) {
+        let mut song_drum_mute_mask: u8 = 0;
+        let mut song_bass_muted = false;
+        let mut song_lane_controls_pattern = false;
+
+        if self.playing && self.song_studio.enabled() {
+            let song_bpm = self.rhythm_pattern().bpm;
+            let dir = self.song_studio.advance_frame(
+                song_bpm,
+                self.sample_rate,
+                self.master_dj.filter,
+                self.crossfader,
+            );
+            song_lane_controls_pattern = dir.pattern_eval.lane_controls_pattern;
+            song_drum_mute_mask = dir.pattern_eval.drum_mute_mask;
+            song_bass_muted = dir.pattern_eval.bass_muted;
+
+            if let Some(pat_idx) = dir.pattern_eval.active_pattern {
+                let clamped_idx = pat_idx.min(self.bank.patterns.len() - 1);
+                if dir.pattern_eval.pattern_changed || self.rhythm_play_idx != clamped_idx {
+                    self.bank.active_pattern = clamped_idx;
+                    self.active_motion = StepMotion::default();
+                    self.sync_playheads_to_active();
+                }
+            }
+
+            for action in dir
+                .automation_actions
+                .iter()
+                .take(dir.automation_count)
+                .flatten()
+            {
+                match *action {
+                    SongAutomationAction::SetMasterFilter { value, .. } => {
+                        self.master_dj.filter = value.clamp(-1.0, 1.0);
+                    }
+                    SongAutomationAction::SetCrossfader { value, .. } => {
+                        self.crossfader = value.clamp(0.0, 1.0);
+                    }
+                    SongAutomationAction::SetIsolator {
+                        low,
+                        mid,
+                        high,
+                        low_kill,
+                        mid_kill,
+                        high_kill,
+                    } => {
+                        self.master_dj.iso_low = low.clamp(0.0, 2.0);
+                        self.master_dj.iso_mid = mid.clamp(0.0, 2.0);
+                        self.master_dj.iso_high = high.clamp(0.0, 2.0);
+                        self.master_dj.kill_low = low_kill;
+                        self.master_dj.kill_mid = mid_kill;
+                        self.master_dj.kill_high = high_kill;
+                    }
+                    SongAutomationAction::SetPunchInFx { fx } => {
+                        self.master_dj.punch_in = fx;
+                    }
+                    SongAutomationAction::TriggerReleaseFx { fx } => {
+                        let bpm = self.rhythm_pattern().bpm;
+                        self.fx_bus.trigger_release_fx(fx, bpm);
+                    }
+                    SongAutomationAction::TriggerDropSnapback { release_fx } => {
+                        self.execute_drop_snapback(release_fx);
+                    }
+                    SongAutomationAction::ResetMasterDj => {
+                        let bpm = self.rhythm_pattern().bpm;
+                        self.master_dj = MasterDjParams::default();
+                        self.fx_bus.trigger_release_fx(ReleaseFx::Off, bpm);
+                    }
+                }
+            }
+
+            if let Some(f) = dir.master_filter_override {
+                self.master_dj.filter = f.clamp(-1.0, 1.0);
+            }
+            if let Some(xf) = dir.crossfader_override {
+                self.crossfader = xf.clamp(0.0, 1.0);
+            }
+            if dir.song_ended {
+                self.playing = false;
+                self.bass.note_off();
+            }
+        }
+
         if self.playing {
             let events = {
                 let r_idx = self.rhythm_play_idx.min(self.bank.patterns.len() - 1);
@@ -787,23 +961,30 @@ impl SynthEngine {
             let r_idx = self.rhythm_play_idx.min(self.bank.patterns.len() - 1);
             let kit_ref = &self.bank.patterns[r_idx].kit;
             for track in DrumTrack::ALL {
-                if let Some((vel, acc)) = events.drum_triggers[track.index()] {
-                    self.drums.trigger(track, vel, acc, kit_ref);
+                let muted_by_song = (song_drum_mute_mask & (1 << track.index())) != 0;
+                if !muted_by_song {
+                    if let Some((vel, acc)) = events.drum_triggers[track.index()] {
+                        self.drums.trigger(track, vel, acc, kit_ref);
+                    }
                 }
             }
-            if events.bass_tie {
-                self.bass.tie();
-            }
-            if let Some((note, accent, slide)) = events.bass_note_on {
-                let locked = quantize_midi_note(note, &self.scale_lock);
-                self.bass.note_on(locked, accent, slide);
-            }
-            if events.bass_note_off {
+            if song_bass_muted {
                 self.bass.note_off();
+            } else {
+                if events.bass_tie {
+                    self.bass.tie();
+                }
+                if let Some((note, accent, slide)) = events.bass_note_on {
+                    let locked = quantize_midi_note(note, &self.scale_lock);
+                    self.bass.note_on(locked, accent, slide);
+                }
+                if events.bass_note_off {
+                    self.bass.note_off();
+                }
             }
 
             // Handle Fill-In completion -> return to base pattern, or Pattern Chain advancement
-            if events.cycle_wrapped {
+            if events.cycle_wrapped && !song_lane_controls_pattern {
                 if self.fill_active {
                     if let Some(base) = self.base_pattern_before_fill.take() {
                         self.bank.active_pattern = base;
@@ -827,6 +1008,7 @@ impl SynthEngine {
                 }
             }
             if events.bass_wrapped
+                && !song_lane_controls_pattern
                 && self.queued_pattern.is_some()
                 && self.rhythm_pattern().pattern_sync == PatternSync::Off
             {
@@ -834,6 +1016,7 @@ impl SynthEngine {
             }
             if events.bar_wrapped {
                 self.loop_deck.on_bar_wrapped();
+                self.song_studio.on_bar_wrapped();
                 if self.resample_armed {
                     self.resample_armed = false;
                     self.resample_recording = true;
@@ -899,9 +1082,22 @@ impl SynthEngine {
             (0.0, 0.0)
         };
 
-        let (loop_deck_l, loop_deck_r, loop_fx_l, loop_fx_r) = self
+        let (mut loop_deck_l, mut loop_deck_r, mut loop_fx_l, mut loop_fx_r) = self
             .loop_deck
             .process_frame_with_sends(self.fx_bus.sc_env(), self.sample_rate);
+        if self.playing && self.song_studio.enabled() {
+            let song_mix =
+                self.song_studio
+                    .process_audio_tracks(bpm, self.sample_rate, self.fx_bus.sc_env());
+            if song_mix.left != 0.0 || song_mix.right != 0.0 {
+                loop_deck_l += song_mix.left;
+                loop_deck_r += song_mix.right;
+            }
+            if song_mix.fx_send_l != 0.0 || song_mix.fx_send_r != 0.0 {
+                loop_fx_l += song_mix.fx_send_l;
+                loop_fx_r += song_mix.fx_send_r;
+            }
+        }
         let (delay_send_l, delay_send_r, reverb_send_l, reverb_send_r) =
             if loop_fx_l != 0.0 || loop_fx_r != 0.0 {
                 (
@@ -946,6 +1142,17 @@ impl SynthEngine {
 
         let l = fx_out.left;
         let r = fx_out.right;
+        if self.song_studio.capture_recording() {
+            self.song_studio.feed_capture_frame(
+                drum_out.dry_l + bass_out.dry,
+                drum_out.dry_r + bass_out.dry,
+                drum_out.dry_l,
+                drum_out.dry_r,
+                bass_out.dry,
+                l,
+                r,
+            );
+        }
         if self.resample_recording {
             if self.resample_write < self.resample_buf_l.len() {
                 self.resample_buf_l[self.resample_write] = l;
@@ -1028,6 +1235,15 @@ impl SynthEngine {
             } else {
                 0.0
             },
+            song_mode: self.song_studio.enabled(),
+            song_bar: self.song_studio.current_bar(),
+            song_beat: self.song_studio.current_beat(),
+            song_playhead_bars: self.song_studio.playhead_bars(),
+            song_capture_armed: self.song_studio.capture_armed(),
+            song_capture_recording: self.song_studio.capture_recording(),
+            song_capture_progress: self.song_studio.capture_progress(),
+            song_last_captured_buffer_id: self.song_studio.last_captured_buffer_id(),
+            song_last_captured_clip_id: self.song_studio.last_captured_clip_id(),
         }
     }
 }
@@ -2879,5 +3095,365 @@ mod tests {
             tail_wet > 10.0,
             "fx_send=0.9 must produce audible Delay/Reverb tail (tail_wet={tail_wet})"
         );
+    }
+
+    #[test]
+    fn song_studio_neutral_mode_is_bit_identical_to_standard_engine() {
+        let mut standard = SynthEngine::new(48_000.0);
+        let mut with_song_idle = SynthEngine::new(48_000.0);
+        with_song_idle.apply_command(EngineCommand::SetSongMode { enabled: false });
+
+        standard.apply_command(EngineCommand::SetPlaying { playing: true });
+        with_song_idle.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        for i in 0..12_000 {
+            let a = standard.process_frame();
+            let b = with_song_idle.process_frame();
+            assert_eq!(a.0.to_bits(), b.0.to_bits(), "Left mismatch at frame {i}");
+            assert_eq!(a.1.to_bits(), b.1.to_bits(), "Right mismatch at frame {i}");
+        }
+        assert!(!with_song_idle.telemetry().song_mode);
+    }
+
+    #[test]
+    fn song_mode_switches_patterns_and_applies_per_clip_mutes_without_mutating_bank() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+
+        let mut arr = SongArrangement::default();
+        arr.total_bars = 4;
+        arr.loop_enabled = false;
+        // Bar 0: Pattern 0 with all drums muted and bass muted (silent T-8 bar)
+        arr.pattern_clips.push(SongPatternClip {
+            id: 1,
+            start_bar: 0,
+            length_bars: 1,
+            pattern_index: 0,
+            muted: false,
+            drum_mute_mask: 0x3F,
+            bass_muted: true,
+            label: "Muted Intro".to_string(),
+        });
+        // Bar 1: Pattern 1 with full kit + bass
+        arr.pattern_clips.push(SongPatternClip {
+            id: 2,
+            start_bar: 1,
+            length_bars: 1,
+            pattern_index: 1,
+            muted: false,
+            drum_mute_mask: 0,
+            bass_muted: false,
+            label: "Drop Pat 2".to_string(),
+        });
+
+        engine.apply_command(EngineCommand::SetSongArrangement {
+            arrangement: Box::new(arr),
+        });
+        engine.apply_command(EngineCommand::SetSongMode { enabled: true });
+        engine.apply_command(EngineCommand::SeekSongBar { bar: 0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        // Bar 0 at 120 BPM / 48 kHz = 96,000 samples
+        let mut bar0_peak = 0.0_f32;
+        for _ in 0..95_900 {
+            let (l, r) = engine.process_frame();
+            bar0_peak = bar0_peak.max(l.abs().max(r.abs()));
+        }
+        assert_eq!(engine.telemetry().active_pattern, 0);
+        assert!(
+            bar0_peak < 1e-4,
+            "Fully muted pattern clip in bar 0 must stay silent (peak={bar0_peak})"
+        );
+        // Saved pattern 0 in bank must remain unmutated
+        assert!(!engine.bank().patterns[0].bass.muted);
+
+        // Advance into Bar 1 -> switches to Pattern 1 and produces audible signal
+        let mut bar1_peak = 0.0_f32;
+        for _ in 0..24_000 {
+            let (l, r) = engine.process_frame();
+            bar1_peak = bar1_peak.max(l.abs().max(r.abs()));
+        }
+        assert_eq!(engine.telemetry().active_pattern, 1);
+        assert!(
+            bar1_peak > 0.1,
+            "Unmuted Pattern 1 in bar 1 must be clearly audible (peak={bar1_peak})"
+        );
+    }
+
+    #[test]
+    fn song_mode_mixes_multiple_audio_layers_with_mute_solo_and_filter() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        // Silence T-8 drums & bass so we measure pure multi-layer audio tracks
+        let mut pat = engine.active_pattern().clone();
+        for v in &mut pat.kit.voices {
+            v.level = 0.0;
+        }
+        pat.bass.muted = true;
+        pat.fx.delay_level = 0.0;
+        pat.fx.reverb_level = 0.0;
+        engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(pat),
+        });
+
+        // Layer 0: constant +0.35 on left, 0 on right
+        // Layer 1: 0 on left, +0.40 on right (440 Hz sine for filter test)
+        let n = 48_000;
+        let l0 = vec![0.35_f32; n];
+        let r0 = vec![0.0_f32; n];
+        let l1 = vec![0.0_f32; n];
+        let r1: Vec<f32> = (0..n)
+            .map(|i| 0.40 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 48_000.0).sin())
+            .collect();
+        engine.apply_command(EngineCommand::LoadSongBuffer {
+            buffer_id: 10,
+            samples_l: l0,
+            samples_r: r0,
+        });
+        engine.apply_command(EngineCommand::LoadSongBuffer {
+            buffer_id: 20,
+            samples_l: l1,
+            samples_r: r1,
+        });
+
+        let mut arr = SongArrangement::default();
+        arr.total_bars = 4;
+        arr.tracks[0].level = 1.0;
+        arr.tracks[0].sidechain = 0.0;
+        arr.tracks[1].level = 1.0;
+        arr.tracks[1].sidechain = 0.0;
+        arr.audio_clips.push(SongAudioClip {
+            id: 100,
+            track_index: 0,
+            buffer_id: 10,
+            start_bar: 0,
+            length_bars: 2,
+            gain: 1.0,
+            muted: false,
+            loop_buffer: true,
+            label: "Layer A".to_string(),
+        });
+        arr.audio_clips.push(SongAudioClip {
+            id: 200,
+            track_index: 1,
+            buffer_id: 20,
+            start_bar: 0,
+            length_bars: 2,
+            gain: 1.0,
+            muted: false,
+            loop_buffer: true,
+            label: "Layer B".to_string(),
+        });
+        engine.apply_command(EngineCommand::SetSongArrangement {
+            arrangement: Box::new(arr.clone()),
+        });
+        engine.apply_command(EngineCommand::SetSongMode { enabled: true });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        let mut peak_l = 0.0_f32;
+        let mut peak_r = 0.0_f32;
+        for _ in 0..4_096 {
+            let (l, r) = engine.process_frame();
+            peak_l = peak_l.max(l.abs());
+            peak_r = peak_r.max(r.abs());
+        }
+        assert!(peak_l > 0.2, "Track 0 must be audible on L (peak_l={peak_l})");
+        assert!(peak_r > 0.2, "Track 1 must be audible on R (peak_r={peak_r})");
+
+        // Solo track 1 -> track 0 (L) must drop to silence while track 1 (R) stays audible
+        arr.tracks[1].solo = true;
+        engine.apply_command(EngineCommand::SetSongArrangement {
+            arrangement: Box::new(arr),
+        });
+        for _ in 0..2_048 {
+            engine.process_frame();
+        }
+        let mut solo_l = 0.0_f32;
+        let mut solo_r = 0.0_f32;
+        for _ in 0..2_048 {
+            let (l, r) = engine.process_frame();
+            solo_l = solo_l.max(l.abs());
+            solo_r = solo_r.max(r.abs());
+        }
+        assert!(solo_l < 0.02, "Solo on Track 1 must silence Track 0 (solo_l={solo_l})");
+        assert!(solo_r > 0.2, "Solo Track 1 must remain audible (solo_r={solo_r})");
+    }
+
+    #[test]
+    fn song_internal_capture_records_clean_t8_stem_without_existing_song_layer_bleed() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+
+        // Silence T-8 completely so if LiveT8NoSong bleeds from Track 0, capture will be non-zero
+        let mut silent_pat = engine.active_pattern().clone();
+        for v in &mut silent_pat.kit.voices {
+            v.level = 0.0;
+        }
+        silent_pat.bass.muted = true;
+        engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(silent_pat),
+        });
+
+        // Loud continuous tone on Track 0
+        engine.apply_command(EngineCommand::LoadSongBuffer {
+            buffer_id: 1,
+            samples_l: vec![0.65; 96_000],
+            samples_r: vec![0.65; 96_000],
+        });
+        let mut arr = SongArrangement::default();
+        arr.total_bars = 4;
+        arr.tracks[0].sidechain = 0.0;
+        arr.audio_clips.push(SongAudioClip {
+            id: 1,
+            track_index: 0,
+            buffer_id: 1,
+            start_bar: 0,
+            length_bars: 4,
+            gain: 1.0,
+            muted: false,
+            loop_buffer: true,
+            label: "Existing Layer".to_string(),
+        });
+        engine.apply_command(EngineCommand::SetSongArrangement {
+            arrangement: Box::new(arr),
+        });
+        engine.apply_command(EngineCommand::SetSongMode { enabled: true });
+
+        // Arm capture while stopped (starts immediately on first process_frame)
+        engine.apply_command(EngineCommand::ArmSongCapture {
+            track_index: 1,
+            start_bar: 0,
+            bars: 1,
+            source: SongCaptureSource::LiveT8NoSong,
+            buffer_id: 42,
+            clip_id: 420,
+            label: "Clean T8 Layer".to_string(),
+        });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        // Run 1 full bar (96,000 frames @ 120 BPM / 48 kHz)
+        for _ in 0..96_000 {
+            engine.process_frame();
+        }
+
+        let snap = engine.telemetry();
+        assert!(!snap.song_capture_recording);
+        assert_eq!(snap.song_last_captured_buffer_id, Some(42));
+        assert_eq!(snap.song_last_captured_clip_id, Some(420));
+        let buf = engine.song_buffer(42).expect("captured buffer 42 must exist");
+        assert_eq!(buf.samples_l.len(), 96_000);
+        let bleed_peak = buf
+            .samples_l
+            .iter()
+            .chain(buf.samples_r.iter())
+            .fold(0.0_f32, |m, &x| m.max(x.abs()));
+        assert!(
+            bleed_peak < 1e-4,
+            "LiveT8NoSong must have zero bleed from Track 0 (bleed_peak={bleed_peak})"
+        );
+    }
+
+    #[test]
+    fn song_automation_ramps_and_drop_snapback_fire_sample_accurately() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+
+        let mut arr = SongArrangement::default();
+        arr.total_bars = 4;
+        arr.loop_enabled = false;
+        // Bar 0 beat 0: 1-bar linear ramp on master filter from 0.0 -> 0.8 and crossfader 0.0 -> 1.0
+        arr.automation_events.push(SongAutomationEvent {
+            id: 1,
+            bar: 0,
+            beat: 0,
+            label: "Build Filter Sweep".to_string(),
+            action: SongAutomationAction::SetMasterFilter {
+                value: 0.8,
+                ramp_bars: 1,
+            },
+        });
+        arr.automation_events.push(SongAutomationEvent {
+            id: 2,
+            bar: 0,
+            beat: 0,
+            label: "Build Scene B".to_string(),
+            action: SongAutomationAction::SetCrossfader {
+                value: 1.0,
+                ramp_bars: 1,
+            },
+        });
+        // Bar 1 beat 0: Drop Snapback resets crossfader & master DJ filter cleanly!
+        arr.automation_events.push(SongAutomationEvent {
+            id: 3,
+            bar: 1,
+            beat: 0,
+            label: "DROP!".to_string(),
+            action: SongAutomationAction::TriggerDropSnapback {
+                release_fx: ReleaseFx::EchoOut,
+            },
+        });
+
+        engine.apply_command(EngineCommand::SetSongArrangement {
+            arrangement: Box::new(arr),
+        });
+        engine.apply_command(EngineCommand::SetSongMode { enabled: true });
+        engine.apply_command(EngineCommand::SeekSongBar { bar: 0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        // Halfway through bar 0 (48,000 samples): filter ~0.40, crossfader ~0.50
+        for _ in 0..48_000 {
+            engine.process_frame();
+        }
+        assert!(
+            (engine.master_dj_params().filter - 0.40).abs() < 0.05,
+            "Mid-ramp master filter should be ~0.40, got {}",
+            engine.master_dj_params().filter
+        );
+        assert!(
+            (engine.crossfader() - 0.50).abs() < 0.05,
+            "Mid-ramp crossfader should be ~0.50, got {}",
+            engine.crossfader()
+        );
+
+        // Advance past Bar 1 beat 0 -> Drop Snapback resets crossfader to 0 and fires EchoOut
+        for _ in 0..48_100 {
+            engine.process_frame();
+        }
+        assert!(
+            engine.crossfader() < 0.05,
+            "Drop Snapback at bar 1 must reset crossfader to 0, got {}",
+            engine.crossfader()
+        );
+        assert!(engine.telemetry().release_fx_active);
+    }
+
+    #[test]
+    fn song_loop_region_wraps_and_seek_updates_playhead() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        let mut arr = SongArrangement::default();
+        arr.total_bars = 8;
+        arr.loop_enabled = true;
+        arr.loop_start_bar = 2;
+        arr.loop_end_bar = 4;
+        engine.apply_command(EngineCommand::SetSongArrangement {
+            arrangement: Box::new(arr),
+        });
+        engine.apply_command(EngineCommand::SetSongMode { enabled: true });
+        engine.apply_command(EngineCommand::SeekSongBar { bar: 2 });
+        assert_eq!(engine.telemetry().song_bar, 2);
+
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        // Run 2.25 bars (216,000 samples) -> should wrap from bar 4 back to bar 2.25
+        for _ in 0..216_000 {
+            engine.process_frame();
+        }
+        assert_eq!(engine.telemetry().song_bar, 2);
+        assert_eq!(engine.telemetry().song_beat, 1);
     }
 }
