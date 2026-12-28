@@ -223,19 +223,41 @@ export function SongStudioPanel({
     mode: DragSession["mode"];
   } | null>(null);
 
-  const tutUiProps = (ui: TutorialUiTargetId) => ({
-    ...(isTutorialTarget?.(ui) ? ({ "data-tutorial-active": "true" } as const) : {}),
-    ...(isTutorialArrowTarget?.(ui) ? ({ "data-tutorial-arrow": "true" } as const) : {}),
+  const tutUiProps = (...uis: TutorialUiTargetId[]) => ({
+    ...(uis.some((ui) => isTutorialTarget?.(ui))
+      ? ({ "data-tutorial-active": "true" } as const)
+      : {}),
+    ...(uis.some((ui) => isTutorialArrowTarget?.(ui))
+      ? ({ "data-tutorial-arrow": "true" } as const)
+      : {}),
   });
-  const tutUiClass = (ui: TutorialUiTargetId) =>
-    isTutorialTarget?.(ui) ? "is-tutorial-target" : "";
+  const tutUiClass = (...uis: TutorialUiTargetId[]) =>
+    uis.some((ui) => isTutorialTarget?.(ui)) ? "is-tutorial-target" : "";
+
+  const recDrumsL1Targeted = Boolean(isTutorialTarget?.("studio_rec_drums_l1"));
+  useEffect(() => {
+    if (!recDrumsL1Targeted) return;
+    setCaptureSource("drums_only");
+    setCaptureTrack(0);
+    setCaptureBars(2);
+    setSelectedBar(0);
+  }, [recDrumsL1Targeted]);
+
+  const rec303L2Targeted = Boolean(isTutorialTarget?.("studio_rec_303_l2"));
+  useEffect(() => {
+    if (!rec303L2Targeted) return;
+    setCaptureSource("bass_only");
+    setCaptureTrack(1);
+    setCaptureBars(1);
+    setSelectedBar(8);
+  }, [rec303L2Targeted]);
 
   const makeUniqueTargeted = Boolean(isTutorialTarget?.("studio_make_unique"));
   useEffect(() => {
     if (!makeUniqueTargeted) return;
-    if (selection?.kind === "pattern") return;
     const clips = arrangement.pattern_clips;
     if (clips.length === 0) return;
+    if (selection?.kind === "pattern" && clips.some((c) => c.id === selection.id)) return;
     const targetClip = clips.find((c) => c.start_bar >= 12) ?? clips[clips.length - 1];
     if (targetClip) {
       setSelection({ kind: "pattern", id: targetClip.id });
@@ -1212,9 +1234,9 @@ export function SongStudioPanel({
                 : isInternalArmed
                 ? "is-armed"
                 : ""
-            } ${tutUiClass("studio_rec")}`}
+            } ${tutUiClass("studio_rec", "studio_rec_drums_l1", "studio_rec_303_l2")}`}
             onClick={() => handleTriggerCapture()}
-            {...tutUiProps("studio_rec")}
+            {...tutUiProps("studio_rec", "studio_rec_drums_l1", "studio_rec_303_l2")}
           >
             {micRecorder.isRecording
               ? activeCaptureFree
@@ -1308,11 +1330,13 @@ export function SongStudioPanel({
           <span className="ss-fx-preset-label">DROPS &amp; DJ FX (Compás {selectedBar + 1}):</span>
           {DROP_PRESET_BUTTONS.map((p) => {
             const presetUi: TutorialUiTargetId | null =
-              p.id === "kill_bass"
-                ? "studio_fx_kill_bass"
-                : p.id === "drop_impact"
-                  ? "studio_fx_drop"
-                  : null;
+              p.id === "filter_sweep_up"
+                ? "studio_fx_filter_up"
+                : p.id === "kill_bass"
+                  ? "studio_fx_kill_bass"
+                  : p.id === "drop_impact"
+                    ? "studio_fx_drop"
+                    : null;
             return (
               <button
                 key={p.id}
@@ -1407,18 +1431,30 @@ export function SongStudioPanel({
               <span className="ss-lane-sub">Clic en celda vacía para insertar patrón</span>
             </div>
             <div className="ss-lane-canvas ss-lane-pattern" style={{ width: totalWidthPx }}>
-              {Array.from({ length: arrangement.total_bars }, (_, barIdx) => (
-                <div
-                  key={barIdx}
-                  className={`ss-bar-cell ${barIdx % 4 === 0 ? "is-phrase" : ""} ${
-                    barIdx === 0 ? tutUiClass("studio_pattern_lane") : ""
-                  }`}
-                  style={{ width: BAR_WIDTH_PX }}
-                  onClick={() => handlePatternCellClick(barIdx)}
-                  title={`Añadir patrón ${patternCode(bank.active_pattern)} en compás ${barIdx + 1}`}
-                  {...(barIdx === 0 ? tutUiProps("studio_pattern_lane") : {})}
-                />
-              ))}
+              {Array.from({ length: arrangement.total_bars }, (_, barIdx) => {
+                const cellUis: TutorialUiTargetId[] =
+                  barIdx === 0
+                    ? ["studio_pattern_bar_0", "studio_pattern_lane"]
+                    : barIdx === 4
+                      ? ["studio_pattern_bar_4"]
+                      : barIdx === 8
+                        ? ["studio_pattern_bar_8"]
+                        : barIdx === 12
+                          ? ["studio_pattern_bar_12"]
+                          : [];
+                return (
+                  <div
+                    key={barIdx}
+                    className={`ss-bar-cell ${barIdx % 4 === 0 ? "is-phrase" : ""} ${
+                      cellUis.length > 0 ? tutUiClass(...cellUis) : ""
+                    }`}
+                    style={{ width: BAR_WIDTH_PX }}
+                    onClick={() => handlePatternCellClick(barIdx)}
+                    title={`Añadir patrón ${patternCode(bank.active_pattern)} en compás ${barIdx + 1}`}
+                    {...(cellUis.length > 0 ? tutUiProps(...cellUis) : {})}
+                  />
+                );
+              })}
 
               {arrangement.pattern_clips.map((clip) => {
                 const isSel = selection?.kind === "pattern" && selection.id === clip.id;

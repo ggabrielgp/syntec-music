@@ -721,6 +721,13 @@ export default function App() {
     onToggleSongMode: (enabled) => songStudio.toggleSongMode(enabled),
     onApplyStudioTutorialAction: handleApplyStudioTutorialAction,
   });
+
+  useEffect(() => {
+    if (tutorial.phase === "idle" || (tutorial.phase === "running" && tutorial.stepIndex === 0)) {
+      setSongWavExported(false);
+    }
+  }, [tutorial.phase, tutorial.stepIndex]);
+
   const tutPlay = tutorial.isTarget({ play: true });
   const tutAttr = (on: boolean, arrow = false) => ({
     ...(on ? ({ "data-tutorial-active": "true" } as const) : {}),
