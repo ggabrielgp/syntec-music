@@ -1,4 +1,5 @@
 import { trackIndex } from "../types/t8";
+import { BREJCHA_SESSION_RECIPE } from "./brejchaSession";
 import {
   bassActive,
   bassSteps,
@@ -1351,4 +1352,5 @@ export const SESSION_RECIPES: readonly LessonRecipe[] = [
       check: (pattern) => pattern.fx.sidechain_depth >= 0.65,
     },
   },
+  BREJCHA_SESSION_RECIPE,
 ];

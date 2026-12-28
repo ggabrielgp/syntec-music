@@ -14,6 +14,7 @@ import {
   SubStepMode,
   trackIndex,
 } from "../types/t8";
+import { type BrejchaTutorialStudioAction } from "../studio/brejchaFullTrack";
 import { MODERN_SONG_RECIPES } from "./modernSongs";
 import { SONG_RECIPES, STYLE_RECIPES } from "./recipes";
 import { SESSION_RECIPES } from "./sessions";
@@ -112,7 +113,8 @@ export type TutorialSongId =
 
 export type TutorialSessionId =
   | "session-atsuo-303-from-empty"
-  | "session-sara-landry-girlboss";
+  | "session-sara-landry-girlboss"
+  | "session-boris-brejcha-purple-noise";
 
 export type TutorialLessonId = TutorialStyleId | TutorialSongId | TutorialSessionId;
 
@@ -204,7 +206,8 @@ export type TutorialStudioAction =
   | "make_unique_post_drop"
   | "apply_girlboss_fx_regions"
   | "stretch_layer2_warp"
-  | "preview_drop";
+  | "preview_drop"
+  | BrejchaTutorialStudioAction;
 
 export type TutorialTarget =
   | { kind: "play" }

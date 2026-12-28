@@ -1136,6 +1136,25 @@ export function SongStudioPanel({
           </button>
           <button
             type="button"
+            className="ss-btn is-accent"
+            style={{
+              borderColor: "#a855f7",
+              color: "#e9d5ff",
+              background:
+                "linear-gradient(135deg, rgba(168, 85, 247, 0.26), rgba(34, 211, 238, 0.22))",
+              fontWeight: 700,
+            }}
+            onClick={() => {
+              void studio.loadBrejchaFullTrack();
+              setSelection(null);
+              setSelectedBar(0);
+            }}
+            title="Cargar el track completo de 64 compases Boris Brejcha — Purple Noise (125 BPM · Fm / 4A): 6 variaciones T-8 + Scale Lock Fm + Scene B + 6 capas de audio separadas + Drops"
+          >
+            🎭 BREJCHA FULL (64B)
+          </button>
+          <button
+            type="button"
             className={`ss-btn is-cyan ${tutUiClass("studio_export")}`}
             disabled={studio.exportingWav}
             onClick={() => {

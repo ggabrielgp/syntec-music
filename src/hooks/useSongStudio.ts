@@ -15,6 +15,18 @@ import {
   StoredSongBufferRecord,
 } from "../storage/songProjectStorage";
 import {
+  BREJCHA_SCENE_B,
+  buildBrejchaFullArrangement,
+  buildBrejchaPatterns,
+  synthBrejchaImpactPcm,
+  synthBrejchaMaskPadPcm,
+  synthBrejchaMinimalTopPcm,
+  synthBrejchaPluckArpPcm,
+  synthBrejchaRiserPcm,
+  synthBrejchaRolling303Pcm,
+  synthBrejchaSubPulsePcm,
+} from "../studio/brejchaFullTrack";
+import {
   buildGirlbossFullArrangement,
   buildGirlbossPatterns,
   GIRLBOSS_SCENE_B,
@@ -90,6 +102,7 @@ export interface UseSongStudioOptions {
   selectPattern: (index: number) => void;
   replacePattern?: (index: number, pattern: Pattern) => void;
   onConfigureDjForGirlboss?: (sceneB: PerformanceScene) => void;
+  onConfigureDjForBrejcha?: (sceneB: PerformanceScene) => void;
   setPlaying: (playing: boolean) => void;
 }
 
@@ -361,6 +374,7 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     selectPattern,
     replacePattern,
     onConfigureDjForGirlboss,
+    onConfigureDjForBrejcha,
     setPlaying,
   } = opts;
 
@@ -1861,6 +1875,81 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     toggleSongMode,
   ]);
 
+  const loadBrejchaFullTrack = useCallback(async () => {
+    const base = clamp(Math.floor(bankRef.current.active_pattern), 0, 58);
+    const patterns = buildBrejchaPatterns();
+    for (let i = 0; i < patterns.length; i++) {
+      replacePattern?.(base + i, patterns[i]);
+    }
+    selectPattern(base);
+    onConfigureDjForBrejcha?.(BREJCHA_SCENE_B);
+
+    const sr = sampleRateRef.current || 48000;
+    const synthesized = [
+      { key: "subPulse" as const, pcm: synthBrejchaSubPulsePcm(sr) },
+      { key: "rolling303" as const, pcm: synthBrejchaRolling303Pcm(sr) },
+      { key: "pluckArp" as const, pcm: synthBrejchaPluckArpPcm(sr) },
+      { key: "maskPad" as const, pcm: synthBrejchaMaskPadPcm(sr) },
+      { key: "riser" as const, pcm: synthBrejchaRiserPcm(sr) },
+      { key: "impact" as const, pcm: synthBrejchaImpactPcm(sr) },
+      { key: "minimalTop" as const, pcm: synthBrejchaMinimalTopPcm(sr) },
+    ];
+
+    const bufferIds = {
+      subPulse: 0,
+      rolling303: 0,
+      pluckArp: 0,
+      maskPad: 0,
+      riser: 0,
+      impact: 0,
+      minimalTop: 0,
+    };
+    const nextWaveforms: Record<number, number[]> = {};
+    const newRecords: StoredSongBufferRecord[] = [];
+
+    for (const item of synthesized) {
+      const bufferId = nextBufferIdRef.current++;
+      bufferIds[item.key] = bufferId;
+      loadSongBufferPcm(bufferId, item.pcm.samplesL, item.pcm.samplesR);
+      const peaks = computeStereoWaveformPeaks(item.pcm.samplesL, item.pcm.samplesR, 64);
+      nextWaveforms[bufferId] = peaks;
+      newRecords.push({
+        bufferId,
+        samplesL: float32ToArrayBuffer(item.pcm.samplesL),
+        samplesR: float32ToArrayBuffer(item.pcm.samplesR),
+        sampleRate: sr,
+        waveform: peaks,
+      });
+    }
+
+    setWaveforms((prev) => ({ ...prev, ...nextWaveforms }));
+    const newIdSet = new Set(newRecords.map((r) => r.bufferId));
+    hydratedBuffersRef.current = [
+      ...hydratedBuffersRef.current.filter((b) => !newIdSet.has(b.bufferId)),
+      ...newRecords,
+    ];
+    await Promise.all(newRecords.map((rec) => saveStoredSongBuffer(rec)));
+
+    const fullArr = buildBrejchaFullArrangement(base, bufferIds);
+    syncIdCounters(fullArr, hydratedBuffersRef.current);
+    commitArrangement(fullArr);
+    toggleSongMode(true);
+    seekPosition(0);
+
+    setStudioStatus(
+      `🎭 BREJCHA Full (64B · 125 BPM · Fm / 4A) cargado en ${patternCode(base)}–${patternCode(base + 5)} · 6 capas separadas + Drops`
+    );
+  }, [
+    commitArrangement,
+    loadSongBufferPcm,
+    onConfigureDjForBrejcha,
+    replacePattern,
+    seekPosition,
+    selectPattern,
+    syncIdCounters,
+    toggleSongMode,
+  ]);
+
   const downloadSongWav = useCallback(async () => {
     if (exportingWavRef.current) return;
     exportingWavRef.current = true;
@@ -1972,6 +2061,7 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     setSongName,
     applyStarterTemplate,
     loadGirlbossFullTrack,
+    loadBrejchaFullTrack,
     downloadSongWav,
     clearSong,
   };

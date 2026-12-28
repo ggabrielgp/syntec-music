@@ -6,6 +6,11 @@ import { MasterDjStagePanel, STARTER_LOOP_PRESETS } from "./components/MasterDjS
 import { SongStudioPanel } from "./components/SongStudioPanel";
 import { DrawerTab, StudioMenuDrawer } from "./components/StudioMenuDrawer";
 import { useSongStudio } from "./hooks/useSongStudio";
+import {
+  BREJCHA_SCALE_LOCK,
+  executeBrejchaStudioAction,
+  isBrejchaTutorialStudioAction,
+} from "./studio/brejchaFullTrack";
 import { useT8Engine } from "./hooks/useT8Engine";
 import { useViewportLayout } from "./hooks/useViewportLayout";
 import { HowItWorksId, isHowItWorksId } from "./howItWorks/catalog";
@@ -202,6 +207,12 @@ export default function App() {
     onConfigureDjForGirlboss: (girlbossSceneB) => {
       updateScaleLock({ enabled: true, root: 10, scale: "minor" });
       setSceneB(girlbossSceneB);
+      updateControlAll({ safe_kick: true });
+      resetMasterDj();
+    },
+    onConfigureDjForBrejcha: (brejchaSceneB) => {
+      updateScaleLock({ ...BREJCHA_SCALE_LOCK });
+      setSceneB(brejchaSceneB);
       updateControlAll({ safe_kick: true });
       resetMasterDj();
     },
@@ -466,6 +477,59 @@ export default function App() {
   };
   const handleApplyStudioTutorialAction = (action: TutorialStudioAction) => {
     const sr = sampleRate || 48000;
+    if (isBrejchaTutorialStudioAction(action)) {
+      executeBrejchaStudioAction(action, {
+        activePatternIndex: bank.active_pattern,
+        activePattern,
+        sampleRate: sr,
+        applyStarterTemplate: songStudio.applyStarterTemplate,
+        setSongName: songStudio.setSongName,
+        setTotalBars: songStudio.setTotalBars,
+        setLoopRegion: songStudio.setLoopRegion,
+        addPatternClip: songStudio.addPatternClip,
+        updatePatternClip: songStudio.updatePatternClip,
+        makePatternClipUnique: songStudio.makePatternClipUnique,
+        updateTrackParams: songStudio.updateTrackParams,
+        importPcmAsAudioClip: songStudio.importPcmAsAudioClip,
+        updateAudioClip: songStudio.updateAudioClip,
+        stretchAudioClip: songStudio.stretchAudioClip,
+        addAutomationEvent: songStudio.addAutomationEvent,
+        deleteAutomationEvent: songStudio.deleteAutomationEvent,
+        toggleSongMode: songStudio.toggleSongMode,
+        seekPosition: songStudio.seekPosition,
+        setStudioStatus: songStudio.setStudioStatus,
+        arrangement: songStudio.arrangement,
+        configureDjForBrejcha: (brejchaSceneB) => {
+          updateScaleLock({ ...BREJCHA_SCALE_LOCK });
+          setSceneB(brejchaSceneB);
+          updateControlAll({ safe_kick: true });
+          resetMasterDj();
+        },
+        setBassCutoffAndReso: (cutoff, resonance) => {
+          sendCommand({
+            type: "set_bass_params",
+            params: { ...activePattern.bass, cutoff, resonance },
+          });
+        },
+        addClimaxKickFill: () => {
+          sendCommand({
+            type: "set_drum_step",
+            track: "BD",
+            step: 14,
+            value: drumStepValue({ track: "BD", step: 14, accent: true, velocity: 0.96 }),
+          });
+          sendCommand({
+            type: "set_drum_step",
+            track: "BD",
+            step: 15,
+            value: drumStepValue({ track: "BD", step: 15, accent: true, velocity: 1.0 }),
+          });
+        },
+        setPlaying: (playing) => sendCommand({ type: "set_playing", playing }),
+      });
+      return;
+    }
+
     const bpm = activePattern.bpm || 160;
     const barSec = (60 / Math.max(40, bpm)) * 4;
 
