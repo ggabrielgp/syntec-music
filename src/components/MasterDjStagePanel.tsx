@@ -374,14 +374,23 @@ export function MasterDjStagePanel({
     Boolean(isTutorialTarget?.("scale_lock_root")) ||
     Boolean(isTutorialTarget?.("scale_lock_scale"));
   const [stageMode, setStageMode] = useState<StageViewMode>(() =>
-    scaleLockAnyTargeted ? "pro" : "party"
+    scaleLockAnyTargeted || scaleLock.enabled ? "pro" : "party"
   );
+  const prevScaleLockEnabledRef = useRef<boolean>(scaleLock.enabled);
 
   useEffect(() => {
     if (scaleLockAnyTargeted && stageMode !== "pro") {
       setStageMode("pro");
     }
   }, [scaleLockAnyTargeted, stageMode]);
+
+  useEffect(() => {
+    const wasEnabled = prevScaleLockEnabledRef.current;
+    prevScaleLockEnabledRef.current = scaleLock.enabled;
+    if (!wasEnabled && scaleLock.enabled && stageMode !== "pro") {
+      setStageMode("pro");
+    }
+  }, [scaleLock.enabled, stageMode]);
 
   const tutUiProps = (ui: TutorialUiTargetId) => ({
     ...(isTutorialTarget?.(ui) ? ({ "data-tutorial-active": "true" } as const) : {}),
@@ -686,6 +695,19 @@ export function MasterDjStagePanel({
               PRO
             </button>
           </div>
+
+          {scaleLock.enabled && (
+            <button
+              type="button"
+              className="dj-stage-badge is-active"
+              onClick={() => setStageMode("pro")}
+              title="Harmonic Scale Lock activo — clic para ver controles en modo PRO"
+              style={{ cursor: "pointer" }}
+            >
+              <Lock size={10} style={{ marginRight: 4, verticalAlign: "-1px" }} />
+              {activeRootLabel} {activeScaleLabel}
+            </button>
+          )}
 
           {resampleActive && (
             <span className="dj-stage-badge is-armed">
