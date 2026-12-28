@@ -250,7 +250,8 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         | EngineCommand::LoadSongBuffer { .. }
         | EngineCommand::RemoveSongBuffer { .. }
         | EngineCommand::ArmSongCapture { .. }
-        | EngineCommand::CancelSongCapture => {}
+        | EngineCommand::CancelSongCapture
+        | EngineCommand::FinishSongCaptureEarly => {}
     }
 }
 

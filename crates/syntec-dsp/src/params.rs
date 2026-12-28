@@ -1511,14 +1511,17 @@ pub enum EngineCommand {
     RemoveSongBuffer { buffer_id: u32 },
     ArmSongCapture {
         track_index: usize,
-        start_bar: u16,
+        start_bar: f32,
         bars: u8,
+        #[serde(default)]
+        duration_bars: f32,
         source: SongCaptureSource,
         buffer_id: u32,
         clip_id: u32,
         label: String,
     },
     CancelSongCapture,
+    FinishSongCaptureEarly,
 }
 
 fn default_phrase_step() -> u8 {

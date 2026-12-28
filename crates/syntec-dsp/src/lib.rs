@@ -840,6 +840,7 @@ impl SynthEngine {
                 track_index,
                 start_bar,
                 bars,
+                duration_bars,
                 source,
                 buffer_id,
                 clip_id,
@@ -850,6 +851,7 @@ impl SynthEngine {
                     track_index,
                     start_bar,
                     bars,
+                    duration_bars,
                     source,
                     buffer_id,
                     clip_id,
@@ -861,6 +863,10 @@ impl SynthEngine {
             }
             EngineCommand::CancelSongCapture => {
                 self.song_studio.cancel_capture();
+            }
+            EngineCommand::FinishSongCaptureEarly => {
+                let bpm = self.rhythm_pattern().bpm;
+                self.song_studio.finish_capture_early(bpm, self.sample_rate);
             }
         }
     }
@@ -942,6 +948,17 @@ impl SynthEngine {
             }
             if let Some(xf) = dir.crossfader_override {
                 self.crossfader = xf.clamp(0.0, 1.0);
+            }
+            if let Some((low, mid, high, low_kill, mid_kill, high_kill)) = dir.isolator_override {
+                self.master_dj.iso_low = low.clamp(0.0, 2.0);
+                self.master_dj.iso_mid = mid.clamp(0.0, 2.0);
+                self.master_dj.iso_high = high.clamp(0.0, 2.0);
+                self.master_dj.kill_low = low_kill;
+                self.master_dj.kill_mid = mid_kill;
+                self.master_dj.kill_high = high_kill;
+            }
+            if let Some(fx) = dir.punch_in_override {
+                self.master_dj.punch_in = fx;
             }
             if dir.song_ended {
                 self.playing = false;
@@ -1157,6 +1174,8 @@ impl SynthEngine {
                 bass_out.dry,
                 l,
                 r,
+                bpm,
+                self.sample_rate,
             );
         }
         if self.resample_recording {
@@ -3133,8 +3152,8 @@ mod tests {
         // Bar 0: Pattern 0 with all drums muted and bass muted (silent T-8 bar)
         arr.pattern_clips.push(SongPatternClip {
             id: 1,
-            start_bar: 0,
-            length_bars: 1,
+            start_bar: 0.0,
+            length_bars: 1.0,
             pattern_index: 0,
             muted: false,
             drum_mute_mask: 0x3F,
@@ -3144,8 +3163,8 @@ mod tests {
         // Bar 1: Pattern 1 with full kit + bass
         arr.pattern_clips.push(SongPatternClip {
             id: 2,
-            start_bar: 1,
-            length_bars: 1,
+            start_bar: 1.0,
+            length_bars: 1.0,
             pattern_index: 1,
             muted: false,
             drum_mute_mask: 0,
@@ -3234,23 +3253,29 @@ mod tests {
             id: 100,
             track_index: 0,
             buffer_id: 10,
-            start_bar: 0,
-            length_bars: 2,
+            start_bar: 0.0,
+            length_bars: 2.0,
             gain: 1.0,
             muted: false,
             loop_buffer: true,
             label: "Layer A".to_string(),
+            playback_rate: 1.0,
+            stretch_mode: SamplePitchMode::Varispeed,
+            source_bars: 2.0,
         });
         arr.audio_clips.push(SongAudioClip {
             id: 200,
             track_index: 1,
             buffer_id: 20,
-            start_bar: 0,
-            length_bars: 2,
+            start_bar: 0.0,
+            length_bars: 2.0,
             gain: 1.0,
             muted: false,
             loop_buffer: true,
             label: "Layer B".to_string(),
+            playback_rate: 1.0,
+            stretch_mode: SamplePitchMode::Varispeed,
+            source_bars: 2.0,
         });
         engine.apply_command(EngineCommand::SetSongArrangement {
             arrangement: Box::new(arr.clone()),
@@ -3317,12 +3342,15 @@ mod tests {
             id: 1,
             track_index: 0,
             buffer_id: 1,
-            start_bar: 0,
-            length_bars: 4,
+            start_bar: 0.0,
+            length_bars: 4.0,
             gain: 1.0,
             muted: false,
             loop_buffer: true,
             label: "Existing Layer".to_string(),
+            playback_rate: 1.0,
+            stretch_mode: SamplePitchMode::Varispeed,
+            source_bars: 4.0,
         });
         engine.apply_command(EngineCommand::SetSongArrangement {
             arrangement: Box::new(arr),
@@ -3332,8 +3360,9 @@ mod tests {
         // Arm capture while stopped (starts immediately on first process_frame)
         engine.apply_command(EngineCommand::ArmSongCapture {
             track_index: 1,
-            start_bar: 0,
+            start_bar: 0.0,
             bars: 1,
+            duration_bars: 0.0,
             source: SongCaptureSource::LiveT8NoSong,
             buffer_id: 42,
             clip_id: 420,
@@ -3377,6 +3406,7 @@ mod tests {
             id: 1,
             bar: 0,
             beat: 0,
+            duration_bars: 0.0,
             label: "Build Filter Sweep".to_string(),
             action: SongAutomationAction::SetMasterFilter {
                 value: 0.8,
@@ -3387,6 +3417,7 @@ mod tests {
             id: 2,
             bar: 0,
             beat: 0,
+            duration_bars: 0.0,
             label: "Build Scene B".to_string(),
             action: SongAutomationAction::SetCrossfader {
                 value: 1.0,
@@ -3398,6 +3429,7 @@ mod tests {
             id: 3,
             bar: 1,
             beat: 0,
+            duration_bars: 0.0,
             label: "DROP!".to_string(),
             action: SongAutomationAction::TriggerDropSnapback {
                 release_fx: ReleaseFx::EchoOut,
@@ -3485,12 +3517,15 @@ mod tests {
             id: 70,
             track_index: 0,
             buffer_id: 7,
-            start_bar: 0,
-            length_bars: 4,
+            start_bar: 0.0,
+            length_bars: 4.0,
             gain: 1.0,
             muted: false,
             loop_buffer: true,
             label: "Solo Layer".to_string(),
+            playback_rate: 1.0,
+            stretch_mode: SamplePitchMode::Varispeed,
+            source_bars: 4.0,
         });
 
         engine.apply_command(EngineCommand::SetSongArrangement {
@@ -3532,6 +3567,315 @@ mod tests {
         assert!(
             layer_peak > 0.2,
             "Soloed audio layer must play cleanly (peak={layer_peak})"
+        );
+    }
+
+    #[test]
+    fn song_finish_capture_early_saves_short_sub_bar_clip_with_click_free_tail() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+
+        let mut arr = SongArrangement::default();
+        arr.total_bars = 8;
+        engine.apply_command(EngineCommand::SetSongArrangement {
+            arrangement: Box::new(arr),
+        });
+        engine.apply_command(EngineCommand::SetSongMode { enabled: true });
+
+        // Arm FREE mode capture (bars = 0, duration_bars = 0.0) while stopped -> starts immediately on Play
+        engine.apply_command(EngineCommand::ArmSongCapture {
+            track_index: 2,
+            start_bar: 0.5,
+            bars: 0,
+            duration_bars: 0.0,
+            source: SongCaptureSource::LiveT8NoSong,
+            buffer_id: 77,
+            clip_id: 770,
+            label: "Short Hit".to_string(),
+        });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        // Capture ~0.25 bar (24,000 samples @ 120 BPM / 48 kHz)
+        for _ in 0..24_000 {
+            engine.process_frame();
+        }
+        assert!(engine.telemetry().song_capture_recording);
+
+        // Finish early -> must immediately finalize exact captured buffer & clip!
+        engine.apply_command(EngineCommand::FinishSongCaptureEarly);
+
+        let snap = engine.telemetry();
+        assert!(!snap.song_capture_recording);
+        assert_eq!(snap.song_last_captured_buffer_id, Some(77));
+        assert_eq!(snap.song_last_captured_clip_id, Some(770));
+
+        let buf = engine.song_buffer(77).expect("early captured buffer 77 must exist");
+        assert_eq!(buf.samples_l.len(), 24_000);
+        assert_eq!(buf.samples_r.len(), 24_000);
+        let peak = buf
+            .samples_l
+            .iter()
+            .chain(buf.samples_r.iter())
+            .fold(0.0_f32, |m, &x| m.max(x.abs()));
+        assert!(peak > 0.1, "Captured sub-bar audio must be non-silent (peak={peak})");
+        // Last sample must be faded to 0.0 for click-free tail
+        assert!(
+            buf.samples_l[23_999].abs() < 1e-6 && buf.samples_r[23_999].abs() < 1e-6,
+            "Last sample must be faded to 0.0 (l={}, r={})",
+            buf.samples_l[23_999],
+            buf.samples_r[23_999]
+        );
+
+        let clip = engine
+            .song_studio()
+            .arrangement()
+            .audio_clips
+            .iter()
+            .find(|c| c.id == 770)
+            .expect("clip 770 must be inserted into arrangement");
+        assert!((clip.start_bar - 0.5).abs() < 1e-4);
+        assert!(
+            (clip.length_bars - 0.25).abs() < 1e-3,
+            "Expected length_bars ~0.25, got {}",
+            clip.length_bars
+        );
+        assert!(
+            (clip.source_bars - 0.25).abs() < 1e-3,
+            "Expected source_bars ~0.25, got {}",
+            clip.source_bars
+        );
+    }
+
+    #[test]
+    fn song_audio_clip_varispeed_and_warp_time_stretch_render_clean_audio() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        // Silence live T-8 so we measure pure audio clip playback
+        let mut pat = engine.active_pattern().clone();
+        for v in &mut pat.kit.voices {
+            v.level = 0.0;
+        }
+        pat.bass.muted = true;
+        pat.fx.delay_level = 0.0;
+        pat.fx.reverb_level = 0.0;
+        engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(pat),
+        });
+
+        // 1-bar 440 Hz stereo sine buffer (96,000 samples @ 120 BPM / 48 kHz)
+        let n = 96_000;
+        let sine: Vec<f32> = (0..n)
+            .map(|i| 0.45 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / 48_000.0).sin())
+            .collect();
+        engine.apply_command(EngineCommand::LoadSongBuffer {
+            buffer_id: 50,
+            samples_l: sine.clone(),
+            samples_r: sine,
+        });
+
+        // 1) Varispeed 2.0x non-looping: should sound during first 0.5 bar (48,000 samples) and go silent after
+        let mut arr = SongArrangement::default();
+        arr.total_bars = 4;
+        arr.tracks[0].level = 1.0;
+        arr.tracks[0].sidechain = 0.0;
+        arr.audio_clips.push(SongAudioClip {
+            id: 500,
+            track_index: 0,
+            buffer_id: 50,
+            start_bar: 0.0,
+            length_bars: 1.0,
+            gain: 1.0,
+            muted: false,
+            loop_buffer: false,
+            label: "Varispeed 2x".to_string(),
+            playback_rate: 2.0,
+            stretch_mode: SamplePitchMode::Varispeed,
+            source_bars: 1.0,
+        });
+        engine.apply_command(EngineCommand::SetSongArrangement {
+            arrangement: Box::new(arr.clone()),
+        });
+        engine.apply_command(EngineCommand::SetSongMode { enabled: true });
+        engine.apply_command(EngineCommand::SeekSongPosition { bar_pos: 0.0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        let mut first_half_peak = 0.0_f32;
+        for _ in 0..40_000 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+            first_half_peak = first_half_peak.max(l.abs().max(r.abs()));
+        }
+        assert!(
+            first_half_peak > 0.2,
+            "Varispeed 2x must be audible in first half (peak={first_half_peak})"
+        );
+
+        // Advance past 0.5 bar (50,000 samples) -> 2x non-looping 1-bar buffer has finished!
+        for _ in 0..12_000 {
+            engine.process_frame();
+        }
+        let mut second_half_peak = 0.0_f32;
+        for _ in 0..8_000 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+            second_half_peak = second_half_peak.max(l.abs().max(r.abs()));
+        }
+        assert!(
+            second_half_peak < 1e-3,
+            "Varispeed 2x non-looping 1-bar clip must finish after 0.5 bar (peak={second_half_peak})"
+        );
+
+        // 2) Varispeed 0.5x + TimeStretch 2.0x and 0.5x: verify finite, non-silent, click-free across grain boundaries
+        for (mode, rate) in [
+            (SamplePitchMode::Varispeed, 0.5_f32),
+            (SamplePitchMode::TimeStretch, 2.0_f32),
+            (SamplePitchMode::TimeStretch, 0.5_f32),
+        ] {
+            arr.audio_clips[0].stretch_mode = mode;
+            arr.audio_clips[0].playback_rate = rate;
+            arr.audio_clips[0].loop_buffer = true;
+            engine.apply_command(EngineCommand::SetSongArrangement {
+                arrangement: Box::new(arr.clone()),
+            });
+            engine.apply_command(EngineCommand::SeekSongPosition { bar_pos: 0.0 });
+
+            let mut peak = 0.0_f32;
+            let mut max_step_delta = 0.0_f32;
+            let mut prev_l = 0.0_f32;
+            // Run 12,000 samples (~250ms, spanning ~6 OLA grain boundaries)
+            for i in 0..12_000 {
+                let (l, r) = engine.process_frame();
+                assert!(l.is_finite() && r.is_finite(), "NaN/inf for {mode:?} rate={rate}");
+                peak = peak.max(l.abs().max(r.abs()));
+                if i > 64 {
+                    max_step_delta = max_step_delta.max((l - prev_l).abs());
+                }
+                prev_l = l;
+            }
+            assert!(
+                peak > 0.15,
+                "{mode:?} rate={rate} must produce audible pitched energy (peak={peak})"
+            );
+            assert!(
+                max_step_delta < 0.35,
+                "{mode:?} rate={rate} must stay click-free across grain boundaries (max_delta={max_step_delta})"
+            );
+        }
+    }
+
+    #[test]
+    fn song_bounded_fx_regions_apply_only_inside_span_and_auto_restore_on_exit() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+
+        let mut arr = SongArrangement::default();
+        arr.total_bars = 4;
+        arr.loop_enabled = false;
+        // Bar 0.0..1.0: MasterFilter ramp 0.0 -> 0.8
+        arr.automation_events.push(SongAutomationEvent {
+            id: 1,
+            bar: 0,
+            beat: 0,
+            duration_bars: 1.0,
+            label: "Filter Sweep".to_string(),
+            action: SongAutomationAction::SetMasterFilter {
+                value: 0.8,
+                ramp_bars: 1,
+            },
+        });
+        // Bar 1.0..2.0: Kill Bass
+        arr.automation_events.push(SongAutomationEvent {
+            id: 2,
+            bar: 1,
+            beat: 0,
+            duration_bars: 1.0,
+            label: "Kill Bass".to_string(),
+            action: SongAutomationAction::SetIsolator {
+                low: 1.0,
+                mid: 1.0,
+                high: 1.0,
+                low_kill: true,
+                mid_kill: false,
+                high_kill: false,
+            },
+        });
+        // Bar 2.0..2.5: Tape Stop Punch-In FX
+        arr.automation_events.push(SongAutomationEvent {
+            id: 3,
+            bar: 2,
+            beat: 0,
+            duration_bars: 0.5,
+            label: "Tape Stop".to_string(),
+            action: SongAutomationAction::SetPunchInFx {
+                fx: PunchInFx::TapeStop,
+            },
+        });
+
+        engine.apply_command(EngineCommand::SetSongArrangement {
+            arrangement: Box::new(arr),
+        });
+        engine.apply_command(EngineCommand::SetSongMode { enabled: true });
+        engine.apply_command(EngineCommand::SeekSongPosition { bar_pos: 0.0 });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+
+        // 1 bar @ 120 BPM / 48 kHz = 96,000 samples
+        // Advance to bar 0.5 (48,000 samples): filter ~0.40, kill_low == false
+        for _ in 0..48_000 {
+            engine.process_frame();
+        }
+        assert!(
+            (engine.master_dj_params().filter - 0.40).abs() < 0.05,
+            "At bar 0.5, bounded filter ramp should be ~0.40, got {}",
+            engine.master_dj_params().filter
+        );
+        assert!(!engine.master_dj_params().kill_low);
+        assert_eq!(engine.master_dj_params().punch_in, PunchInFx::Off);
+
+        // Advance to bar 1.5 (+96,000 samples): kill_low == true, filter restored to 0.0
+        for _ in 0..96_000 {
+            engine.process_frame();
+        }
+        assert!(engine.master_dj_params().kill_low, "At bar 1.5, Kill Bass must be active");
+        assert!(
+            engine.master_dj_params().filter.abs() < 1e-4,
+            "At bar 1.5, filter must be auto-restored to 0.0, got {}",
+            engine.master_dj_params().filter
+        );
+        assert_eq!(engine.master_dj_params().punch_in, PunchInFx::Off);
+
+        // Advance to bar 2.25 (+72,000 samples): kill_low restored to false, punch_in == TapeStop
+        for _ in 0..72_000 {
+            engine.process_frame();
+        }
+        assert!(!engine.master_dj_params().kill_low, "At bar 2.25, Kill Bass must auto-restore");
+        assert_eq!(
+            engine.master_dj_params().punch_in,
+            PunchInFx::TapeStop,
+            "At bar 2.25, TapeStop must be active"
+        );
+
+        // Advance to bar 2.75 (+48,000 samples): punch_in restored to Off
+        for _ in 0..48_000 {
+            engine.process_frame();
+        }
+        assert_eq!(
+            engine.master_dj_params().punch_in,
+            PunchInFx::Off,
+            "At bar 2.75, PunchInFx must auto-restore to Off"
+        );
+
+        // Verify seek auto-restore: seek into Kill Bass (bar 1.5), process 1 frame, then seek outside (bar 3.0)
+        engine.apply_command(EngineCommand::SeekSongPosition { bar_pos: 1.5 });
+        engine.process_frame();
+        assert!(engine.master_dj_params().kill_low);
+        engine.apply_command(EngineCommand::SeekSongPosition { bar_pos: 3.0 });
+        engine.process_frame();
+        assert!(
+            !engine.master_dj_params().kill_low,
+            "Seeking outside Kill Bass region must auto-restore kill_low to false"
         );
     }
 }

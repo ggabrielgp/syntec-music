@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::params::{PunchInFx, ReleaseFx};
+use crate::params::{PunchInFx, ReleaseFx, SamplePitchMode};
 
 pub const MAX_SONG_AUDIO_TRACKS: usize = 8;
 pub const MAX_SONG_BARS: u16 = 128;
@@ -32,8 +32,8 @@ fn default_track_sidechain() -> f32 {
     0.25
 }
 
-fn default_length_bars() -> u16 {
-    4
+fn default_length_bars() -> f32 {
+    4.0
 }
 
 /// Audio source tapped by the internal multi-layer capture recorder.
@@ -102,9 +102,9 @@ impl SongTrackParams {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SongPatternClip {
     pub id: u32,
-    pub start_bar: u16,
+    pub start_bar: f32,
     #[serde(default = "default_length_bars")]
-    pub length_bars: u16,
+    pub length_bars: f32,
     pub pattern_index: usize,
     #[serde(default)]
     pub muted: bool,
@@ -124,9 +124,9 @@ pub struct SongAudioClip {
     pub id: u32,
     pub track_index: usize,
     pub buffer_id: u32,
-    pub start_bar: u16,
+    pub start_bar: f32,
     #[serde(default = "default_length_bars")]
-    pub length_bars: u16,
+    pub length_bars: f32,
     #[serde(default = "default_one")]
     pub gain: f32,
     #[serde(default)]
@@ -135,6 +135,12 @@ pub struct SongAudioClip {
     pub loop_buffer: bool,
     #[serde(default)]
     pub label: String,
+    #[serde(default = "default_one")]
+    pub playback_rate: f32,
+    #[serde(default)]
+    pub stretch_mode: SamplePitchMode,
+    #[serde(default)]
+    pub source_bars: f32,
 }
 
 /// Sample-accurate automation & drop action scheduled on the Drops/FX lane.
@@ -181,6 +187,9 @@ pub struct SongAutomationEvent {
     /// Quarter-note beat inside the bar (0..=3).
     #[serde(default)]
     pub beat: u8,
+    /// Bounded FX region duration in bars (`0.0` = legacy point-in-time event).
+    #[serde(default)]
+    pub duration_bars: f32,
     #[serde(default)]
     pub label: String,
     pub action: SongAutomationAction,
@@ -251,15 +260,48 @@ impl SongArrangement {
             *t = t.clone().clamped();
         }
         for c in &mut self.pattern_clips {
-            c.length_bars = c.length_bars.max(1);
+            c.start_bar = if c.start_bar.is_finite() {
+                c.start_bar.max(0.0)
+            } else {
+                0.0
+            };
+            c.length_bars = if c.length_bars.is_finite() {
+                c.length_bars.max(0.25)
+            } else {
+                1.0
+            };
         }
         for c in &mut self.audio_clips {
             c.track_index = c.track_index.min(MAX_SONG_AUDIO_TRACKS - 1);
-            c.length_bars = c.length_bars.max(1);
+            c.start_bar = if c.start_bar.is_finite() {
+                c.start_bar.max(0.0)
+            } else {
+                0.0
+            };
+            c.length_bars = if c.length_bars.is_finite() {
+                c.length_bars.max(0.0625)
+            } else {
+                1.0
+            };
             c.gain = c.gain.clamp(0.0, 2.0);
+            c.playback_rate = if c.playback_rate.is_finite() {
+                c.playback_rate.clamp(0.25, 4.0)
+            } else {
+                1.0
+            };
+            c.source_bars = if c.source_bars.is_finite() && c.source_bars > 0.0 {
+                c.source_bars.max(0.0625)
+            } else {
+                c.length_bars
+            };
         }
         for e in &mut self.automation_events {
             e.beat = e.beat.min(3);
+            e.duration_bars = if e.duration_bars.is_finite() {
+                e.duration_bars.clamp(0.0, MAX_SONG_BARS as f32)
+            } else {
+                0.0
+            };
         }
         self
     }
@@ -288,6 +330,8 @@ pub struct SongFrameDirective {
     pub automation_count: usize,
     pub master_filter_override: Option<f32>,
     pub crossfader_override: Option<f32>,
+    pub isolator_override: Option<(f32, f32, f32, bool, bool, bool)>,
+    pub punch_in_override: Option<PunchInFx>,
     pub song_ended: bool,
 }
 
@@ -299,6 +343,8 @@ impl Default for SongFrameDirective {
             automation_count: 0,
             master_filter_override: None,
             crossfader_override: None,
+            isolator_override: None,
+            punch_in_override: None,
             song_ended: false,
         }
     }
@@ -390,8 +436,9 @@ struct SongCaptureState {
     armed: bool,
     recording: bool,
     track_index: usize,
-    start_bar: u16,
+    start_bar: f32,
     bars: u8,
+    duration_bars: f32,
     source: SongCaptureSource,
     buffer_id: u32,
     clip_id: u32,
@@ -410,8 +457,9 @@ impl Default for SongCaptureState {
             armed: false,
             recording: false,
             track_index: 0,
-            start_bar: 0,
+            start_bar: 0.0,
             bars: 4,
+            duration_bars: 4.0,
             source: SongCaptureSource::LiveT8NoSong,
             buffer_id: 0,
             clip_id: 0,
@@ -437,6 +485,10 @@ pub struct SongStudio {
     last_pattern_index: Option<usize>,
     filter_ramp: Option<LinearRamp>,
     crossfader_ramp: Option<LinearRamp>,
+    bounded_isolator_active: bool,
+    bounded_filter_active: bool,
+    bounded_crossfader_active: bool,
+    bounded_punch_in_active: bool,
     capture: SongCaptureState,
 }
 
@@ -458,6 +510,10 @@ impl SongStudio {
             last_pattern_index: None,
             filter_ramp: None,
             crossfader_ramp: None,
+            bounded_isolator_active: false,
+            bounded_filter_active: false,
+            bounded_crossfader_active: false,
+            bounded_punch_in_active: false,
             capture: SongCaptureState::default(),
         }
     }
@@ -471,6 +527,10 @@ impl SongStudio {
         if !enabled {
             self.filter_ramp = None;
             self.crossfader_ramp = None;
+            self.bounded_isolator_active = false;
+            self.bounded_filter_active = false;
+            self.bounded_crossfader_active = false;
+            self.bounded_punch_in_active = false;
             for f in &mut self.track_filters {
                 f.reset();
             }
@@ -588,8 +648,9 @@ impl SongStudio {
     pub fn arm_capture(
         &mut self,
         track_index: usize,
-        start_bar: u16,
+        start_bar: f32,
         bars: u8,
+        duration_bars: f32,
         source: SongCaptureSource,
         buffer_id: u32,
         clip_id: u32,
@@ -598,17 +659,30 @@ impl SongStudio {
         sample_rate: f32,
         engine_playing: bool,
     ) {
-        let clamped_bars = bars.clamp(1, 16);
+        let effective_bars = if duration_bars.is_finite() && duration_bars > 0.0 {
+            duration_bars.clamp(0.0625, 16.0)
+        } else if bars == 0 {
+            // FREE mode: record up to 16 bars until stopped early
+            16.0
+        } else {
+            bars.clamp(1, 16) as f32
+        };
         let safe_bpm = bpm.clamp(40.0, 300.0);
         let sr = sample_rate.max(8_000.0);
         // Cap capture at ~40 seconds stereo (~1.92M frames @ 48 kHz) to bound RAM safely on iPad/WASM.
         let max_frames = (sr * 40.0).ceil() as usize;
-        let target_len = ((60.0 / safe_bpm) * 4.0 * clamped_bars as f32 * sr)
+        let target_len = ((60.0 / safe_bpm) * 4.0 * effective_bars * sr)
             .round()
             .clamp(64.0, max_frames as f32) as usize;
+        let max_start = (self.arrangement.total_bars as f32 - 0.0625).max(0.0);
         self.capture.track_index = track_index.min(MAX_SONG_AUDIO_TRACKS - 1);
-        self.capture.start_bar = start_bar.min(self.arrangement.total_bars.saturating_sub(1));
-        self.capture.bars = clamped_bars;
+        self.capture.start_bar = if start_bar.is_finite() {
+            start_bar.clamp(0.0, max_start)
+        } else {
+            0.0
+        };
+        self.capture.bars = bars;
+        self.capture.duration_bars = effective_bars;
         self.capture.source = source;
         self.capture.buffer_id = buffer_id;
         self.capture.clip_id = clip_id;
@@ -628,6 +702,68 @@ impl SongStudio {
             self.capture.armed = false;
             self.capture.recording = true;
         }
+    }
+
+    pub fn finish_capture_early(&mut self, bpm: f32, sample_rate: f32) {
+        if !self.capture.recording || self.capture.write_pos < 64 {
+            self.cancel_capture();
+            return;
+        }
+        self.finalize_capture_buffer(bpm, sample_rate);
+    }
+
+    fn finalize_capture_buffer(&mut self, bpm: f32, sample_rate: f32) {
+        let len = self.capture.write_pos.min(self.capture.buf_l.len());
+        if len < 64 {
+            self.cancel_capture();
+            return;
+        }
+        let buffer_id = self.capture.buffer_id;
+        let clip_id = self.capture.clip_id;
+        let mut samples_l = self.capture.buf_l[..len].to_vec();
+        let mut samples_r = self.capture.buf_r[..len].to_vec();
+
+        // Short 64-sample click-free linear fade-out at the end
+        let fade = len.min(64);
+        for i in 0..fade {
+            let gain = (fade - 1 - i) as f32 / fade as f32;
+            let idx = len - fade + i;
+            samples_l[idx] *= gain;
+            samples_r[idx] *= gain;
+        }
+
+        let safe_bpm = bpm.clamp(40.0, 300.0);
+        let sr = sample_rate.max(8_000.0);
+        let samples_per_bar = (60.0 / safe_bpm) * 4.0 * sr;
+        let captured_bars = (len as f32 / samples_per_bar).max(0.0625);
+
+        self.load_buffer(buffer_id, samples_l, samples_r);
+
+        // Replace or append clip on the arrangement so audio plays immediately in Song mode
+        self.arrangement.audio_clips.retain(|c| c.id != clip_id);
+        self.arrangement.audio_clips.push(SongAudioClip {
+            id: clip_id,
+            track_index: self.capture.track_index,
+            buffer_id,
+            start_bar: self.capture.start_bar,
+            length_bars: captured_bars,
+            gain: 1.0,
+            muted: false,
+            loop_buffer: true,
+            label: self.capture.label.clone(),
+            playback_rate: 1.0,
+            stretch_mode: SamplePitchMode::Varispeed,
+            source_bars: captured_bars,
+        });
+
+        self.capture.last_captured_buffer_id = Some(buffer_id);
+        self.capture.last_captured_clip_id = Some(clip_id);
+        self.capture.recording = false;
+        self.capture.armed = false;
+        self.capture.write_pos = 0;
+        self.capture.target_len = 0;
+        self.capture.buf_l.clear();
+        self.capture.buf_r.clear();
     }
 
     pub fn cancel_capture(&mut self) {
@@ -708,10 +844,11 @@ impl SongStudio {
 
         if !self.arrangement.pattern_clips.is_empty() {
             dir.pattern_eval.lane_controls_pattern = true;
+            let pos_bars = (self.playhead_bars + 1.0e-9).max(0.0);
             if let Some(clip) = self.arrangement.pattern_clips.iter().find(|c| {
                 !c.muted
-                    && bar_idx >= c.start_bar
-                    && bar_idx < c.start_bar.saturating_add(c.length_bars)
+                    && pos_bars >= c.start_bar as f64
+                    && pos_bars < (c.start_bar as f64 + c.length_bars as f64)
             }) {
                 dir.pattern_eval.active_pattern = Some(clip.pattern_index);
                 dir.pattern_eval.drum_mute_mask = if t8_silenced { 0x3F } else { clip.drum_mute_mask };
@@ -733,10 +870,13 @@ impl SongStudio {
             dir.pattern_eval.bass_muted = true;
         }
 
-        // 2. Fire bar/beat-aligned Automation Events on beat entry
+        // 2. Fire bar/beat-aligned point-in-time Automation Events (duration_bars == 0.0) on beat entry
         if self.last_evaluated_beat != Some(global_beat) {
             self.last_evaluated_beat = Some(global_beat);
             for ev in &self.arrangement.automation_events {
+                if ev.duration_bars > 0.0 {
+                    continue;
+                }
                 if ev.bar == bar_idx && ev.beat == beat_idx {
                     match ev.action {
                         SongAutomationAction::SetMasterFilter { value, ramp_bars }
@@ -786,7 +926,7 @@ impl SongStudio {
             }
         }
 
-        // 3. Evaluate continuous smooth ramps
+        // 3. Evaluate continuous smooth ramps (legacy point-in-time events)
         if let Some(ramp) = self.filter_ramp {
             let (val, done) = ramp.eval(self.playhead_bars);
             dir.master_filter_override = Some(val);
@@ -800,6 +940,100 @@ impl SongStudio {
             if done {
                 self.crossfader_ramp = None;
             }
+        }
+
+        // 3b. Evaluate WYSIWYG bounded FX regions (duration_bars > 0.0) with auto-restore on exit/seek
+        let pos_bars_fx = (self.playhead_bars + 1.0e-9).max(0.0);
+        let mut active_isolator: Option<(f32, f32, f32, bool, bool, bool)> = None;
+        let mut active_filter: Option<f32> = None;
+        let mut active_crossfader: Option<f32> = None;
+        let mut active_punch_in: Option<PunchInFx> = None;
+
+        for ev in &self.arrangement.automation_events {
+            if ev.duration_bars <= 0.0 {
+                continue;
+            }
+            let ev_start = ev.bar as f64 + ev.beat as f64 * 0.25;
+            let ev_dur = ev.duration_bars as f64;
+            let ev_end = ev_start + ev_dur;
+            if pos_bars_fx < ev_start || pos_bars_fx >= ev_end {
+                continue;
+            }
+            match ev.action {
+                SongAutomationAction::SetIsolator {
+                    low,
+                    mid,
+                    high,
+                    low_kill,
+                    mid_kill,
+                    high_kill,
+                } => {
+                    active_isolator = Some((
+                        low.clamp(0.0, 2.0),
+                        mid.clamp(0.0, 2.0),
+                        high.clamp(0.0, 2.0),
+                        low_kill,
+                        mid_kill,
+                        high_kill,
+                    ));
+                }
+                SongAutomationAction::SetMasterFilter { value, ramp_bars } => {
+                    let target = value.clamp(-1.0, 1.0);
+                    let v = if ramp_bars > 0 {
+                        let t = ((pos_bars_fx - ev_start) / ev_dur).clamp(0.0, 1.0) as f32;
+                        target * t
+                    } else {
+                        target
+                    };
+                    active_filter = Some(v);
+                }
+                SongAutomationAction::SetCrossfader { value, ramp_bars } => {
+                    let target = value.clamp(0.0, 1.0);
+                    let v = if ramp_bars > 0 {
+                        let t = ((pos_bars_fx - ev_start) / ev_dur).clamp(0.0, 1.0) as f32;
+                        target * t
+                    } else {
+                        target
+                    };
+                    active_crossfader = Some(v);
+                }
+                SongAutomationAction::SetPunchInFx { fx } => {
+                    active_punch_in = Some(fx);
+                }
+                _ => {}
+            }
+        }
+
+        if let Some(iso) = active_isolator {
+            dir.isolator_override = Some(iso);
+            self.bounded_isolator_active = true;
+        } else if self.bounded_isolator_active {
+            dir.isolator_override = Some((1.0, 1.0, 1.0, false, false, false));
+            self.bounded_isolator_active = false;
+        }
+
+        if let Some(f) = active_filter {
+            dir.master_filter_override = Some(f);
+            self.bounded_filter_active = true;
+        } else if self.bounded_filter_active {
+            dir.master_filter_override = Some(0.0);
+            self.bounded_filter_active = false;
+        }
+
+        if let Some(xf) = active_crossfader {
+            dir.crossfader_override = Some(xf);
+            self.bounded_crossfader_active = true;
+        } else if self.bounded_crossfader_active {
+            dir.crossfader_override = Some(0.0);
+            self.bounded_crossfader_active = false;
+        }
+
+        if let Some(fx) = active_punch_in {
+            dir.punch_in_override = Some(fx);
+            self.bounded_punch_in_active = true;
+        } else if self.bounded_punch_in_active {
+            dir.punch_in_override = Some(PunchInFx::Off);
+            self.bounded_punch_in_active = false;
         }
 
         // 4. Advance continuous playhead by 1 sample
@@ -846,7 +1080,7 @@ impl SongStudio {
                 continue;
             }
             let start = clip.start_bar as f64;
-            let end = clip.start_bar.saturating_add(clip.length_bars) as f64;
+            let end = clip.start_bar as f64 + clip.length_bars as f64;
             if pos_bars < start || pos_bars >= end {
                 continue;
             }
@@ -862,18 +1096,42 @@ impl SongStudio {
             if buf_len == 0 {
                 continue;
             }
-            let offset_samples = ((pos_bars - start) * samples_per_bar).floor() as usize;
-            let sample_idx = if offset_samples < buf_len {
-                offset_samples
-            } else if clip.loop_buffer {
-                offset_samples % buf_len
+            let offset_samples = ((pos_bars - start) * samples_per_bar).max(0.0);
+            let rate = clip.playback_rate.clamp(0.25, 4.0) as f64;
+            let (sl, sr_sample) = if clip.stretch_mode == SamplePitchMode::TimeStretch
+                && (rate - 1.0).abs() > 1e-3
+            {
+                // Stateless, deterministic, zero-allocation 2-grain Hann OLA Time-Stretch (~42ms grain)
+                let g = (sr as f64 * 0.042).clamp(512.0, 4096.0);
+                let half_g = g * 0.5;
+
+                // Grain 0
+                let k0 = (offset_samples / g).floor();
+                let grain0_start_out = k0 * g;
+                let phase0 = (offset_samples - grain0_start_out) / g;
+                let win0 = (0.5 * (1.0 - (2.0 * std::f64::consts::PI * phase0).cos())) as f32;
+                let src_pos0 = grain0_start_out * rate + (offset_samples - grain0_start_out);
+
+                // Grain 1 (shifted by G * 0.5 so win0 + win1 == 1.0 exactly)
+                let k1 = ((offset_samples + half_g) / g).floor();
+                let grain1_start_out = k1 * g - half_g;
+                let phase1 = (offset_samples - grain1_start_out) / g;
+                let win1 = (0.5 * (1.0 - (2.0 * std::f64::consts::PI * phase1).cos())) as f32;
+                let anchor1 = grain1_start_out.max(0.0);
+                let src_pos1 = anchor1 * rate + (offset_samples - anchor1);
+
+                let (l0, r0) = read_buf_interp(buf, buf_len, src_pos0, clip.loop_buffer);
+                let (l1, r1) = read_buf_interp(buf, buf_len, src_pos1, clip.loop_buffer);
+                (l0 * win0 + l1 * win1, r0 * win0 + r1 * win1)
             } else {
-                continue;
+                // Varispeed (or unity 1.0x): fractional linear interpolation
+                let src_pos = offset_samples * rate;
+                read_buf_interp(buf, buf_len, src_pos, clip.loop_buffer)
             };
 
             let gain = clip.gain.clamp(0.0, 2.0);
-            track_l[t_idx] += buf.samples_l[sample_idx] * gain;
-            track_r[t_idx] += buf.samples_r[sample_idx] * gain;
+            track_l[t_idx] += sl * gain;
+            track_r[t_idx] += sr_sample * gain;
             track_active[t_idx] = true;
         }
 
@@ -920,6 +1178,8 @@ impl SongStudio {
         bass: f32,
         full_l: f32,
         full_r: f32,
+        bpm: f32,
+        sample_rate: f32,
     ) {
         if !self.capture.recording {
             return;
@@ -936,35 +1196,39 @@ impl SongStudio {
             self.capture.write_pos += 1;
         }
         if self.capture.write_pos >= self.capture.target_len {
-            let len = self.capture.write_pos.min(self.capture.buf_l.len());
-            let buffer_id = self.capture.buffer_id;
-            let clip_id = self.capture.clip_id;
-            let samples_l = self.capture.buf_l[..len].to_vec();
-            let samples_r = self.capture.buf_r[..len].to_vec();
-            self.load_buffer(buffer_id, samples_l, samples_r);
-
-            // Replace or append clip on the arrangement so audio plays immediately in Song mode
-            self.arrangement.audio_clips.retain(|c| c.id != clip_id);
-            self.arrangement.audio_clips.push(SongAudioClip {
-                id: clip_id,
-                track_index: self.capture.track_index,
-                buffer_id,
-                start_bar: self.capture.start_bar,
-                length_bars: self.capture.bars as u16,
-                gain: 1.0,
-                muted: false,
-                loop_buffer: true,
-                label: self.capture.label.clone(),
-            });
-
-            self.capture.last_captured_buffer_id = Some(buffer_id);
-            self.capture.last_captured_clip_id = Some(clip_id);
-            self.capture.recording = false;
-            self.capture.armed = false;
-            self.capture.write_pos = 0;
-            self.capture.target_len = 0;
-            self.capture.buf_l.clear();
-            self.capture.buf_r.clear();
+            self.finalize_capture_buffer(bpm, sample_rate);
         }
     }
+}
+
+#[inline]
+fn read_buf_interp(
+    buf: &SongAudioBuffer,
+    buf_len: usize,
+    pos: f64,
+    loop_buffer: bool,
+) -> (f32, f32) {
+    if buf_len == 0 || pos < 0.0 {
+        return (0.0, 0.0);
+    }
+    let len_f = buf_len as f64;
+    let wrapped = if pos < len_f {
+        pos
+    } else if loop_buffer {
+        pos.rem_euclid(len_f)
+    } else {
+        return (0.0, 0.0);
+    };
+    let i0 = (wrapped.floor() as usize).min(buf_len - 1);
+    let frac = (wrapped - i0 as f64) as f32;
+    let i1 = if i0 + 1 < buf_len {
+        i0 + 1
+    } else if loop_buffer {
+        0
+    } else {
+        i0
+    };
+    let l = buf.samples_l[i0] + (buf.samples_l[i1] - buf.samples_l[i0]) * frac;
+    let r = buf.samples_r[i0] + (buf.samples_r[i1] - buf.samples_r[i0]) * frac;
+    (l, r)
 }

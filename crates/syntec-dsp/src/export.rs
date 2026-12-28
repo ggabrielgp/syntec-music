@@ -266,8 +266,8 @@ mod tests {
         arr.loop_enabled = false;
         arr.pattern_clips.push(SongPatternClip {
             id: 1,
-            start_bar: 0,
-            length_bars: 1,
+            start_bar: 0.0,
+            length_bars: 1.0,
             pattern_index: 0,
             muted: false,
             drum_mute_mask: 0,
@@ -276,8 +276,8 @@ mod tests {
         });
         arr.pattern_clips.push(SongPatternClip {
             id: 2,
-            start_bar: 1,
-            length_bars: 1,
+            start_bar: 1.0,
+            length_bars: 1.0,
             pattern_index: 1,
             muted: false,
             drum_mute_mask: 0,
@@ -288,17 +288,21 @@ mod tests {
             id: 10,
             track_index: 0,
             buffer_id: 99,
-            start_bar: 0,
-            length_bars: 2,
+            start_bar: 0.0,
+            length_bars: 2.0,
             gain: 0.7,
             muted: false,
             loop_buffer: true,
             label: "Layer 1".to_string(),
+            playback_rate: 1.0,
+            stretch_mode: crate::params::SamplePitchMode::Varispeed,
+            source_bars: 2.0,
         });
         arr.automation_events.push(SongAutomationEvent {
             id: 5,
             bar: 1,
             beat: 0,
+            duration_bars: 0.0,
             label: "Drop!".to_string(),
             action: SongAutomationAction::TriggerDropSnapback {
                 release_fx: crate::params::ReleaseFx::EchoOut,
