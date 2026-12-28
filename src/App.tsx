@@ -2381,108 +2381,113 @@ export default function App() {
             />
           ) : (
             <>
-              <span>{statusMessage}</span>
-              <span style={{ opacity: 0.58 }}>
-                · {patternCode(bank.active_pattern)} ({activePattern.name}) · RHY {activePattern.last_step}S / BAS{" "}
-                {activePattern.bass_last_step}S
-                {isTauri ? ` · ${Math.round(sampleRate)} Hz` : ""}
+              <span
+                className={`t8-status-chip ${/error|warn|fail/i.test(statusMessage) ? "is-alert" : ""}`}
+                title={`${statusMessage} · ${patternCode(bank.active_pattern)} (${activePattern.name}) · RHY ${activePattern.last_step}S / BAS ${activePattern.bass_last_step}S${isTauri ? ` · ${Math.round(sampleRate)} Hz` : ""}`}
+              >
+                <span className="t8-status-dot" aria-hidden="true" />
+                {/error|warn|fail/i.test(statusMessage)
+                  ? statusMessage
+                  : `${patternCode(bank.active_pattern)} · ${activePattern.name}`}
               </span>
+              {songStudio.songMode &&
+                (songStudio.arrangement.t8_muted ||
+                  songStudio.arrangement.tracks.some(
+                    (t) => t.solo && !songStudio.arrangement.t8_solo
+                  )) && (
+                  <button
+                    className="t8-desk-pill"
+                    onClick={() => {
+                      songStudio.setT8Muted(false);
+                      songStudio.arrangement.tracks.forEach((t, idx) => {
+                        if (t.solo) songStudio.updateTrackParams(idx, { solo: false });
+                      });
+                    }}
+                    title="T-8 está silenciado por Song Studio (Mute o Solo en una capa). Clic para reactivar el sonido del T-8."
+                    style={{
+                      background: "rgba(245, 158, 11, 0.22)",
+                      borderColor: "rgba(245, 158, 11, 0.75)",
+                      color: "#fbbf24",
+                      fontWeight: 700,
+                    }}
+                  >
+                    T-8 MUTE (STUDIO)
+                  </button>
+                )}
+              {isTauri && (
+                <select
+                  className="t8-desk-select"
+                  value={activeAudioDevice}
+                  onChange={(e) => {
+                    void selectAudioDevice(e.target.value);
+                  }}
+                  title={
+                    activeAudioDevice
+                      ? `Salida de audio: ${activeAudioDevice}`
+                      : "Seleccionar salida de audio"
+                  }
+                  style={{ maxWidth: 185 }}
+                >
+                  {activeAudioDevice && !audioDevices.includes(activeAudioDevice) && (
+                    <option value={activeAudioDevice}>🔊 {activeAudioDevice}</option>
+                  )}
+                  {audioDevices.map((dev) => (
+                    <option key={dev} value={dev}>
+                      🔊 {dev}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {isTauri && (() => {
+                const peakLevel = Math.min(1, (telemetry.peak_left + telemetry.peak_right) * 0.5);
+                const pct = Math.round(peakLevel * 100);
+                return (
+                  <span
+                    className="t8-desk-pill"
+                    title={`Nivel de salida: L ${Math.round(telemetry.peak_left * 100)}% / R ${Math.round(telemetry.peak_right * 100)}%`}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 5,
+                      cursor: "default",
+                      padding: "3px 7px",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 30,
+                        height: 6,
+                        borderRadius: 3,
+                        background: "rgba(255,255,255,0.12)",
+                        overflow: "hidden",
+                        display: "inline-block",
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: "block",
+                          height: "100%",
+                          width: `${pct}%`,
+                          background:
+                            peakLevel > 0.85
+                              ? "#ef4444"
+                              : peakLevel > 0.02
+                                ? "#22c55e"
+                                : "transparent",
+                          transition: "width 60ms linear",
+                        }}
+                      />
+                    </span>
+                    <span style={{ fontVariantNumeric: "tabular-nums", fontSize: 10, opacity: 0.78 }}>
+                      {pct}%
+                    </span>
+                  </span>
+                );
+              })()}
             </>
           )}
         </div>
         <div className="t8-top-status-right">
-          {songStudio.songMode &&
-            (songStudio.arrangement.t8_muted ||
-              songStudio.arrangement.tracks.some((t) => t.solo && !songStudio.arrangement.t8_solo)) && (
-              <button
-                className="t8-desk-pill"
-                onClick={() => {
-                  songStudio.setT8Muted(false);
-                  songStudio.arrangement.tracks.forEach((t, idx) => {
-                    if (t.solo) songStudio.updateTrackParams(idx, { solo: false });
-                  });
-                }}
-                title="T-8 está silenciado por Song Studio (Mute o Solo en una capa). Clic para reactivar el sonido del T-8."
-                style={{
-                  background: "rgba(245, 158, 11, 0.22)",
-                  borderColor: "rgba(245, 158, 11, 0.75)",
-                  color: "#fbbf24",
-                  fontWeight: 700,
-                }}
-              >
-                T-8 MUTE (STUDIO)
-              </button>
-            )}
-          {isTauri && (
-            <select
-              className="t8-desk-select"
-              value={activeAudioDevice}
-              onChange={(e) => {
-                void selectAudioDevice(e.target.value);
-              }}
-              title={
-                activeAudioDevice
-                  ? `Audio output device: ${activeAudioDevice}`
-                  : "Select audio output device"
-              }
-              style={{ maxWidth: 190 }}
-            >
-              {activeAudioDevice && !audioDevices.includes(activeAudioDevice) && (
-                <option value={activeAudioDevice}>🔊 {activeAudioDevice}</option>
-              )}
-              {audioDevices.map((dev) => (
-                <option key={dev} value={dev}>
-                  🔊 {dev}
-                </option>
-              ))}
-            </select>
-          )}
-          {isTauri && (() => {
-            const peakLevel = Math.min(1, (telemetry.peak_left + telemetry.peak_right) * 0.5);
-            const pct = Math.round(peakLevel * 100);
-            return (
-              <span
-                className="t8-desk-pill"
-                title={`Live audio output peak: L ${Math.round(telemetry.peak_left * 100)}% / R ${Math.round(telemetry.peak_right * 100)}%`}
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 5,
-                  cursor: "default",
-                  padding: "2px 6px",
-                }}
-              >
-                <span
-                  style={{
-                    width: 32,
-                    height: 6,
-                    borderRadius: 3,
-                    background: "rgba(255,255,255,0.12)",
-                    overflow: "hidden",
-                    display: "inline-block",
-                  }}
-                >
-                  <span
-                    style={{
-                      display: "block",
-                      height: "100%",
-                      width: `${pct}%`,
-                      background:
-                        peakLevel > 0.85
-                          ? "#ef4444"
-                          : peakLevel > 0.02
-                            ? "#22c55e"
-                            : "transparent",
-                      transition: "width 60ms linear",
-                    }}
-                  />
-                </span>
-                <span style={{ fontVariantNumeric: "tabular-nums", fontSize: 10, opacity: 0.78 }}>
-                  {pct}%
-                </span>
-              </span>
-            );
-          })()}
           <button
             className={`t8-desk-pill t8-studio-entry ${songStudioOpen ? "is-active" : ""} ${
               songStudio.songMode ? "is-song-on" : ""
@@ -2583,21 +2588,25 @@ export default function App() {
             <Settings size={11} /> CONFIG
           </button>
           <span className="t8-export-cluster">
-            <select
-              className="t8-desk-select"
-              value={exportBars}
-              onChange={(e) => setExportBars(Number(e.target.value))}
-              title="Compases a exportar a WAV"
-            >
-              {[1, 2, 4, 8].map((b) => (
-                <option key={b} value={b}>
-                  {b}B
-                </option>
-              ))}
-            </select>
-            <button className="t8-desk-pill" onClick={() => exportWav(exportBars)}>
-              <Download size={11} /> WAV
-            </button>
+            {!songStudioOpen && (
+              <>
+                <select
+                  className="t8-desk-select"
+                  value={exportBars}
+                  onChange={(e) => setExportBars(Number(e.target.value))}
+                  title="Compases a exportar a WAV"
+                >
+                  {[1, 2, 4, 8].map((b) => (
+                    <option key={b} value={b}>
+                      {b}B
+                    </option>
+                  ))}
+                </select>
+                <button className="t8-desk-pill" onClick={() => exportWav(exportBars)}>
+                  <Download size={11} /> WAV
+                </button>
+              </>
+            )}
             <button className="t8-desk-pill" onClick={handleSaveBank} title="Guardar banco de 64 patrones">
               <Save size={11} /> WRITE
             </button>

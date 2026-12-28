@@ -576,10 +576,22 @@ export function useSongStudio(opts: UseSongStudioOptions) {
       const patName = bankRef.current.patterns[patIdx]?.name || `Pattern ${patIdx + 1}`;
       const id = nextPatternClipIdRef.current++;
 
+      const existingAtBar = arrangementRef.current.pattern_clips.find(
+        (c) => startBar >= c.start_bar && startBar < c.start_bar + c.length_bars
+      );
+      if (existingAtBar) {
+        return existingAtBar;
+      }
+
+      const nextClipStart = arrangementRef.current.pattern_clips
+        .filter((c) => c.start_bar > startBar)
+        .reduce((minStart, c) => Math.min(minStart, c.start_bar), MAX_SONG_BARS);
+      const boundedLength = Math.max(1, Math.min(safeLength, nextClipStart - startBar));
+
       const clip: SongPatternClip = {
         id,
         start_bar: startBar,
-        length_bars: safeLength,
+        length_bars: boundedLength,
         pattern_index: patIdx,
         muted: false,
         drum_mute_mask: 0,
@@ -593,7 +605,7 @@ export function useSongStudio(opts: UseSongStudioOptions) {
             ...prev,
             pattern_clips: [...prev.pattern_clips, clip],
           },
-          startBar + safeLength
+          startBar + boundedLength
         )
       );
 

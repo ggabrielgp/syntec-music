@@ -41,7 +41,7 @@ type Selection =
   | { kind: "automation"; id: number }
   | null;
 
-const BAR_WIDTH_PX = 68;
+const BAR_WIDTH_PX = 86;
 const TOTAL_BAR_PRESETS = [8, 16, 32, 64] as const;
 const CAPTURE_LENGTH_PRESETS = [1, 2, 4, 8] as const;
 

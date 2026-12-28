@@ -32,7 +32,8 @@
 .song-studio-panel {
   position: relative;
   z-index: 21;
-  width: min(100%, 1180px);
+  width: min(96vw, 1760px);
+  max-width: 100%;
   border-radius: 12px;
   border: 1px solid rgba(56, 232, 255, 0.28);
   background: linear-gradient(180deg, rgba(24, 27, 34, 0.97) 0%, rgba(12, 14, 18, 0.99) 100%);
