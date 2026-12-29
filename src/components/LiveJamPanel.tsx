@@ -22,6 +22,12 @@ import {
   SynthNoteStep,
   TelemetrySnapshot,
 } from "../types/t8";
+import {
+  LIVE_JAM_TUTORIAL_STEPS,
+  LIVE_JAM_TUTORIAL_STORAGE_KEY,
+  LiveJamTutorialBar,
+  type TutorialTargetKey,
+} from "./LiveJamTutorial";
 
 export interface LiveJamPanelProps {
   pattern: Pattern;
@@ -114,9 +120,33 @@ export function LiveJamPanel({
   const [fxRec, setFxRec] = useState<boolean>(false);
   const [lastSelectedFx, setLastSelectedFx] = useState<PunchInFx>("beat_repeat_sixteenth");
 
+  // Interactive 7-step tutorial state
+  const [tutorialOpen, setTutorialOpen] = useState<boolean>(false);
+  const [tutorialStep, setTutorialStep] = useState<number>(0);
+  const [tutorialDone, setTutorialDone] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(LIVE_JAM_TUTORIAL_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [completedSteps, setCompletedSteps] = useState<boolean[]>(() =>
+    LIVE_JAM_TUTORIAL_STEPS.map(() => false)
+  );
+  const [presetClickedCount, setPresetClickedCount] = useState<number>(0);
+
   const xyPadRef = useRef<HTMLDivElement | null>(null);
   const xyDraggingRef = useRef<boolean>(false);
   const activeKeyFxRef = useRef<PunchInFx | null>(null);
+  const demoTimerRef = useRef<number | null>(null);
+  const targetRefs = useRef<Partial<Record<TutorialTargetKey, HTMLElement | null>>>({});
+
+  const setTargetRef = useCallback(
+    (key: TutorialTargetKey) => (el: HTMLElement | null) => {
+      targetRefs.current[key] = el;
+    },
+    []
+  );
 
   const bdVoice: DrumVoiceParams = pattern.kit.voices[0];
   const bdSteps: DrumStep[] = pattern.drum_steps[0];
@@ -245,8 +275,8 @@ export function LiveJamPanel({
           step,
           value: {
             punch_in: fx,
-            x: dj.punch_in_x,
-            y: dj.punch_in_y,
+            x: clamp01(dj.punch_in_x ?? 0.5),
+            y: clamp01(dj.punch_in_y ?? 0.5),
           },
         });
       }
@@ -458,6 +488,7 @@ export function LiveJamPanel({
 
   // 1-Click Jam Presets
   const applyJamPreset = (preset: "techno_rumble" | "melodic_808" | "dub_chord" | "acid_zap") => {
+    setPresetClickedCount((c) => c + 1);
     const clearLocks = {
       lock_tune: null,
       lock_decay: null,
@@ -656,6 +687,242 @@ export function LiveJamPanel({
   const inspectedChordStep: SynthNoteStep = chordSteps[selectedChordStep] ?? defaultSynthNoteStep();
   const inspectedLeadStep: SynthNoteStep = leadSteps[selectedLeadStep] ?? defaultSynthNoteStep();
 
+  // Signatures for tutorial step auto-detection
+  const bdLocksSig = useMemo(
+    () =>
+      bdSteps
+        .slice(0, 16)
+        .map(
+          (s) =>
+            `${s.lock_tune ?? ""}|${s.lock_decay ?? ""}|${s.lock_attack ?? ""}|${s.lock_drive ?? ""}|${s.lock_model ?? ""}|${s.lock_note ?? ""}`
+        )
+        .join(";"),
+    [bdSteps]
+  );
+
+  const fxStepsSig = useMemo(
+    () =>
+      fxSteps
+        .slice(0, 16)
+        .map((s) => `${s.punch_in}:${Math.round(s.x * 100)}:${Math.round(s.y * 100)}`)
+        .join(";"),
+    [fxSteps]
+  );
+
+  const synthStateSig = useMemo(
+    () =>
+      JSON.stringify({
+        c: chordParams,
+        l: leadParams,
+        cs: chordSteps.slice(0, 16).map((s) => [s.active, s.note, s.accent]),
+        ls: leadSteps.slice(0, 16).map((s) => [s.active, s.note, s.accent]),
+      }),
+    [chordParams, leadParams, chordSteps, leadSteps]
+  );
+
+  const stepBaselineRef = useRef<{
+    step: number;
+    presetClicks: number;
+    bdModel: DrumVoiceModel;
+    bdDrift: number;
+    kitMorph: number;
+    bdLocksSig: string;
+    xyX: number;
+    xyY: number;
+    fxSeqEnabled: boolean;
+    fxStepsSig: string;
+    synthStateSig: string;
+  } | null>(null);
+
+  // Capture baseline snapshot whenever tutorial opens or step changes
+  useEffect(() => {
+    if (!tutorialOpen) {
+      stepBaselineRef.current = null;
+      return;
+    }
+    stepBaselineRef.current = {
+      step: tutorialStep,
+      presetClicks: presetClickedCount,
+      bdModel: bdVoice.model,
+      bdDrift,
+      kitMorph,
+      bdLocksSig,
+      xyX: masterDj.punch_in_x,
+      xyY: masterDj.punch_in_y,
+      fxSeqEnabled,
+      fxStepsSig,
+      synthStateSig,
+    };
+    const targetKey = LIVE_JAM_TUTORIAL_STEPS[tutorialStep]?.target;
+    if (targetKey) {
+      const el = targetRefs.current[targetKey];
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }
+    // Intentionally snapshot only when tutorialOpen or tutorialStep changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tutorialOpen, tutorialStep]);
+
+  // Real-time auto-detection of tutorial step completion
+  useEffect(() => {
+    if (!tutorialOpen) return;
+    const base = stepBaselineRef.current;
+    if (!base || base.step !== tutorialStep) return;
+
+    let detected = false;
+    switch (tutorialStep) {
+      case 0:
+        detected = telemetry.playing || presetClickedCount > base.presetClicks;
+        break;
+      case 1:
+        detected = bdVoice.model !== base.bdModel;
+        break;
+      case 2:
+        detected =
+          Math.abs(bdDrift - base.bdDrift) > 0.005 ||
+          Math.abs(kitMorph - base.kitMorph) > 0.005;
+        break;
+      case 3:
+        detected = bdLocksSig !== base.bdLocksSig;
+        break;
+      case 4:
+        detected =
+          masterDj.punch_in !== "off" ||
+          Math.abs(masterDj.punch_in_x - base.xyX) > 0.01 ||
+          Math.abs(masterDj.punch_in_y - base.xyY) > 0.01;
+        break;
+      case 5:
+        detected =
+          (!base.fxSeqEnabled && fxSeqEnabled) || fxStepsSig !== base.fxStepsSig;
+        break;
+      case 6:
+        detected = synthStateSig !== base.synthStateSig;
+        break;
+      default:
+        break;
+    }
+
+    if (detected) {
+      setCompletedSteps((prev) => {
+        if (prev[tutorialStep]) return prev;
+        const next = [...prev];
+        next[tutorialStep] = true;
+        return next;
+      });
+    }
+  }, [
+    tutorialOpen,
+    tutorialStep,
+    telemetry.playing,
+    presetClickedCount,
+    bdVoice.model,
+    bdDrift,
+    kitMorph,
+    bdLocksSig,
+    masterDj.punch_in,
+    masterDj.punch_in_x,
+    masterDj.punch_in_y,
+    fxSeqEnabled,
+    fxStepsSig,
+    synthStateSig,
+  ]);
+
+  // Clean up any pending tutorial demo timer on unmount
+  useEffect(() => {
+    return () => {
+      if (demoTimerRef.current !== null) {
+        window.clearTimeout(demoTimerRef.current);
+        demoTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const markTutorialDone = useCallback(() => {
+    setTutorialDone(true);
+    try {
+      window.localStorage.setItem(LIVE_JAM_TUTORIAL_STORAGE_KEY, "1");
+    } catch {
+      // ignore storage errors in restricted environments
+    }
+  }, []);
+
+  const handleTutorialFinish = useCallback(() => {
+    markTutorialDone();
+    setTutorialOpen(false);
+  }, [markTutorialDone]);
+
+  const handleTutorialRestart = useCallback(() => {
+    setCompletedSteps(LIVE_JAM_TUTORIAL_STEPS.map(() => false));
+    setTutorialStep(0);
+  }, []);
+
+  const runTutorialDemo = useCallback(() => {
+    if (demoTimerRef.current !== null) {
+      window.clearTimeout(demoTimerRef.current);
+      demoTimerRef.current = null;
+    }
+    switch (tutorialStep) {
+      case 0:
+        applyJamPreset("techno_rumble");
+        sendCommand({ type: "set_playing", playing: true });
+        break;
+      case 1:
+        updateBdVoice({ model: "fm_punch" });
+        sendCommand({ type: "trigger_drum", track: "BD", velocity: 0.95, accent: false });
+        break;
+      case 2:
+        sendCommand({ type: "set_drum_voice_drift", track: "BD", drift: 0.45 });
+        sendCommand({ type: "set_kit_morph", morph: 0.48 });
+        break;
+      case 3:
+        setSelectedBdStep(15);
+        updateBdStep(15, {
+          active: true,
+          lock_model: "zap_sub",
+          lock_tune: 0.72,
+          lock_drive: 0.8,
+        });
+        break;
+      case 4:
+        sendCommand({ type: "set_punch_in_xy", x: 0.35, y: 0.75 });
+        sendCommand({ type: "set_punch_in_fx", fx: "crush" });
+        demoTimerRef.current = window.setTimeout(() => {
+          sendCommand({ type: "set_punch_in_fx", fx: "off" });
+          demoTimerRef.current = null;
+        }, 900);
+        break;
+      case 5:
+        sendCommand({ type: "set_fx_seq_enabled", enabled: true });
+        sendCommand({
+          type: "set_fx_seq_step",
+          step: 13,
+          value: { punch_in: "beat_repeat_sixteenth", x: 0.5, y: 0.75 },
+        });
+        sendCommand({
+          type: "set_fx_seq_step",
+          step: 14,
+          value: { punch_in: "beat_repeat_sixteenth", x: 0.65, y: 0.8 },
+        });
+        sendCommand({
+          type: "set_fx_seq_step",
+          step: 15,
+          value: { punch_in: "wash_out", x: 0.7, y: 0.85 },
+        });
+        break;
+      case 6:
+        fillChordPattern("house9");
+        fillLeadPattern("fm_arp");
+        break;
+      default:
+        break;
+    }
+  }, [tutorialStep, applyJamPreset, sendCommand, updateBdVoice, updateBdStep, fillChordPattern, fillLeadPattern]);
+
+  const activeTutTarget: TutorialTargetKey | null = tutorialOpen
+    ? (LIVE_JAM_TUTORIAL_STEPS[tutorialStep]?.target ?? null)
+    : null;
+
   return (
     <section className="lj-panel" aria-label="SYNTEC T-8+ Live Jam Panel">
       {/* ================================================================
@@ -668,12 +935,16 @@ export function LiveJamPanel({
           </h2>
           <button
             type="button"
-            className={`lj-play-btn ${telemetry.playing ? "is-playing" : ""}`}
+            className={`lj-play-btn ${telemetry.playing ? "is-playing" : ""} ${
+              activeTutTarget === "presets" ? "lj-tut-spotlight" : ""
+            }`}
             onClick={() => sendCommand({ type: "set_playing", playing: !telemetry.playing })}
           >
             {telemetry.playing ? "■ STOP" : "▶ PLAY"}
           </button>
-          <div className="lj-morph-box">
+          <div
+            className={`lj-morph-box ${activeTutTarget === "drift_morph" ? "lj-tut-spotlight" : ""}`}
+          >
             <span className="lj-morph-label">KIT MORPH</span>
             <input
               type="range"
@@ -683,13 +954,32 @@ export function LiveJamPanel({
               max={1}
               step={0.01}
               value={kitMorph}
-              onChange={(e) => sendCommand({ type: "set_kit_morph", morph: parseFloat(e.target.value) })}
+              onChange={(e) =>
+                sendCommand({ type: "set_kit_morph", morph: clamp01(parseFloat(e.target.value)) })
+              }
             />
             <span className="lj-morph-val">{pct(kitMorph)}</span>
           </div>
+          <button
+            type="button"
+            className={`lj-tut-entry-btn ${tutorialOpen ? "is-active" : ""} ${
+              !tutorialDone && !tutorialOpen ? "is-pulse" : ""
+            }`}
+            onClick={() => setTutorialOpen((open) => !open)}
+            aria-expanded={tutorialOpen}
+            title="Abrir tutorial interactivo paso a paso"
+          >
+            ? TUTORIAL
+          </button>
         </div>
 
-        <div className="lj-header-right">
+        <div
+          ref={setTargetRef("presets")}
+          className={`lj-header-right ${activeTutTarget === "presets" ? "lj-tut-spotlight" : ""}`}
+        >
+          {activeTutTarget === "presets" && (
+            <span className="lj-tut-badge">👈 PRUEBA AQUÍ</span>
+          )}
           <span className="lj-preset-label">JAM PRESETS:</span>
           <button type="button" className="lj-preset-btn" onClick={() => applyJamPreset("techno_rumble")}>
             Techno Rumble
@@ -709,6 +999,20 @@ export function LiveJamPanel({
         </div>
       </header>
 
+      {tutorialOpen && (
+        <LiveJamTutorialBar
+          stepIndex={tutorialStep}
+          completedSteps={completedSteps}
+          onPrev={() => setTutorialStep((s) => Math.max(0, s - 1))}
+          onNext={() => setTutorialStep((s) => Math.min(LIVE_JAM_TUTORIAL_STEPS.length - 1, s + 1))}
+          onJump={(idx) => setTutorialStep(idx)}
+          onRunDemo={runTutorialDemo}
+          onRestart={handleTutorialRestart}
+          onFinish={handleTutorialFinish}
+          onClose={() => setTutorialOpen(false)}
+        />
+      )}
+
       {/* ================================================================
           BLOCK 1 — BASS DRUM MULTI-MACHINE, DRIFT & PER-STEP P-LOCKS
          ================================================================ */}
@@ -717,7 +1021,13 @@ export function LiveJamPanel({
           <h3 className="lj-block-title">
             <span className="lj-tag-amber">01 //</span> BASS DRUM MULTI-MACHINE, DRIFT &amp; P-LOCKS
           </h3>
-          <div className="lj-pill-row">
+          <div
+            ref={setTargetRef("bd_machine")}
+            className={`lj-pill-row ${activeTutTarget === "bd_machine" ? "lj-tut-spotlight" : ""}`}
+          >
+            {activeTutTarget === "bd_machine" && (
+              <span className="lj-tut-badge">👈 PRUEBA AQUÍ</span>
+            )}
             {BD_MACHINES.map((m) => (
               <button
                 key={m.id}
@@ -801,7 +1111,13 @@ export function LiveJamPanel({
               onChange={(e) => updateBdVoice({ attack: parseFloat(e.target.value) })}
             />
           </label>
-          <label className="lj-slider-card">
+          <label
+            ref={setTargetRef("drift_morph")}
+            className={`lj-slider-card ${activeTutTarget === "drift_morph" ? "lj-tut-spotlight" : ""}`}
+          >
+            {activeTutTarget === "drift_morph" && (
+              <span className="lj-tut-badge">👈 PRUEBA AQUÍ</span>
+            )}
             <span className="lj-slider-top">
               <span>DRIFT</span>
               <span className="lj-slider-val">{pct(bdDrift)}</span>
@@ -814,7 +1130,11 @@ export function LiveJamPanel({
               step={0.01}
               value={bdDrift}
               onChange={(e) =>
-                sendCommand({ type: "set_drum_voice_drift", track: "BD", drift: parseFloat(e.target.value) })
+                sendCommand({
+                  type: "set_drum_voice_drift",
+                  track: "BD",
+                  drift: clamp01(parseFloat(e.target.value)),
+                })
               }
             />
           </label>
@@ -838,8 +1158,15 @@ export function LiveJamPanel({
           </label>
         </div>
 
-        {/* 16-Step BD Sequencer Strip */}
-        <div className="lj-step-strip" role="group" aria-label="Bass Drum 16-Step Sequencer">
+        {/* 16-Step BD Sequencer Strip + P-Lock Inspector */}
+        <div
+          ref={setTargetRef("plocks")}
+          className={`lj-tut-group ${activeTutTarget === "plocks" ? "lj-tut-spotlight" : ""}`}
+        >
+          {activeTutTarget === "plocks" && (
+            <span className="lj-tut-badge">👈 PRUEBA AQUÍ</span>
+          )}
+          <div className="lj-step-strip" role="group" aria-label="Bass Drum 16-Step Sequencer">
           {Array.from({ length: 16 }, (_, stepIdx) => {
             const st = bdSteps[stepIdx];
             const locked = hasStepLocks(st);
@@ -1085,6 +1412,7 @@ export function LiveJamPanel({
             </div>
           </div>
         </div>
+        </div>
       </div>
 
       {/* ================================================================
@@ -1095,7 +1423,7 @@ export function LiveJamPanel({
           <h3 className="lj-block-title">
             <span className="lj-tag-magenta">02 //</span> 8-PAD PUNCH-IN FX + XY PAD + FX SEQUENCER
           </h3>
-          <div className="lj-pill-row">
+          <div className={`lj-pill-row ${activeTutTarget === "fx_seq" ? "lj-tut-spotlight" : ""}`}>
             <button
               type="button"
               className={`lj-pill ${fxSeqEnabled ? "is-active-cyan" : ""}`}
@@ -1130,7 +1458,13 @@ export function LiveJamPanel({
           </div>
         </div>
 
-        <div className="lj-fx-layout">
+        <div
+          ref={setTargetRef("punch_xy")}
+          className={`lj-fx-layout ${activeTutTarget === "punch_xy" ? "lj-tut-spotlight" : ""}`}
+        >
+          {activeTutTarget === "punch_xy" && (
+            <span className="lj-tut-badge">👈 PRUEBA AQUÍ</span>
+          )}
           <div className="lj-pad-grid" role="group" aria-label="8-Pad Punch-In FX">
             {PUNCH_PADS.map((pad) => {
               const isActive = masterDj.punch_in === pad.fx;
@@ -1197,68 +1531,82 @@ export function LiveJamPanel({
         </div>
 
         {/* 16-Step FX Sequencer Lane */}
-        <div className="lj-fx-seq-bar">
-          <span className="lj-preset-label">
-            16-STEP FX LANE (click step to stamp {FX_SHORT_BY_TYPE[lastSelectedFx] ?? "FX"} or clear • keys 1–8 trigger pads)
-          </span>
-        </div>
-        <div className="lj-step-strip" role="group" aria-label="16-Step FX Sequencer">
-          {Array.from({ length: 16 }, (_, stepIdx) => {
-            const st = fxSteps[stepIdx] ?? defaultFxSeqStep();
-            const active = st.punch_in !== "off";
-            const isPlayhead = activePlayStep === stepIdx;
-            const abbr = active ? (FX_SHORT_BY_TYPE[st.punch_in] ?? "FX") : "—";
-            return (
-              <div
-                key={stepIdx}
-                className={`lj-step-cell ${stepIdx % 4 === 0 ? "is-beat" : ""} ${
-                  isPlayhead ? "is-playhead" : ""
-                }`}
-              >
-                <button
-                  type="button"
-                  className={`lj-step-pad ${active ? "is-active-magenta" : ""}`}
-                  onClick={() => {
-                    if (active) {
-                      sendCommand({
-                        type: "set_fx_seq_step",
-                        step: stepIdx,
-                        value: defaultFxSeqStep(),
-                      });
-                    } else {
-                      if (!fxSeqEnabled) {
-                        sendCommand({ type: "set_fx_seq_enabled", enabled: true });
-                      }
-                      sendCommand({
-                        type: "set_fx_seq_step",
-                        step: stepIdx,
-                        value: {
-                          punch_in: lastSelectedFx,
-                          x: masterDj.punch_in_x,
-                          y: masterDj.punch_in_y,
-                        },
-                      });
-                    }
-                  }}
-                  title={
-                    active
-                      ? `Step ${stepIdx + 1}: ${st.punch_in} (click to clear)`
-                      : `Step ${stepIdx + 1}: click to stamp ${lastSelectedFx}`
-                  }
+        <div
+          ref={setTargetRef("fx_seq")}
+          className={`lj-tut-group ${activeTutTarget === "fx_seq" ? "lj-tut-spotlight" : ""}`}
+        >
+          {activeTutTarget === "fx_seq" && (
+            <span className="lj-tut-badge">👈 PRUEBA AQUÍ</span>
+          )}
+          <div className="lj-fx-seq-bar">
+            <span className="lj-preset-label">
+              16-STEP FX LANE (click step to stamp {FX_SHORT_BY_TYPE[lastSelectedFx] ?? "FX"} or clear • keys 1–8 trigger pads)
+            </span>
+          </div>
+          <div className="lj-step-strip" role="group" aria-label="16-Step FX Sequencer">
+            {Array.from({ length: 16 }, (_, stepIdx) => {
+              const st = fxSteps[stepIdx] ?? defaultFxSeqStep();
+              const active = st.punch_in !== "off";
+              const isPlayhead = activePlayStep === stepIdx;
+              const abbr = active ? (FX_SHORT_BY_TYPE[st.punch_in] ?? "FX") : "—";
+              return (
+                <div
+                  key={stepIdx}
+                  className={`lj-step-cell ${stepIdx % 4 === 0 ? "is-beat" : ""} ${
+                    isPlayhead ? "is-playhead" : ""
+                  }`}
                 >
-                  <span>{abbr}</span>
-                </button>
-                <div className="lj-step-foot">{String(stepIdx + 1).padStart(2, "0")}</div>
-              </div>
-            );
-          })}
+                  <button
+                    type="button"
+                    className={`lj-step-pad ${active ? "is-active-magenta" : ""}`}
+                    onClick={() => {
+                      if (active) {
+                        sendCommand({
+                          type: "set_fx_seq_step",
+                          step: stepIdx,
+                          value: defaultFxSeqStep(),
+                        });
+                      } else {
+                        if (!fxSeqEnabled) {
+                          sendCommand({ type: "set_fx_seq_enabled", enabled: true });
+                        }
+                        sendCommand({
+                          type: "set_fx_seq_step",
+                          step: stepIdx,
+                          value: {
+                            punch_in: lastSelectedFx,
+                            x: clamp01(masterDj.punch_in_x ?? 0.5),
+                            y: clamp01(masterDj.punch_in_y ?? 0.5),
+                          },
+                        });
+                      }
+                    }}
+                    title={
+                      active
+                        ? `Step ${stepIdx + 1}: ${st.punch_in} (click to clear)`
+                        : `Step ${stepIdx + 1}: click to stamp ${lastSelectedFx}`
+                    }
+                  >
+                    <span>{abbr}</span>
+                  </button>
+                  <div className="lj-step-foot">{String(stepIdx + 1).padStart(2, "0")}</div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
 
       {/* ================================================================
           BLOCK 3 — MODERN SYNTH RACK (CHORD/STAB + MODERN LEAD/PAD)
          ================================================================ */}
-      <div className="lj-block lj-block-synths">
+      <div
+        ref={setTargetRef("synths")}
+        className={`lj-block lj-block-synths ${activeTutTarget === "synths" ? "lj-tut-spotlight" : ""}`}
+      >
+        {activeTutTarget === "synths" && (
+          <span className="lj-tut-badge">👈 PRUEBA AQUÍ</span>
+        )}
         <div className="lj-block-head">
           <h3 className="lj-block-title">
             <span className="lj-tag-cyan">03 //</span> MODERN SYNTH RACK — CHORD / STAB &amp; LEAD / PAD

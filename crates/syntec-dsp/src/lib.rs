@@ -4261,4 +4261,255 @@ mod tests {
         assert!(parsed.chord_steps.iter().all(|s| !s.active && s.note == 60));
         assert!(parsed.lead_steps.iter().all(|s| !s.active && s.note == 60));
     }
+
+    #[test]
+    fn live_jam_ui_json_payloads_deserialize_cleanly() {
+        let mut engine = SynthEngine::new(48_000.0);
+
+        // 1. Every DrumVoiceModel string sent by LiveJamPanel (set_drum_voice + lock_model)
+        let bd_models = [
+            ("tr909", DrumVoiceModel::Tr909),
+            ("tr808", DrumVoiceModel::Tr808),
+            ("tr606", DrumVoiceModel::Tr606),
+            ("fm_punch", DrumVoiceModel::FmPunch),
+            ("hard_rumble", DrumVoiceModel::HardRumble),
+            ("melodic808", DrumVoiceModel::Melodic808),
+            ("zap_sub", DrumVoiceModel::ZapSub),
+        ];
+        for (model_str, expected_model) in bd_models {
+            let payload = format!(
+                r#"{{
+                    "type": "set_drum_voice",
+                    "track": "BD",
+                    "params": {{
+                        "level": 0.9,
+                        "tune": 0.45,
+                        "decay": 0.6,
+                        "tone": 0.52,
+                        "pan": 0.0,
+                        "delay_send": 0.0,
+                        "reverb_send": 0.05,
+                        "muted": false,
+                        "model": "{model_str}",
+                        "gain": 1.0,
+                        "attack": 0.65,
+                        "snappy": 0.5,
+                        "color": 0.5,
+                        "tom_mode": "tom1",
+                        "hc_mode": "hand_clap",
+                        "overdrive_send": 0.35,
+                        "overdrive_on": true,
+                        "drift": 0.25
+                    }}
+                }}"#
+            );
+            let cmd: EngineCommand = serde_json::from_str(&payload)
+                .unwrap_or_else(|e| panic!("set_drum_voice failed for model {model_str}: {e}"));
+            engine.apply_command(cmd);
+            assert_eq!(engine.active_pattern().kit.voices[0].model, expected_model);
+        }
+
+        // 2. DrumStep P-Locks: explicit nulls, omitted optional fields, and populated locks
+        let step_null_locks = r#"{
+            "type": "set_drum_step",
+            "track": "BD",
+            "step": 0,
+            "value": {
+                "active": true,
+                "velocity": 0.88,
+                "accent": true,
+                "probability": 100,
+                "sub_step": "off",
+                "sub_step_probability": 100,
+                "lock_tune": null,
+                "lock_decay": null,
+                "lock_attack": null,
+                "lock_drive": null,
+                "lock_model": null,
+                "lock_note": null
+            }
+        }"#;
+        let cmd: EngineCommand =
+            serde_json::from_str(step_null_locks).expect("set_drum_step with explicit null locks");
+        engine.apply_command(cmd);
+        assert!(engine.active_pattern().drum_steps[0][0].locks().is_empty());
+
+        let step_omitted_locks = r#"{
+            "type": "set_drum_step",
+            "track": "BD",
+            "step": 4,
+            "value": {
+                "active": true,
+                "velocity": 0.85,
+                "accent": false,
+                "probability": 100,
+                "sub_step": "off"
+            }
+        }"#;
+        let cmd: EngineCommand =
+            serde_json::from_str(step_omitted_locks).expect("set_drum_step with omitted locks");
+        engine.apply_command(cmd);
+        assert!(engine.active_pattern().drum_steps[0][4].locks().is_empty());
+
+        let step_full_locks = r#"{
+            "type": "set_drum_step",
+            "track": "BD",
+            "step": 15,
+            "value": {
+                "active": true,
+                "velocity": 0.9,
+                "accent": false,
+                "probability": 100,
+                "sub_step": "off",
+                "sub_step_probability": 100,
+                "lock_tune": 0.72,
+                "lock_decay": 0.4,
+                "lock_attack": 0.85,
+                "lock_drive": 0.8,
+                "lock_model": "zap_sub",
+                "lock_note": 36
+            }
+        }"#;
+        let cmd: EngineCommand =
+            serde_json::from_str(step_full_locks).expect("set_drum_step with full locks");
+        engine.apply_command(cmd);
+        let locked = engine.active_pattern().drum_steps[0][15];
+        assert_eq!(locked.lock_model, Some(DrumVoiceModel::ZapSub));
+        assert_eq!(locked.lock_note, Some(36));
+        assert!((locked.lock_tune.unwrap() - 0.72).abs() < 1e-5);
+
+        // 3. BD Drift, Kit Morph, TriggerDrum, SetPlaying
+        for payload in [
+            r#"{"type":"set_drum_voice_drift","track":"BD","drift":0.45}"#,
+            r#"{"type":"set_kit_morph","morph":0.48}"#,
+            r#"{"type":"trigger_drum","track":"BD","velocity":0.95,"accent":false}"#,
+            r#"{"type":"set_playing","playing":true}"#,
+        ] {
+            let cmd: EngineCommand = serde_json::from_str(payload)
+                .unwrap_or_else(|e| panic!("failed payload {payload}: {e}"));
+            engine.apply_command(cmd);
+        }
+        assert!((engine.active_pattern().kit.voices[0].drift - 0.45).abs() < 1e-5);
+        assert!((engine.active_pattern().kit.kit_morph - 0.48).abs() < 1e-5);
+
+        // 4. All PunchInFx strings used by LiveJamPanel + XY + Hold + FX Sequencer
+        let punch_fxs = [
+            ("beat_repeat_sixteenth", PunchInFx::BeatRepeatSixteenth),
+            ("tape_stop", PunchInFx::TapeStop),
+            ("crush", PunchInFx::Crush),
+            ("comb", PunchInFx::Comb),
+            ("gater", PunchInFx::Gater),
+            ("wash_out", PunchInFx::WashOut),
+            ("dub_freeze", PunchInFx::DubFreeze),
+            ("reverse", PunchInFx::Reverse),
+            ("off", PunchInFx::Off),
+        ];
+        for (idx, (fx_str, expected_fx)) in punch_fxs.iter().enumerate() {
+            let cmd_fx: EngineCommand =
+                serde_json::from_str(&format!(r#"{{"type":"set_punch_in_fx","fx":"{fx_str}"}}"#))
+                    .unwrap_or_else(|e| panic!("set_punch_in_fx failed for {fx_str}: {e}"));
+            engine.apply_command(cmd_fx);
+            assert_eq!(engine.master_dj_params().punch_in, *expected_fx);
+
+            let cmd_step: EngineCommand = serde_json::from_str(&format!(
+                r#"{{"type":"set_fx_seq_step","step":{idx},"value":{{"punch_in":"{fx_str}","x":0.35,"y":0.75}}}}"#
+            ))
+            .unwrap_or_else(|e| panic!("set_fx_seq_step failed for {fx_str}: {e}"));
+            engine.apply_command(cmd_step);
+            assert_eq!(engine.active_pattern().fx_steps[idx].punch_in, *expected_fx);
+        }
+
+        for payload in [
+            r#"{"type":"set_punch_in_xy","x":0.35,"y":0.75}"#,
+            r#"{"type":"set_punch_in_hold","hold":true}"#,
+            r#"{"type":"set_punch_in_hold","hold":false}"#,
+            r#"{"type":"set_fx_seq_enabled","enabled":true}"#,
+            r#"{"type":"clear_fx_seq"}"#,
+        ] {
+            let cmd: EngineCommand = serde_json::from_str(payload)
+                .unwrap_or_else(|e| panic!("failed FX payload {payload}: {e}"));
+            engine.apply_command(cmd);
+        }
+
+        // 5. All ChordType strings + ChordStep + TriggerChordPreview
+        let chord_types = [
+            ("minor", ChordType::Minor),
+            ("major", ChordType::Major),
+            ("minor7", ChordType::Minor7),
+            ("sus4", ChordType::Sus4),
+            ("dub_techno", ChordType::DubTechno),
+            ("house9th", ChordType::House9th),
+        ];
+        for (ct_str, expected_ct) in chord_types {
+            let payload = format!(
+                r#"{{
+                    "type": "set_chord_synth_params",
+                    "params": {{
+                        "chord_type": "{ct_str}",
+                        "shape": 0.45,
+                        "cutoff": 0.58,
+                        "resonance": 0.32,
+                        "decay": 0.44,
+                        "sidechain": 0.55,
+                        "level": 0.72,
+                        "delay_send": 0.45,
+                        "reverb_send": 0.38,
+                        "muted": false
+                    }}
+                }}"#
+            );
+            let cmd: EngineCommand = serde_json::from_str(&payload)
+                .unwrap_or_else(|e| panic!("set_chord_synth_params failed for {ct_str}: {e}"));
+            engine.apply_command(cmd);
+            assert_eq!(engine.active_pattern().chord_synth.chord_type, expected_ct);
+        }
+
+        // 6. All LeadEngine strings + LeadStep + TriggerLeadPreview + ClearModernSynths
+        let lead_engines = [
+            ("fm_pluck", LeadEngine::FmPluck),
+            ("supersaw", LeadEngine::Supersaw),
+            ("drone_pad", LeadEngine::DronePad),
+        ];
+        for (eng_str, expected_eng) in lead_engines {
+            let payload = format!(
+                r#"{{
+                    "type": "set_lead_synth_params",
+                    "params": {{
+                        "engine": "{eng_str}",
+                        "timbre": 0.68,
+                        "cutoff": 0.72,
+                        "decay": 0.34,
+                        "drive": 0.3,
+                        "sidechain": 0.45,
+                        "level": 0.7,
+                        "delay_send": 0.44,
+                        "reverb_send": 0.32,
+                        "muted": false
+                    }}
+                }}"#
+            );
+            let cmd: EngineCommand = serde_json::from_str(&payload)
+                .unwrap_or_else(|e| panic!("set_lead_synth_params failed for {eng_str}: {e}"));
+            engine.apply_command(cmd);
+            assert_eq!(engine.active_pattern().lead_synth.engine, expected_eng);
+        }
+
+        for payload in [
+            r#"{"type":"set_chord_step","step":2,"value":{"active":true,"note":57,"velocity":0.96,"accent":true}}"#,
+            r#"{"type":"trigger_chord_preview","note":60,"velocity":0.9}"#,
+            r#"{"type":"set_lead_step","step":0,"value":{"active":true,"note":60,"velocity":0.96,"accent":true}}"#,
+            r#"{"type":"trigger_lead_preview","note":67,"velocity":0.9}"#,
+            r#"{"type":"clear_modern_synths"}"#,
+        ] {
+            let cmd: EngineCommand = serde_json::from_str(payload)
+                .unwrap_or_else(|e| panic!("failed synth payload {payload}: {e}"));
+            engine.apply_command(cmd);
+        }
+
+        // Verify engine still produces clean finite stereo frames after applying all UI payloads
+        for _ in 0..512 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+        }
+    }
 }
