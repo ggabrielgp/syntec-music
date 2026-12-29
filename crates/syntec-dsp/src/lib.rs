@@ -606,6 +606,12 @@ impl SynthEngine {
             EngineCommand::SetDrumVoice { track, params } => {
                 self.active_pattern_mut().kit.voices[track.index()] = params;
             }
+            EngineCommand::SetDrumVoiceDrift { track, drift } => {
+                self.active_pattern_mut().kit.voices[track.index()].drift = drift.clamp(0.0, 1.0);
+            }
+            EngineCommand::SetKitMorph { morph } => {
+                self.active_pattern_mut().kit.kit_morph = morph.clamp(0.0, 1.0);
+            }
             EngineCommand::SetKitParams { params } => {
                 self.active_pattern_mut().kit = params;
             }
@@ -987,7 +993,13 @@ impl SynthEngine {
                 let muted_by_song = (song_drum_mute_mask & (1 << track.index())) != 0;
                 if !muted_by_song {
                     if let Some((vel, acc)) = events.drum_triggers[track.index()] {
-                        self.drums.trigger(track, vel, acc, kit_ref);
+                        self.drums.trigger_with_locks(
+                            track,
+                            vel,
+                            acc,
+                            kit_ref,
+                            events.drum_locks[track.index()],
+                        );
                     }
                 }
             }
@@ -1655,6 +1667,7 @@ mod tests {
                 probability: 100,
                 sub_step: SubStepMode::Off,
                 sub_step_probability: 100,
+                ..DrumStep::default()
             },
         });
         engine.apply_command(EngineCommand::SetBassStep {
@@ -3877,5 +3890,43 @@ mod tests {
             !engine.master_dj_params().kill_low,
             "Seeking outside Kill Bass region must auto-restore kill_low to false"
         );
+    }
+
+    #[test]
+    fn t8_plus_bd_plocks_drift_morph_and_legacy_serde_work() {
+        let mut engine = SynthEngine::new(48_000.0);
+        engine.apply_command(EngineCommand::SetDrumVoiceDrift {
+            track: DrumTrack::Bd,
+            drift: 0.65,
+        });
+        engine.apply_command(EngineCommand::SetKitMorph { morph: 0.5 });
+        assert!((engine.active_pattern().kit.voices[0].drift - 0.65).abs() < 1e-5);
+        assert!((engine.active_pattern().kit.kit_morph - 0.5).abs() < 1e-5);
+
+        // Step 0 locked to Melodic808 note 48 + high drive
+        engine.apply_command(EngineCommand::SetDrumStep {
+            track: DrumTrack::Bd,
+            step: 0,
+            value: DrumStep {
+                active: true,
+                lock_model: Some(DrumVoiceModel::Melodic808),
+                lock_note: Some(48),
+                lock_drive: Some(0.8),
+                ..DrumStep::default()
+            },
+        });
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        let mut max_abs = 0.0_f32;
+        for _ in 0..4_800 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+            max_abs = max_abs.max(l.abs()).max(r.abs());
+        }
+        assert!(max_abs > 0.05, "Locked BD step must emit strong finite audio");
+
+        // Legacy JSON without drift, kit_morph, or DrumStep lock_* fields must deserialize cleanly
+        let legacy_step = r#"{"active":true,"velocity":0.9,"accent":false,"probability":100,"sub_step":"off"}"#;
+        let parsed: DrumStep = serde_json::from_str(legacy_step).expect("legacy DrumStep JSON");
+        assert!(parsed.active && parsed.locks().is_empty());
     }
 }

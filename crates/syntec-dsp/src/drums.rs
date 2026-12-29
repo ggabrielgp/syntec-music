@@ -1,7 +1,8 @@
 use std::f32::consts::TAU;
 
 use crate::params::{
-    DrumTrack, DrumVoiceModel, DrumVoiceParams, HcMode, KitParams, TomMode, NUM_DRUM_TRACKS,
+    DrumStepLocks, DrumTrack, DrumVoiceModel, DrumVoiceParams, HcMode, KitParams, TomMode,
+    NUM_DRUM_TRACKS,
 };
 
 #[inline]
@@ -178,17 +179,36 @@ impl DrumBusOutput {
     }
 }
 
+const RUMBLE_BUF_LEN: usize = 2400;
+
+#[inline]
+fn midi_to_hz(note: u8) -> f32 {
+    440.0 * 2.0_f32.powf((note as f32 - 69.0) / 12.0)
+}
+
 #[derive(Debug, Clone)]
 struct BassDrumVoice {
     active: bool,
     phase: f32,
+    mod_phase: f32,
     amp_env: f32,
     pitch_env: f32,
     click_env: f32,
+    mod_env: f32,
+    rumble_env: f32,
     velocity: f32,
+    glide_freq: f32,
     noise: WhiteNoise,
     click_filter: SvfFilter,
     resonator: BridgedT,
+    rumble_buf: [f32; RUMBLE_BUF_LEN],
+    rumble_idx: usize,
+    rumble_lp: f32,
+    drift_rng: u32,
+    drift_pitch: f32,
+    drift_tone: f32,
+    drift_drive: f32,
+    locks: DrumStepLocks,
 }
 
 impl BassDrumVoice {
@@ -196,80 +216,308 @@ impl BassDrumVoice {
         Self {
             active: false,
             phase: 0.0,
+            mod_phase: 0.0,
             amp_env: 0.0,
             pitch_env: 0.0,
             click_env: 0.0,
+            mod_env: 0.0,
+            rumble_env: 0.0,
             velocity: 1.0,
+            glide_freq: 55.0,
             noise: WhiteNoise::new(0xBD00_9090),
             click_filter: SvfFilter::default(),
             resonator: BridgedT::default(),
+            rumble_buf: [0.0; RUMBLE_BUF_LEN],
+            rumble_idx: 0,
+            rumble_lp: 0.0,
+            drift_rng: 0xD12F_7001,
+            drift_pitch: 1.0,
+            drift_tone: 0.0,
+            drift_drive: 1.0,
+            locks: DrumStepLocks::default(),
         }
     }
 
-    fn trigger(&mut self, velocity: f32, accent: bool, rhythm_accent: u8) {
+    #[inline]
+    fn next_drift_bipolar(&mut self) -> f32 {
+        let mut x = self.drift_rng;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.drift_rng = x;
+        (x as f32 / u32::MAX as f32) * 2.0 - 1.0
+    }
+
+    fn trigger_with_locks(
+        &mut self,
+        velocity: f32,
+        accent: bool,
+        rhythm_accent: u8,
+        drift: f32,
+        locks: DrumStepLocks,
+    ) {
         self.active = true;
-        self.phase = 0.0;
+        self.locks = locks;
         self.amp_env = 1.0;
         self.pitch_env = 1.0;
         self.click_env = 1.0;
+        self.mod_env = 1.0;
+        self.rumble_env = 1.0;
         self.resonator.reset();
         self.resonator.ping(1.15);
+        let d = drift.clamp(0.0, 1.0);
+        if d <= 1e-5 {
+            self.phase = 0.0;
+            self.mod_phase = 0.0;
+            self.noise = WhiteNoise::new(0xBD00_9090);
+            self.drift_pitch = 1.0;
+            self.drift_tone = 0.0;
+            self.drift_drive = 1.0;
+        } else {
+            // Subtle phase, pitch (±3.5%), tone (±0.18), and drive (±18%) micro-variation per hit.
+            let p_j = self.next_drift_bipolar();
+            let t_j = self.next_drift_bipolar();
+            let d_j = self.next_drift_bipolar();
+            let ph_j = self.next_drift_bipolar();
+            self.phase = (ph_j * 0.03 * d).rem_euclid(1.0);
+            self.mod_phase = (t_j * 0.08 * d).rem_euclid(1.0);
+            self.drift_pitch = 1.0 + p_j * 0.035 * d;
+            self.drift_tone = t_j * 0.18 * d;
+            self.drift_drive = 1.0 + d_j * 0.18 * d;
+        }
         self.velocity = (velocity.clamp(0.05, 1.0) * accent_scale(accent, rhythm_accent)).min(1.45);
     }
 
-    fn process(&mut self, params: &DrumVoiceParams, sr: f32) -> (f32, f32) {
+    fn process(&mut self, params: &DrumVoiceParams, sr: f32, bpm: f32) -> (f32, f32) {
         if !self.active {
             return (0.0, 0.0);
         }
 
-        let (base_min, base_max, sweep_hz, sweep_ms, decay_min_s, decay_max_s, drive, click_base) =
-            match params.model {
-                DrumVoiceModel::Tr909 => (42.0, 76.0, 290.0, 24.0, 0.09, 0.42, 1.65, 0.55),
-                DrumVoiceModel::Tr808 => (36.0, 66.0, 180.0, 36.0, 0.16, 0.75, 1.35, 0.24),
-                DrumVoiceModel::Tr606 => (48.0, 88.0, 240.0, 18.0, 0.07, 0.30, 1.50, 0.42),
-            };
+        let model = self.locks.model.unwrap_or(params.model);
+        let tune = self.locks.tune.unwrap_or(params.tune).clamp(0.0, 1.0);
+        let decay = self.locks.decay.unwrap_or(params.decay).clamp(0.0, 1.0);
+        let atk = self.locks.attack.unwrap_or(params.attack).clamp(0.0, 1.0);
+        let tone = (params.tone + self.drift_tone).clamp(0.0, 1.0);
+        let lock_drive_boost = self
+            .locks
+            .drive
+            .map(|d| 1.0 + d.clamp(0.0, 1.0) * 1.4)
+            .unwrap_or(1.0);
 
-        let atk = params.attack.clamp(0.0, 1.0);
-        let base_freq = base_min + params.tune.clamp(0.0, 1.0) * (base_max - base_min);
-        let pitch_decay = (-1.0 / ((sweep_ms * 0.001) * sr)).exp();
-        let decay_s = decay_min_s + params.decay.clamp(0.0, 1.0) * (decay_max_s - decay_min_s);
-        let amp_decay = (-1.0 / (decay_s * sr)).exp();
-        let click_decay = (-1.0 / ((0.002 + atk * 0.006) * sr)).exp();
+        match model {
+            DrumVoiceModel::Tr909 | DrumVoiceModel::Tr808 | DrumVoiceModel::Tr606 => {
+                let (base_min, base_max, sweep_hz, sweep_ms, decay_min_s, decay_max_s, drive, click_base) =
+                    match model {
+                        DrumVoiceModel::Tr909 => (42.0, 76.0, 290.0, 24.0, 0.09, 0.42, 1.65, 0.55),
+                        DrumVoiceModel::Tr808 => (36.0, 66.0, 180.0, 36.0, 0.16, 0.75, 1.35, 0.24),
+                        _ => (48.0, 88.0, 240.0, 18.0, 0.07, 0.30, 1.50, 0.42),
+                    };
 
-        let freq = base_freq + sweep_hz * (0.65 + atk * 0.75) * self.pitch_env;
-        self.phase += freq / sr;
-        if self.phase >= 1.0 {
-            self.phase -= 1.0;
+                let base_freq = (base_min + tune * (base_max - base_min)) * self.drift_pitch;
+                let pitch_decay = (-1.0 / ((sweep_ms * 0.001) * sr)).exp();
+                let decay_s = decay_min_s + decay * (decay_max_s - decay_min_s);
+                let amp_decay = (-1.0 / (decay_s * sr)).exp();
+                let click_decay = (-1.0 / ((0.002 + atk * 0.006) * sr)).exp();
+
+                let freq = base_freq + sweep_hz * (0.65 + atk * 0.75) * self.pitch_env;
+                self.phase += freq / sr;
+                if self.phase >= 1.0 {
+                    self.phase -= 1.0;
+                }
+
+                let radius = (0.992 + decay_s * 0.012).min(0.9994);
+                let bridged = self.resonator.process(freq, radius, sr);
+                let sine = (self.phase * TAU).sin();
+                let body = bridged * 0.72 + sine * 0.38;
+                let raw_click = self.noise.next_sample() * self.click_env;
+                let (_, click_bp, hp_click) =
+                    self.click_filter
+                        .process(raw_click, 1100.0 + tone * 2800.0, 1.35, sr);
+                let click = (click_bp * 0.75 + hp_click * 0.35) * click_base * (0.1 + atk * 1.65);
+                let transient = self.click_env * (0.18 + atk * 0.55);
+
+                let env = self.amp_env;
+                let eff_drive = drive * self.drift_drive * lock_drive_boost;
+                let sample = ((body * env + click + transient) * eff_drive * self.velocity).tanh() * 0.95;
+
+                self.pitch_env *= pitch_decay;
+                self.amp_env *= amp_decay;
+                self.click_env *= click_decay;
+
+                if self.amp_env < 1e-4 && self.click_env < 1e-4 {
+                    self.active = false;
+                    self.amp_env = 0.0;
+                }
+                (sample, env.clamp(0.0, 1.0))
+            }
+            DrumVoiceModel::FmPunch => {
+                // 2-op FM Techno/IDM Kick: carrier sine phase-modulated by fast decaying harmonic op
+                let base_freq = (40.0 + tune * 42.0) * self.drift_pitch;
+                let sweep_hz = 220.0 + atk * 320.0;
+                let pitch_decay = (-1.0 / ((0.012 + (1.0 - atk) * 0.018) * sr)).exp();
+                let decay_s = 0.08 + decay * 0.44;
+                let amp_decay = (-1.0 / (decay_s * sr)).exp();
+                let mod_decay = (-1.0 / ((0.008 + atk * 0.045) * sr)).exp();
+                let click_decay = (-1.0 / (0.003 * sr)).exp();
+
+                let freq = base_freq + sweep_hz * self.pitch_env;
+                let mod_ratio = 1.45 + tone * 3.6;
+                let mod_freq = (freq * mod_ratio).min(sr * 0.42);
+                self.phase = (self.phase + freq / sr) % 1.0;
+                self.mod_phase = (self.mod_phase + mod_freq / sr) % 1.0;
+
+                let mod_index = (0.7 + atk * 3.4) * self.mod_env;
+                let fm_body = (self.phase * TAU + (self.mod_phase * TAU).sin() * mod_index).sin();
+                let sub_anchor = (self.phase * TAU).sin() * 0.45;
+                let punch = self.click_env * (0.25 + atk * 0.45);
+                let eff_drive = (1.55 + tone * 0.75) * self.drift_drive * lock_drive_boost;
+                let sample = (((fm_body * 0.78 + sub_anchor) * self.amp_env + punch)
+                    * eff_drive
+                    * self.velocity)
+                    .tanh()
+                    * 0.95;
+
+                let env = self.amp_env;
+                self.pitch_env *= pitch_decay;
+                self.amp_env *= amp_decay;
+                self.mod_env *= mod_decay;
+                self.click_env *= click_decay;
+                if self.amp_env < 1e-4 && self.click_env < 1e-4 {
+                    self.active = false;
+                    self.amp_env = 0.0;
+                }
+                (sample, env.clamp(0.0, 1.0))
+            }
+            DrumVoiceModel::HardRumble => {
+                // Industrial / Hard Techno Kick with asymmetric wavefolder + tempo-synced mono sub-rumble
+                let base_freq = (42.0 + tune * 34.0) * self.drift_pitch;
+                let pitch_decay = (-1.0 / (0.017 * sr)).exp();
+                let decay_s = 0.09 + decay * 0.36;
+                let amp_decay = (-1.0 / (decay_s * sr)).exp();
+                let rumble_s = (60.0 / bpm.clamp(60.0, 220.0)) * (0.45 + decay * 0.55);
+                let rumble_decay = (-1.0 / (rumble_s * sr)).exp();
+                let click_decay = (-1.0 / ((0.002 + atk * 0.005) * sr)).exp();
+
+                let freq = base_freq + (340.0 + atk * 260.0) * self.pitch_env;
+                self.phase = (self.phase + freq / sr) % 1.0;
+
+                let core = (self.phase * TAU).sin() * self.amp_env;
+                let raw_click = self.noise.next_sample() * self.click_env;
+                let (_, bp_click, _) =
+                    self.click_filter
+                        .process(raw_click, 1800.0 + tone * 2600.0, 1.6, sr);
+                let pre_fold = (core + bp_click * (0.35 + atk * 0.7))
+                    * (1.9 + atk * 1.4)
+                    * self.drift_drive
+                    * lock_drive_boost;
+                // Asymmetric wavefold / hard saturation
+                let folded = (pre_fold + 0.38 * (pre_fold * 2.1).sin() + 0.08 * pre_fold * pre_fold)
+                    .tanh();
+
+                // Tempo-synced mono sub-rumble diffuser (zero-alloc ring buffer)
+                let tap_a = (((60.0 / bpm.clamp(60.0, 220.0)) * 0.125 * sr) as usize)
+                    .clamp(120, RUMBLE_BUF_LEN - 1);
+                let tap_b = (tap_a * 3 / 2).clamp(180, RUMBLE_BUF_LEN - 1);
+                let rd_a = (self.rumble_idx + RUMBLE_BUF_LEN - tap_a) % RUMBLE_BUF_LEN;
+                let rd_b = (self.rumble_idx + RUMBLE_BUF_LEN - tap_b) % RUMBLE_BUF_LEN;
+                let del_sig = (self.rumble_buf[rd_a] * 0.65 + self.rumble_buf[rd_b] * 0.55)
+                    * (0.35 + tone * 0.45);
+                // 1-pole LP around ~120 Hz for dark warehouse sub rumble
+                let lp_coeff = (-TAU * (95.0 + tone * 65.0) / sr).exp();
+                self.rumble_lp = del_sig * (1.0 - lp_coeff) + self.rumble_lp * lp_coeff;
+                let feed = (folded * 0.7 + self.rumble_lp * 0.52).tanh() * self.rumble_env;
+                self.rumble_buf[self.rumble_idx] = feed;
+                self.rumble_idx = (self.rumble_idx + 1) % RUMBLE_BUF_LEN;
+
+                // Duck rumble slightly under punch transient so the kick stays tight
+                let duck = 1.0 - self.click_env * 0.65;
+                let rumble_mix = self.rumble_lp * (0.45 + decay * 0.45) * duck;
+                let sample = ((folded * 0.88 + rumble_mix) * self.velocity).tanh() * 0.96;
+
+                let env = self.amp_env.max(self.rumble_env * 0.45);
+                self.pitch_env *= pitch_decay;
+                self.amp_env *= amp_decay;
+                self.rumble_env *= rumble_decay;
+                self.click_env *= click_decay;
+                if self.amp_env < 1e-4 && self.rumble_env < 1e-4 && self.rumble_lp.abs() < 1e-4 {
+                    self.active = false;
+                    self.amp_env = 0.0;
+                    self.rumble_lp = 0.0;
+                }
+                (sample, env.clamp(0.0, 1.0))
+            }
+            DrumVoiceModel::Melodic808 => {
+                // Chromatic tracking 808 sub bass kick with smooth glide + warm harmonic saturation
+                let target_hz = if let Some(note) = self.locks.note {
+                    midi_to_hz(note.clamp(24, 67))
+                } else {
+                    midi_to_hz((28.0 + tune * 24.0).round() as u8)
+                } * self.drift_pitch;
+                let glide_coeff = (-1.0 / (0.022 * sr)).exp();
+                self.glide_freq = target_hz + (self.glide_freq - target_hz) * glide_coeff;
+
+                let pitch_decay = (-1.0 / (0.024 * sr)).exp();
+                let decay_s = 0.14 + decay * 0.58;
+                let amp_decay = (-1.0 / (decay_s * sr)).exp();
+                let click_decay = (-1.0 / (0.004 * sr)).exp();
+
+                let freq = self.glide_freq + (110.0 + atk * 130.0) * self.pitch_env;
+                self.phase = (self.phase + freq / sr) % 1.0;
+
+                let sub = (self.phase * TAU).sin();
+                let second = (self.phase * TAU * 2.0).sin() * (0.12 + tone * 0.32);
+                let third = (self.phase * TAU * 3.0).sin() * (tone * 0.16);
+                let punch = self.click_env * (0.08 + atk * 0.32);
+                let eff_drive = (1.25 + tone * 1.15) * self.drift_drive * lock_drive_boost;
+                let sample = (((sub + second + third) * self.amp_env + punch)
+                    * eff_drive
+                    * self.velocity)
+                    .tanh()
+                    * 0.95;
+
+                let env = self.amp_env;
+                self.pitch_env *= pitch_decay;
+                self.amp_env *= amp_decay;
+                self.click_env *= click_decay;
+                if self.amp_env < 1e-4 && self.click_env < 1e-4 {
+                    self.active = false;
+                    self.amp_env = 0.0;
+                }
+                (sample, env.clamp(0.0, 1.0))
+            }
+            DrumVoiceModel::ZapSub => {
+                // Extreme laser pitch-sweep kick for Electro / Psy / Acid
+                let base_freq = (38.0 + tune * 36.0) * self.drift_pitch;
+                let sweep_hz = 520.0 + tone * 680.0;
+                let sweep_ms = 11.0 + atk * 26.0;
+                let pitch_decay = (-1.0 / ((sweep_ms * 0.001) * sr)).exp();
+                let decay_s = 0.08 + decay * 0.38;
+                let amp_decay = (-1.0 / (decay_s * sr)).exp();
+                let click_decay = (-1.0 / (0.003 * sr)).exp();
+
+                // Steep squared pitch curve for unmistakable laser zap
+                let freq = (base_freq + sweep_hz * self.pitch_env * self.pitch_env).min(sr * 0.42);
+                self.phase = (self.phase + freq / sr) % 1.0;
+
+                let radius = (0.990 + decay_s * 0.015).min(0.9992);
+                let res = self.resonator.process(freq, radius, sr);
+                let sine = (self.phase * TAU).sin();
+                let zap = (sine * 0.65 + res * 0.55) * self.amp_env;
+                let snap = self.click_env * (0.25 + atk * 0.45);
+                let eff_drive = (1.6 + tone * 0.6) * self.drift_drive * lock_drive_boost;
+                let sample = ((zap + snap) * eff_drive * self.velocity).tanh() * 0.95;
+
+                let env = self.amp_env;
+                self.pitch_env *= pitch_decay;
+                self.amp_env *= amp_decay;
+                self.click_env *= click_decay;
+                if self.amp_env < 1e-4 && self.click_env < 1e-4 {
+                    self.active = false;
+                    self.amp_env = 0.0;
+                }
+                (sample, env.clamp(0.0, 1.0))
+            }
         }
-
-        let decay_s_body = decay_min_s + params.decay.clamp(0.0, 1.0) * (decay_max_s - decay_min_s);
-        let radius = (0.992 + decay_s_body * 0.012).min(0.9994);
-        let bridged = self.resonator.process(freq, radius, sr);
-        let sine = (self.phase * TAU).sin();
-        let body = bridged * 0.72 + sine * 0.38;
-        let raw_click = self.noise.next_sample() * self.click_env;
-        let (_, click_bp, hp_click) = self.click_filter.process(
-            raw_click,
-            1100.0 + params.tone.clamp(0.0, 1.0) * 2800.0,
-            1.35,
-            sr,
-        );
-        // Official T-8 BD `AtK` controls attack click + punch strength
-        let click = (click_bp * 0.75 + hp_click * 0.35) * click_base * (0.1 + atk * 1.65);
-        let transient = self.click_env * (0.18 + atk * 0.55);
-
-        let env = self.amp_env;
-        let sample = ((body * env + click + transient) * drive * self.velocity).tanh() * 0.95;
-
-        self.pitch_env *= pitch_decay;
-        self.amp_env *= amp_decay;
-        self.click_env *= click_decay;
-
-        if self.amp_env < 1e-4 && self.click_env < 1e-4 {
-            self.active = false;
-            self.amp_env = 0.0;
-        }
-        (sample, env.clamp(0.0, 1.0))
     }
 }
 
@@ -332,7 +580,7 @@ impl SnareDrumVoice {
         let (f1, f2, body_ms, noise_min_s, noise_max_s, hp_hz) = match params.model {
             DrumVoiceModel::Tr606 => (195.0 + tune * 70.0, 345.0 + tune * 105.0, 58.0, 0.08, 0.34, 2100.0),
             DrumVoiceModel::Tr808 => (165.0 + tune * 55.0, 315.0 + tune * 85.0, 82.0, 0.11, 0.44, 1500.0),
-            DrumVoiceModel::Tr909 => (185.0 + tune * 65.0, 330.0 + tune * 90.0, 70.0, 0.12, 0.48, 1750.0),
+            _ => (185.0 + tune * 65.0, 330.0 + tune * 90.0, 70.0, 0.12, 0.48, 1750.0),
         };
 
         self.phase_a = (self.phase_a + f1 / sr) % 1.0;
@@ -419,7 +667,7 @@ impl TomVoice {
         let (min_hz, max_hz, min_s, max_s) = match params.model {
             DrumVoiceModel::Tr808 => (74.0 * mode_mult, 195.0 * mode_mult, 0.14, 0.56),
             DrumVoiceModel::Tr606 => (88.0 * mode_mult, 225.0 * mode_mult, 0.11, 0.40),
-            DrumVoiceModel::Tr909 => (80.0 * mode_mult, 210.0 * mode_mult, 0.12, 0.48),
+            _ => (80.0 * mode_mult, 210.0 * mode_mult, 0.12, 0.48),
         };
 
         let base_hz = min_hz + tune * (max_hz - min_hz);
@@ -541,8 +789,8 @@ impl HandClapVoice {
 
                 let burst_spacing_ms = match params.model {
                     DrumVoiceModel::Tr808 => 10.5,
-                    DrumVoiceModel::Tr909 => 9.0,
                     DrumVoiceModel::Tr606 => 7.0,
+                    _ => 9.0,
                 };
 
                 let burst_env = if t_ms < burst_spacing_ms * 3.0 {
@@ -635,8 +883,8 @@ impl HiHatVoice {
 
         let (model_scale, noise_amt, metal_amt, bp_base, hp_base, decay_scale) = match params.model {
             DrumVoiceModel::Tr808 => (0.90, 0.52, 0.72, 5600.0, 4200.0, 1.18),
-            DrumVoiceModel::Tr909 => (1.12, 0.28, 0.95, 7200.0, 5600.0, 0.92),
             DrumVoiceModel::Tr606 => (1.00, 0.38, 0.88, 6400.0, 5000.0, 0.78),
+            _ => (1.12, 0.28, 0.95, 7200.0, 5600.0, 0.92),
         };
 
         let mut metal = 0.0_f32;
@@ -684,8 +932,8 @@ impl HiHatVoice {
     }
 }
 
-/// Complete 6-voice TR rhythm synth bank (BD, SD, TOM, HC, CH, OH) with CH->OH choke
-/// and official T-8 v1.02 Sound Shapers.
+/// Complete 6-voice TR rhythm synth bank (BD, SD, TOM, HC, CH, OH) with CH->OH choke,
+/// official T-8 v1.02 Sound Shapers, and SYNTEC T-8+ Multi-Machine / P-Lock / Kit Morph.
 pub struct DrumKit {
     bd: BassDrumVoice,
     sd: SnareDrumVoice,
@@ -693,6 +941,7 @@ pub struct DrumKit {
     hc: HandClapVoice,
     ch: HiHatVoice,
     oh: HiHatVoice,
+    active_locks: [DrumStepLocks; NUM_DRUM_TRACKS],
 }
 
 impl Default for DrumKit {
@@ -710,16 +959,32 @@ impl DrumKit {
             hc: HandClapVoice::new(),
             ch: HiHatVoice::new(false),
             oh: HiHatVoice::new(true),
+            active_locks: [DrumStepLocks::default(); NUM_DRUM_TRACKS],
         }
     }
 
     pub fn trigger(&mut self, track: DrumTrack, velocity: f32, accent: bool, kit: &KitParams) {
+        self.trigger_with_locks(track, velocity, accent, kit, DrumStepLocks::default());
+    }
+
+    pub fn trigger_with_locks(
+        &mut self,
+        track: DrumTrack,
+        velocity: f32,
+        accent: bool,
+        kit: &KitParams,
+        locks: DrumStepLocks,
+    ) {
         if kit.voices[track.index()].muted {
             return;
         }
+        self.active_locks[track.index()] = locks;
         let acc = kit.rhythm_accent;
         match track {
-            DrumTrack::Bd => self.bd.trigger(velocity, accent, acc),
+            DrumTrack::Bd => {
+                let drift = kit.voices[DrumTrack::Bd.index()].drift;
+                self.bd.trigger_with_locks(velocity, accent, acc, drift, locks);
+            }
             DrumTrack::Sd => self.sd.trigger(velocity, accent, acc),
             DrumTrack::Tom => self.tom.trigger(velocity, accent, acc),
             DrumTrack::Hc => self.hc.trigger(velocity, accent, acc),
@@ -729,6 +994,45 @@ impl DrumKit {
             }
             DrumTrack::Oh => self.oh.trigger(velocity, accent, acc),
         }
+    }
+
+    #[inline]
+    fn effective_voice_params(
+        &self,
+        base: &DrumVoiceParams,
+        track: DrumTrack,
+        morph: f32,
+    ) -> DrumVoiceParams {
+        let mut p = *base;
+        let lk = &self.active_locks[track.index()];
+        if let Some(t) = lk.tune {
+            p.tune = t.clamp(0.0, 1.0);
+        }
+        if let Some(d) = lk.decay {
+            p.decay = d.clamp(0.0, 1.0);
+        }
+        if let Some(a) = lk.attack {
+            p.attack = a.clamp(0.0, 1.0);
+        }
+        if let Some(dr) = lk.drive {
+            p.overdrive_on = dr > 0.01;
+            p.overdrive_send = dr.clamp(0.0, 1.0);
+        }
+        if let Some(m) = lk.model {
+            p.model = m;
+        }
+        if morph > 1e-5 {
+            let m = morph.clamp(0.0, 1.0);
+            p.decay = (p.decay + m * 0.28).clamp(0.0, 1.0);
+            p.tone = (p.tone + m * 0.24).clamp(0.0, 1.0);
+            p.attack = (p.attack + m * 0.25).clamp(0.0, 1.0);
+            p.snappy = (p.snappy + m * 0.22).clamp(0.0, 1.0);
+            if m > 0.15 {
+                p.overdrive_on = true;
+                p.overdrive_send = p.overdrive_send.max(m * 0.55);
+            }
+        }
+        p
     }
 
     pub fn process_frame(&mut self, kit: &KitParams, sample_rate: f32) -> DrumBusOutput {
@@ -743,16 +1047,31 @@ impl DrumKit {
         od_drive: f32,
     ) -> DrumBusOutput {
         let mut out = DrumBusOutput::default();
+        let morph = kit.kit_morph.clamp(0.0, 1.0);
+        let eff_od_drive = if morph > 1e-5 {
+            (od_drive + morph * 0.45).clamp(0.0, 1.0)
+        } else {
+            od_drive
+        };
+
+        let voices_eff: [DrumVoiceParams; NUM_DRUM_TRACKS] = [
+            self.effective_voice_params(&kit.voices[0], DrumTrack::Bd, morph),
+            self.effective_voice_params(&kit.voices[1], DrumTrack::Sd, morph),
+            self.effective_voice_params(&kit.voices[2], DrumTrack::Tom, morph),
+            self.effective_voice_params(&kit.voices[3], DrumTrack::Hc, morph),
+            self.effective_voice_params(&kit.voices[4], DrumTrack::Ch, morph),
+            self.effective_voice_params(&kit.voices[5], DrumTrack::Oh, morph),
+        ];
 
         let results: [(f32, f32); NUM_DRUM_TRACKS] = [
-            self.bd.process(&kit.voices[DrumTrack::Bd.index()], sample_rate),
-            self.sd.process(&kit.voices[DrumTrack::Sd.index()], sample_rate),
-            self.tom.process(&kit.voices[DrumTrack::Tom.index()], sample_rate),
-            self.hc.process(&kit.voices[DrumTrack::Hc.index()], sample_rate),
+            self.bd.process(&voices_eff[DrumTrack::Bd.index()], sample_rate, bpm),
+            self.sd.process(&voices_eff[DrumTrack::Sd.index()], sample_rate),
+            self.tom.process(&voices_eff[DrumTrack::Tom.index()], sample_rate),
+            self.hc.process(&voices_eff[DrumTrack::Hc.index()], sample_rate),
             self.ch
-                .process(&kit.voices[DrumTrack::Ch.index()], sample_rate, bpm, false),
+                .process(&voices_eff[DrumTrack::Ch.index()], sample_rate, bpm, false),
             self.oh.process(
-                &kit.voices[DrumTrack::Oh.index()],
+                &voices_eff[DrumTrack::Oh.index()],
                 sample_rate,
                 bpm,
                 kit.oh_tempo_sync,
@@ -760,7 +1079,7 @@ impl DrumKit {
         ];
 
         for (idx, &(raw, env)) in results.iter().enumerate() {
-            let p = &kit.voices[idx];
+            let p = &voices_eff[idx];
             if p.muted {
                 // MUTE silences both audio and the sidechain trigger.
                 out.track_envs[idx] = 0.0;
@@ -773,7 +1092,7 @@ impl DrumKit {
                 continue;
             }
 
-            let shaped = apply_track_overdrive(raw, p, od_drive);
+            let shaped = apply_track_overdrive(raw, p, eff_od_drive);
 
             let mono = shaped * level_gain;
             let pan_angle = (p.pan.clamp(-1.0, 1.0) * 0.5 + 0.5) * std::f32::consts::FRAC_PI_2;
@@ -1096,5 +1415,159 @@ mod tests {
         }
         assert!(diff_on / dry.len() as f32 > 0.01, "Od.On must change BD tone");
         assert!(diff_lv / dry.len() as f32 > 0.005, "Od.Lv must change BD overdrive amount");
+    }
+
+    #[test]
+    fn modern_bd_machines_produce_distinct_finite_audio_and_decay_cleanly() {
+        let sr = 48_000.0;
+        let models = [
+            DrumVoiceModel::Tr909,
+            DrumVoiceModel::FmPunch,
+            DrumVoiceModel::HardRumble,
+            DrumVoiceModel::Melodic808,
+            DrumVoiceModel::ZapSub,
+        ];
+        let mut renders = Vec::new();
+        for model in models {
+            let mut kit_params = KitParams::default();
+            kit_params.voices[DrumTrack::Bd.index()].model = model;
+            kit_params.voices[DrumTrack::Bd.index()].decay = 0.55;
+            kit_params.voices[DrumTrack::Bd.index()].attack = 0.6;
+            kit_params.voices[DrumTrack::Bd.index()].tone = 0.55;
+            let mut kit = DrumKit::new();
+            kit.trigger(DrumTrack::Bd, 1.0, false, &kit_params);
+
+            let mut early = Vec::with_capacity(4_800);
+            for _ in 0..4_800 {
+                let out = kit.process_frame_ex(&kit_params, sr, 128.0, 0.2);
+                assert!(out.dry_l.is_finite() && out.dry_r.is_finite());
+                early.push((out.dry_l + out.dry_r) * 0.5);
+            }
+            assert!(rms(&early) > 0.02, "BD machine {model:?} must emit strong audio");
+
+            for _ in 0..140_000 {
+                kit.process_frame_ex(&kit_params, sr, 128.0, 0.2);
+            }
+            let mut late = Vec::with_capacity(2_400);
+            for _ in 0..2_400 {
+                let out = kit.process_frame_ex(&kit_params, sr, 128.0, 0.2);
+                late.push((out.dry_l + out.dry_r) * 0.5);
+            }
+            assert!(rms(&late) < 2e-3, "BD machine {model:?} must decay cleanly");
+            renders.push(early);
+        }
+        for i in 0..renders.len() {
+            for j in (i + 1)..renders.len() {
+                let diff: f32 = renders[i]
+                    .iter()
+                    .zip(&renders[j])
+                    .map(|(a, b)| (a - b).abs())
+                    .sum::<f32>()
+                    / renders[i].len() as f32;
+                assert!(
+                    diff > 0.015,
+                    "BD machines {:?} and {:?} must differ audibly (diff={diff})",
+                    models[i],
+                    models[j]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn melodic_808_tracks_locked_note_pitch() {
+        let sr = 48_000.0;
+        let zero_crossings = |note: u8| -> usize {
+            let mut kit_params = KitParams::default();
+            kit_params.voices[DrumTrack::Bd.index()].model = DrumVoiceModel::Melodic808;
+            kit_params.voices[DrumTrack::Bd.index()].decay = 0.7;
+            let mut kit = DrumKit::new();
+            let locks = DrumStepLocks {
+                note: Some(note),
+                ..DrumStepLocks::default()
+            };
+            kit.trigger_with_locks(DrumTrack::Bd, 1.0, false, &kit_params, locks);
+            let mut prev = 0.0_f32;
+            let mut zc = 0usize;
+            for i in 0..9_600 {
+                let out = kit.process_frame_ex(&kit_params, sr, 128.0, 0.0);
+                let s = (out.dry_l + out.dry_r) * 0.5;
+                if i > 1_200 && prev <= 0.0 && s > 0.0 {
+                    zc += 1;
+                }
+                prev = s;
+            }
+            zc
+        };
+        let low = zero_crossings(36); // C2 (~65 Hz)
+        let high = zero_crossings(48); // C3 (~131 Hz)
+        assert!(
+            high > low + 5,
+            "Melodic808 C3 should oscillate faster than C2 (low={low}, high={high})"
+        );
+    }
+
+    #[test]
+    fn bd_drift_varies_consecutive_hits_while_zero_drift_is_bit_identical() {
+        let sr = 48_000.0;
+        let render_pair = |drift: f32| {
+            let mut kit_params = KitParams::default();
+            kit_params.voices[DrumTrack::Bd.index()].drift = drift;
+            let mut kit = DrumKit::new();
+            let mut hit_a = Vec::with_capacity(2_400);
+            kit.trigger(DrumTrack::Bd, 1.0, false, &kit_params);
+            for _ in 0..2_400 {
+                let o = kit.process_frame_ex(&kit_params, sr, 128.0, 0.0);
+                hit_a.push((o.dry_l + o.dry_r) * 0.5);
+            }
+            let mut hit_b = Vec::with_capacity(2_400);
+            kit.trigger(DrumTrack::Bd, 1.0, false, &kit_params);
+            for _ in 0..2_400 {
+                let o = kit.process_frame_ex(&kit_params, sr, 128.0, 0.0);
+                hit_b.push((o.dry_l + o.dry_r) * 0.5);
+            }
+            hit_a
+                .iter()
+                .zip(&hit_b)
+                .map(|(a, b)| (a - b).abs())
+                .sum::<f32>()
+                / hit_a.len() as f32
+        };
+
+        assert!(
+            render_pair(0.0) < 1e-6,
+            "drift=0.0 must produce identical consecutive hits"
+        );
+        assert!(
+            render_pair(0.8) > 0.004,
+            "drift=0.8 must introduce audible micro-variation between hits"
+        );
+    }
+
+    #[test]
+    fn kit_morph_shapes_output_and_zero_is_neutral() {
+        let sr = 48_000.0;
+        let render = |morph: f32| {
+            let mut kit_params = KitParams::default();
+            kit_params.kit_morph = morph;
+            let mut kit = DrumKit::new();
+            kit.trigger(DrumTrack::Bd, 1.0, false, &kit_params);
+            kit.trigger(DrumTrack::Sd, 0.9, false, &kit_params);
+            let mut buf = Vec::with_capacity(4_000);
+            for _ in 0..4_000 {
+                let o = kit.process_frame_ex(&kit_params, sr, 128.0, 0.15);
+                buf.push((o.dry_l + o.dry_r) * 0.5);
+            }
+            buf
+        };
+        let base = render(0.0);
+        let morphed = render(0.85);
+        let diff: f32 = base
+            .iter()
+            .zip(&morphed)
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f32>()
+            / base.len() as f32;
+        assert!(diff > 0.01, "kit_morph=0.85 must noticeably transform kit sound");
     }
 }

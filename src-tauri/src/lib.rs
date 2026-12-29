@@ -202,6 +202,12 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         EngineCommand::SetDrumVoice { track, params } => {
             bank.patterns[active].kit.voices[track.index()] = *params;
         }
+        EngineCommand::SetDrumVoiceDrift { track, drift } => {
+            bank.patterns[active].kit.voices[track.index()].drift = drift.clamp(0.0, 1.0);
+        }
+        EngineCommand::SetKitMorph { morph } => {
+            bank.patterns[active].kit.kit_morph = morph.clamp(0.0, 1.0);
+        }
         EngineCommand::SetKitParams { params } => {
             bank.patterns[active].kit = params.clone();
         }

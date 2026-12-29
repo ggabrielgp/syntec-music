@@ -1,5 +1,6 @@
 use crate::params::{
-    DrumTrack, Pattern, PatternSync, StepMotion, SubStepMode, MAX_STEPS, NUM_DRUM_TRACKS,
+    DrumStepLocks, DrumTrack, Pattern, PatternSync, StepMotion, SubStepMode, MAX_STEPS,
+    NUM_DRUM_TRACKS,
 };
 
 /// Fixed-capacity stack events emitted by the sequencer for a single audio sample (zero allocations).
@@ -7,6 +8,8 @@ use crate::params::{
 pub struct SequencerEvents {
     /// Per-drum-track trigger: `Some((velocity, accent))`.
     pub drum_triggers: [Option<(f32, bool)>; NUM_DRUM_TRACKS],
+    /// Per-drum-track parameter locks paired with `drum_triggers`.
+    pub drum_locks: [DrumStepLocks; NUM_DRUM_TRACKS],
     /// TB-303 bass note trigger: `Some((midi_note, accent, slide))`.
     pub bass_note_on: Option<(u8, bool, bool)>,
     /// True when the current bass step is a `n.tie` sustain of the previous note.
@@ -32,12 +35,14 @@ struct PendingSubSteps {
     next_idx: usize,
     velocity: f32,
     accent: bool,
+    locks: DrumStepLocks,
 }
 
 impl PendingSubSteps {
     fn clear(&mut self) {
         self.count = 0;
         self.next_idx = 0;
+        self.locks = DrumStepLocks::default();
     }
 
     fn schedule(
@@ -47,6 +52,7 @@ impl PendingSubSteps {
         velocity: f32,
         accent: bool,
         sub_probability: u8,
+        locks: DrumStepLocks,
         rng: &mut ProbRng,
     ) {
         let fracs = mode.trigger_offsets();
@@ -54,6 +60,7 @@ impl PendingSubSteps {
         self.next_idx = 0;
         self.velocity = velocity;
         self.accent = accent;
+        self.locks = locks;
         for (i, &f) in fracs.iter().take(4).enumerate() {
             if i > 0 && !rng.passes(sub_probability) {
                 continue;
@@ -64,10 +71,10 @@ impl PendingSubSteps {
         }
     }
 
-    fn pop_due(&mut self, sample_in_step: u64) -> Option<(f32, bool)> {
+    fn pop_due(&mut self, sample_in_step: u64) -> Option<(f32, bool, DrumStepLocks)> {
         if self.next_idx < self.count && sample_in_step >= self.offsets[self.next_idx] {
             self.next_idx += 1;
-            Some((self.velocity, self.accent))
+            Some((self.velocity, self.accent, self.locks))
         } else {
             None
         }
@@ -327,6 +334,7 @@ impl Sequencer {
                     st.velocity,
                     effective_accent,
                     sub_prob,
+                    st.locks(),
                     &mut self.rng,
                 );
             }
@@ -410,8 +418,10 @@ impl Sequencer {
 
         for track in DrumTrack::ALL {
             let idx = track.index();
-            if let Some(trig) = self.sub_steps[idx].pop_due(self.rhythm_sample_in_step) {
-                events.drum_triggers[idx] = Some(trig);
+            if let Some((vel, acc, locks)) = self.sub_steps[idx].pop_due(self.rhythm_sample_in_step)
+            {
+                events.drum_triggers[idx] = Some((vel, acc));
+                events.drum_locks[idx] = locks;
             }
         }
 
@@ -603,6 +613,7 @@ mod tests {
                 probability: 100,
                 sub_step: mode,
                 sub_step_probability: 100,
+                ..DrumStep::default()
             };
 
             let mut seq = Sequencer::new();
@@ -782,6 +793,7 @@ mod tests {
             probability: 100,
             sub_step: SubStepMode::Quad,
             sub_step_probability: 0,
+            ..DrumStep::default()
         };
         let mut seq = Sequencer::new();
         let mut hits = 0;

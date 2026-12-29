@@ -149,6 +149,7 @@ impl DrumTrack {
 }
 
 /// Alternate voice models available on T-8 drum channels.
+/// Classic Roland TR models plus SYNTEC T-8+ modern Bass Drum machines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DrumVoiceModel {
@@ -156,6 +157,39 @@ pub enum DrumVoiceModel {
     Tr909,
     Tr808,
     Tr606,
+    FmPunch,
+    HardRumble,
+    Melodic808,
+    ZapSub,
+}
+
+/// Per-step Parameter Locks carried from `DrumStep` into `DrumKit` on trigger.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct DrumStepLocks {
+    #[serde(default)]
+    pub tune: Option<f32>,
+    #[serde(default)]
+    pub decay: Option<f32>,
+    #[serde(default)]
+    pub attack: Option<f32>,
+    #[serde(default)]
+    pub drive: Option<f32>,
+    #[serde(default)]
+    pub model: Option<DrumVoiceModel>,
+    #[serde(default)]
+    pub note: Option<u8>,
+}
+
+impl DrumStepLocks {
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.tune.is_none()
+            && self.decay.is_none()
+            && self.attack.is_none()
+            && self.drive.is_none()
+            && self.model.is_none()
+            && self.note.is_none()
+    }
 }
 
 /// Official T-8 TOM character switch (`tON1` / `tON2`).
@@ -213,6 +247,9 @@ pub struct DrumVoiceParams {
     /// Official T-8 `Od.On` — route this instrument through the overdrive circuit.
     #[serde(default)]
     pub overdrive_on: bool,
+    /// SYNTEC T-8+ per-hit organic variation (`0.0` = locked/classic, `1.0` = lively drift).
+    #[serde(default)]
+    pub drift: f32,
 }
 
 impl DrumVoiceParams {
@@ -235,6 +272,7 @@ impl DrumVoiceParams {
             hc_mode: HcMode::HandClap,
             overdrive_send: 0.0,
             overdrive_on: false,
+            drift: 0.0,
         };
         match track {
             DrumTrack::Bd => Self {
@@ -318,6 +356,9 @@ pub struct KitParams {
     /// Official T-8 `O.tNp` — open hi-hat decay lengthens with slower tempos.
     #[serde(default)]
     pub oh_tempo_sync: bool,
+    /// SYNTEC T-8+ global kit morph macro (`0.0` = classic/neutral, `1.0` = aggressive/long).
+    #[serde(default)]
+    pub kit_morph: f32,
 }
 
 impl Default for KitParams {
@@ -333,6 +374,7 @@ impl Default for KitParams {
             ],
             rhythm_accent: default_rhythm_accent(),
             oh_tempo_sync: false,
+            kit_morph: 0.0,
         }
     }
 }
@@ -618,6 +660,33 @@ pub struct DrumStep {
     /// Official T-8 sub-step / ratchet probability (`0–100%`).
     #[serde(default = "default_hundred_u8")]
     pub sub_step_probability: u8,
+    /// SYNTEC T-8+ per-step Parameter Locks (all optional, default `None`).
+    #[serde(default)]
+    pub lock_tune: Option<f32>,
+    #[serde(default)]
+    pub lock_decay: Option<f32>,
+    #[serde(default)]
+    pub lock_attack: Option<f32>,
+    #[serde(default)]
+    pub lock_drive: Option<f32>,
+    #[serde(default)]
+    pub lock_model: Option<DrumVoiceModel>,
+    #[serde(default)]
+    pub lock_note: Option<u8>,
+}
+
+impl DrumStep {
+    #[inline]
+    pub fn locks(&self) -> DrumStepLocks {
+        DrumStepLocks {
+            tune: self.lock_tune,
+            decay: self.lock_decay,
+            attack: self.lock_attack,
+            drive: self.lock_drive,
+            model: self.lock_model,
+            note: self.lock_note,
+        }
+    }
 }
 
 impl Default for DrumStep {
@@ -629,6 +698,12 @@ impl Default for DrumStep {
             probability: 100,
             sub_step: SubStepMode::Off,
             sub_step_probability: 100,
+            lock_tune: None,
+            lock_decay: None,
+            lock_attack: None,
+            lock_drive: None,
+            lock_model: None,
+            lock_note: None,
         }
     }
 }
@@ -1007,6 +1082,7 @@ impl Pattern {
                 probability: 100,
                 sub_step: if s == 15 { SubStepMode::Double } else { SubStepMode::Off },
                 sub_step_probability: 100,
+                ..DrumStep::default()
             };
         }
         for s in [9, 11, 13, 15] {
@@ -1471,6 +1547,8 @@ pub enum EngineCommand {
     SetRhythmAccentStep { step: usize, accent: bool },
     SetBassStep { step: usize, value: BassStep },
     SetDrumVoice { track: DrumTrack, params: DrumVoiceParams },
+    SetDrumVoiceDrift { track: DrumTrack, drift: f32 },
+    SetKitMorph { morph: f32 },
     SetKitParams { params: KitParams },
     SetBassParams { params: BassParams },
     SetFxParams { params: FxParams },
