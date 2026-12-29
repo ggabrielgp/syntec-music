@@ -5,6 +5,7 @@ pub mod export;
 pub mod fx;
 pub mod loop_deck;
 pub mod looper;
+pub mod modern_synths;
 pub mod params;
 pub mod performance;
 pub mod scale_lock;
@@ -21,6 +22,7 @@ pub use export::{
 pub use fx::{FxBus, FxInput, FxOutput};
 pub use loop_deck::LoopDeck;
 pub use looper::TransitionLooper;
+pub use modern_synths::{ChordSynth, LeadSynth};
 pub use params::*;
 pub use performance::PerformanceProcessor;
 pub use scale_lock::{chord_notes_for_scale, quantize_midi_note, scale_intervals};
@@ -174,6 +176,8 @@ pub struct SynthEngine {
     sequencer: Sequencer,
     drums: DrumKit,
     bass: Bass303,
+    chord_synth: ChordSynth,
+    lead_synth: LeadSynth,
     fx_bus: FxBus,
     // Fill-In state
     fill_active: bool,
@@ -241,6 +245,8 @@ impl SynthEngine {
             sequencer: Sequencer::new(),
             drums: DrumKit::new(),
             bass: Bass303::new(),
+            chord_synth: ChordSynth::new(),
+            lead_synth: LeadSynth::new(),
             fx_bus: FxBus::new(sr),
             fill_active: false,
             base_pattern_before_fill: None,
@@ -695,6 +701,39 @@ impl SynthEngine {
                 self.active_pattern_mut().fx_steps = [FxSeqStep::default(); MAX_STEPS];
                 self.active_fx_seq_step = FxSeqStep::default();
             }
+            EngineCommand::SetChordSynthParams { params } => {
+                self.active_pattern_mut().chord_synth = params.clamped();
+            }
+            EngineCommand::SetChordStep { step, value } => {
+                if step < MAX_STEPS {
+                    self.active_pattern_mut().chord_steps[step] = value.clamped();
+                }
+            }
+            EngineCommand::TriggerChordPreview { note, velocity } => {
+                let locked = quantize_midi_note(note.clamp(24, 96), &self.scale_lock);
+                let chord_params = self.active_pattern().chord_synth;
+                self.chord_synth
+                    .trigger(locked, velocity.clamp(0.0, 1.0), false, &chord_params);
+            }
+            EngineCommand::SetLeadSynthParams { params } => {
+                self.active_pattern_mut().lead_synth = params.clamped();
+            }
+            EngineCommand::SetLeadStep { step, value } => {
+                if step < MAX_STEPS {
+                    self.active_pattern_mut().lead_steps[step] = value.clamped();
+                }
+            }
+            EngineCommand::TriggerLeadPreview { note, velocity } => {
+                let locked = quantize_midi_note(note.clamp(24, 96), &self.scale_lock);
+                let lead_params = self.active_pattern().lead_synth;
+                self.lead_synth
+                    .trigger(locked, velocity.clamp(0.0, 1.0), false, &lead_params);
+            }
+            EngineCommand::ClearModernSynths => {
+                let pat = self.active_pattern_mut();
+                pat.chord_steps = [SynthNoteStep::default(); MAX_STEPS];
+                pat.lead_steps = [SynthNoteStep::default(); MAX_STEPS];
+            }
             EngineCommand::TriggerReleaseFx { fx } => {
                 let bpm = self.rhythm_pattern().bpm;
                 self.fx_bus.trigger_release_fx(fx, bpm);
@@ -1052,6 +1091,17 @@ impl SynthEngine {
                 }
             }
 
+            if let Some((note, vel, acc)) = events.chord_trigger {
+                let locked = quantize_midi_note(note, &self.scale_lock);
+                let chord_params = self.bank.patterns[r_idx].chord_synth;
+                self.chord_synth.trigger(locked, vel, acc, &chord_params);
+            }
+            if let Some((note, vel, acc)) = events.lead_trigger {
+                let locked = quantize_midi_note(note, &self.scale_lock);
+                let lead_params = self.bank.patterns[r_idx].lead_synth;
+                self.lead_synth.trigger(locked, vel, acc, &lead_params);
+            }
+
             // Handle Fill-In completion -> return to base pattern, or Pattern Chain advancement
             if events.cycle_wrapped && !song_lane_controls_pattern {
                 if self.fill_active {
@@ -1108,6 +1158,8 @@ impl SynthEngine {
         let mut fx = rhythm_pat.fx;
         let bpm = rhythm_pat.bpm;
         let fx_seq_enabled = rhythm_pat.fx_seq_enabled;
+        let chord_params = rhythm_pat.chord_synth;
+        let lead_params = rhythm_pat.lead_synth;
         self.motion_slew.apply(
             rhythm_pat.motion_enabled,
             &self.active_motion,
@@ -1163,13 +1215,28 @@ impl SynthEngine {
             (0.0, 0.0)
         };
 
+        let sc_env = self.fx_bus.sc_env();
         let (mut loop_deck_l, mut loop_deck_r, mut loop_fx_l, mut loop_fx_r) = self
             .loop_deck
-            .process_frame_with_sends(self.fx_bus.sc_env(), self.sample_rate);
+            .process_frame_with_sends(sc_env, self.sample_rate);
+        let (ch_l, ch_r, ch_dly_l, ch_dly_r, ch_rev_l, ch_rev_r) = self
+            .chord_synth
+            .process_frame(&chord_params, sc_env, self.sample_rate);
+        let (ld_l, ld_r, ld_dly_l, ld_dly_r, ld_rev_l, ld_rev_r) = self
+            .lead_synth
+            .process_frame(&lead_params, sc_env, self.sample_rate);
+        if ch_l != 0.0 || ch_r != 0.0 {
+            loop_deck_l += ch_l;
+            loop_deck_r += ch_r;
+        }
+        if ld_l != 0.0 || ld_r != 0.0 {
+            loop_deck_l += ld_l;
+            loop_deck_r += ld_r;
+        }
         if self.playing && self.song_studio.enabled() {
             let song_mix =
                 self.song_studio
-                    .process_audio_tracks(bpm, self.sample_rate, self.fx_bus.sc_env());
+                    .process_audio_tracks(bpm, self.sample_rate, sc_env);
             if song_mix.left != 0.0 || song_mix.right != 0.0 {
                 loop_deck_l += song_mix.left;
                 loop_deck_r += song_mix.right;
@@ -1179,22 +1246,31 @@ impl SynthEngine {
                 loop_fx_r += song_mix.fx_send_r;
             }
         }
-        let (delay_send_l, delay_send_r, reverb_send_l, reverb_send_r) =
-            if loop_fx_l != 0.0 || loop_fx_r != 0.0 {
-                (
-                    drum_out.delay_l + bass_out.delay_send + loop_fx_l,
-                    drum_out.delay_r + bass_out.delay_send + loop_fx_r,
-                    drum_out.reverb_l + bass_out.reverb_send + loop_fx_l,
-                    drum_out.reverb_r + bass_out.reverb_send + loop_fx_r,
-                )
-            } else {
-                (
-                    drum_out.delay_l + bass_out.delay_send,
-                    drum_out.delay_r + bass_out.delay_send,
-                    drum_out.reverb_l + bass_out.reverb_send,
-                    drum_out.reverb_r + bass_out.reverb_send,
-                )
-            };
+        let synth_dly_l = ch_dly_l + ld_dly_l;
+        let synth_dly_r = ch_dly_r + ld_dly_r;
+        let synth_rev_l = ch_rev_l + ld_rev_l;
+        let synth_rev_r = ch_rev_r + ld_rev_r;
+        let has_extra_sends = loop_fx_l != 0.0
+            || loop_fx_r != 0.0
+            || synth_dly_l != 0.0
+            || synth_dly_r != 0.0
+            || synth_rev_l != 0.0
+            || synth_rev_r != 0.0;
+        let (delay_send_l, delay_send_r, reverb_send_l, reverb_send_r) = if has_extra_sends {
+            (
+                drum_out.delay_l + bass_out.delay_send + loop_fx_l + synth_dly_l,
+                drum_out.delay_r + bass_out.delay_send + loop_fx_r + synth_dly_r,
+                drum_out.reverb_l + bass_out.reverb_send + loop_fx_l + synth_rev_l,
+                drum_out.reverb_r + bass_out.reverb_send + loop_fx_r + synth_rev_r,
+            )
+        } else {
+            (
+                drum_out.delay_l + bass_out.delay_send,
+                drum_out.delay_r + bass_out.delay_send,
+                drum_out.reverb_l + bass_out.reverb_send,
+                drum_out.reverb_r + bass_out.reverb_send,
+            )
+        };
 
         let sc_key = drum_out.env_for(fx.sidechain_source);
 
@@ -4064,5 +4140,125 @@ mod tests {
             .fx_steps
             .iter()
             .all(|s| s.punch_in == PunchInFx::Off && (s.x - 0.5).abs() < 1e-5));
+    }
+
+    #[test]
+    fn t8_plus_modern_synths_sequencer_preview_clear_and_legacy_serde() {
+        let sr = 48_000.0;
+        let mut engine = SynthEngine::new(sr);
+        // Load an empty silent pattern so only modern synths sound
+        let mut pat = Pattern::default();
+        pat.bpm = 120.0;
+        pat.shuffle = 0.0;
+        engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(pat),
+        });
+        engine.apply_command(EngineCommand::SelectPattern { index: 0 });
+
+        // 1. Preview commands when unmuted emit audible finite stereo audio
+        engine.apply_command(EngineCommand::SetChordSynthParams {
+            params: ChordSynthParams {
+                chord_type: ChordType::House9th,
+                muted: false,
+                ..ChordSynthParams::default()
+            },
+        });
+        engine.apply_command(EngineCommand::TriggerChordPreview {
+            note: 60,
+            velocity: 0.9,
+        });
+        let mut chord_peak = 0.0_f32;
+        for _ in 0..2_400 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+            chord_peak = chord_peak.max(l.abs()).max(r.abs());
+        }
+        assert!(chord_peak > 0.03, "TriggerChordPreview must emit audible audio (peak={chord_peak})");
+
+        // Mute chord, test Lead preview
+        engine.apply_command(EngineCommand::SetChordSynthParams {
+            params: ChordSynthParams {
+                muted: true,
+                ..ChordSynthParams::default()
+            },
+        });
+        engine.apply_command(EngineCommand::SetLeadSynthParams {
+            params: LeadSynthParams {
+                engine: LeadEngine::Supersaw,
+                muted: false,
+                ..LeadSynthParams::default()
+            },
+        });
+        engine.apply_command(EngineCommand::TriggerLeadPreview {
+            note: 67,
+            velocity: 0.9,
+        });
+        let mut lead_peak = 0.0_f32;
+        for _ in 0..2_400 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+            lead_peak = lead_peak.max(l.abs()).max(r.abs());
+        }
+        assert!(lead_peak > 0.03, "TriggerLeadPreview must emit audible audio (peak={lead_peak})");
+
+        // 2. Sequencer triggers ChordStep and LeadStep on step 0
+        let mut seq_engine = SynthEngine::new(sr);
+        let mut seq_pat = Pattern::default();
+        seq_pat.bpm = 120.0;
+        seq_pat.chord_synth.muted = false;
+        seq_pat.lead_synth.muted = false;
+        seq_engine.apply_command(EngineCommand::LoadPattern {
+            index: 0,
+            pattern: Box::new(seq_pat),
+        });
+        seq_engine.apply_command(EngineCommand::SelectPattern { index: 0 });
+        seq_engine.apply_command(EngineCommand::SetChordStep {
+            step: 0,
+            value: SynthNoteStep {
+                active: true,
+                note: 60,
+                velocity: 0.9,
+                accent: true,
+            },
+        });
+        seq_engine.apply_command(EngineCommand::SetLeadStep {
+            step: 0,
+            value: SynthNoteStep {
+                active: true,
+                note: 72,
+                velocity: 0.85,
+                accent: false,
+            },
+        });
+        seq_engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        let mut seq_peak = 0.0_f32;
+        for _ in 0..3_000 {
+            let (l, r) = seq_engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+            seq_peak = seq_peak.max(l.abs()).max(r.abs());
+        }
+        assert!(seq_peak > 0.05, "Sequenced ChordStep/LeadStep must emit audible audio (peak={seq_peak})");
+
+        // 3. ClearModernSynths clears both step lanes
+        seq_engine.apply_command(EngineCommand::ClearModernSynths);
+        assert!(seq_engine.active_pattern().chord_steps.iter().all(|s| !s.active));
+        assert!(seq_engine.active_pattern().lead_steps.iter().all(|s| !s.active));
+
+        // 4. Legacy Pattern JSON without chord_synth / lead_synth / chord_steps / lead_steps
+        let mut pat_val = serde_json::to_value(Pattern::default()).expect("serialize Pattern");
+        let obj = pat_val.as_object_mut().expect("Pattern JSON object");
+        obj.remove("chord_synth");
+        obj.remove("lead_synth");
+        obj.remove("chord_steps");
+        obj.remove("lead_steps");
+        let parsed: Pattern = serde_json::from_value(pat_val)
+            .expect("legacy Pattern JSON without modern synth fields");
+        assert!(parsed.chord_synth.muted);
+        assert!(parsed.lead_synth.muted);
+        assert_eq!(parsed.chord_synth.chord_type, ChordType::DubTechno);
+        assert_eq!(parsed.lead_synth.engine, LeadEngine::FmPluck);
+        assert!(parsed.chord_steps.iter().all(|s| !s.active && s.note == 60));
+        assert!(parsed.lead_steps.iter().all(|s| !s.active && s.note == 60));
     }
 }

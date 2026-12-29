@@ -743,6 +743,240 @@ fn default_fx_steps() -> [FxSeqStep; MAX_STEPS] {
     [FxSeqStep::default(); MAX_STEPS]
 }
 
+fn default_synth_steps() -> [SynthNoteStep; MAX_STEPS] {
+    [SynthNoteStep::default(); MAX_STEPS]
+}
+
+fn default_chord_shape() -> f32 {
+    0.45
+}
+fn default_chord_cutoff() -> f32 {
+    0.55
+}
+fn default_chord_resonance() -> f32 {
+    0.25
+}
+fn default_chord_decay() -> f32 {
+    0.42
+}
+fn default_chord_sidechain() -> f32 {
+    0.55
+}
+fn default_chord_level() -> f32 {
+    0.72
+}
+fn default_chord_delay_send() -> f32 {
+    0.35
+}
+fn default_chord_reverb_send() -> f32 {
+    0.30
+}
+
+fn default_lead_cutoff() -> f32 {
+    0.65
+}
+fn default_lead_decay() -> f32 {
+    0.45
+}
+fn default_lead_drive() -> f32 {
+    0.25
+}
+fn default_lead_sidechain() -> f32 {
+    0.45
+}
+fn default_lead_level() -> f32 {
+    0.70
+}
+fn default_lead_delay_send() -> f32 {
+    0.28
+}
+fn default_lead_reverb_send() -> f32 {
+    0.32
+}
+
+fn default_synth_note() -> u8 {
+    60
+}
+fn default_synth_velocity() -> f32 {
+    0.85
+}
+
+/// Voicing types for the SYNTEC T-8+ 4-voice polyphonic Chord/Stab synth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ChordType {
+    Minor,
+    Major,
+    Minor7,
+    Sus4,
+    #[default]
+    DubTechno,
+    House9th,
+}
+
+/// Parameters for SYNTEC T-8+ Synth A (`ChordSynth`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct ChordSynthParams {
+    #[serde(default)]
+    pub chord_type: ChordType,
+    #[serde(default = "default_chord_shape")]
+    pub shape: f32,
+    #[serde(default = "default_chord_cutoff")]
+    pub cutoff: f32,
+    #[serde(default = "default_chord_resonance")]
+    pub resonance: f32,
+    #[serde(default = "default_chord_decay")]
+    pub decay: f32,
+    #[serde(default = "default_chord_sidechain")]
+    pub sidechain: f32,
+    #[serde(default = "default_chord_level")]
+    pub level: f32,
+    #[serde(default = "default_chord_delay_send")]
+    pub delay_send: f32,
+    #[serde(default = "default_chord_reverb_send")]
+    pub reverb_send: f32,
+    #[serde(default = "default_true")]
+    pub muted: bool,
+}
+
+impl Default for ChordSynthParams {
+    fn default() -> Self {
+        Self {
+            chord_type: ChordType::DubTechno,
+            shape: default_chord_shape(),
+            cutoff: default_chord_cutoff(),
+            resonance: default_chord_resonance(),
+            decay: default_chord_decay(),
+            sidechain: default_chord_sidechain(),
+            level: default_chord_level(),
+            delay_send: default_chord_delay_send(),
+            reverb_send: default_chord_reverb_send(),
+            muted: true,
+        }
+    }
+}
+
+impl ChordSynthParams {
+    pub fn clamped(self) -> Self {
+        Self {
+            chord_type: self.chord_type,
+            shape: self.shape.clamp(0.0, 1.0),
+            cutoff: self.cutoff.clamp(0.0, 1.0),
+            resonance: self.resonance.clamp(0.0, 1.0),
+            decay: self.decay.clamp(0.0, 1.0),
+            sidechain: self.sidechain.clamp(0.0, 1.0),
+            level: self.level.clamp(0.0, 1.5),
+            delay_send: self.delay_send.clamp(0.0, 1.0),
+            reverb_send: self.reverb_send.clamp(0.0, 1.0),
+            muted: self.muted,
+        }
+    }
+}
+
+/// Synthesis engines for the SYNTEC T-8+ Modern Lead/Pad synth.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LeadEngine {
+    #[default]
+    FmPluck,
+    Supersaw,
+    DronePad,
+}
+
+/// Parameters for SYNTEC T-8+ Synth B (`LeadSynth`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LeadSynthParams {
+    #[serde(default)]
+    pub engine: LeadEngine,
+    #[serde(default = "default_half")]
+    pub timbre: f32,
+    #[serde(default = "default_lead_cutoff")]
+    pub cutoff: f32,
+    #[serde(default = "default_lead_decay")]
+    pub decay: f32,
+    #[serde(default = "default_lead_drive")]
+    pub drive: f32,
+    #[serde(default = "default_lead_sidechain")]
+    pub sidechain: f32,
+    #[serde(default = "default_lead_level")]
+    pub level: f32,
+    #[serde(default = "default_lead_delay_send")]
+    pub delay_send: f32,
+    #[serde(default = "default_lead_reverb_send")]
+    pub reverb_send: f32,
+    #[serde(default = "default_true")]
+    pub muted: bool,
+}
+
+impl Default for LeadSynthParams {
+    fn default() -> Self {
+        Self {
+            engine: LeadEngine::FmPluck,
+            timbre: default_half(),
+            cutoff: default_lead_cutoff(),
+            decay: default_lead_decay(),
+            drive: default_lead_drive(),
+            sidechain: default_lead_sidechain(),
+            level: default_lead_level(),
+            delay_send: default_lead_delay_send(),
+            reverb_send: default_lead_reverb_send(),
+            muted: true,
+        }
+    }
+}
+
+impl LeadSynthParams {
+    pub fn clamped(self) -> Self {
+        Self {
+            engine: self.engine,
+            timbre: self.timbre.clamp(0.0, 1.0),
+            cutoff: self.cutoff.clamp(0.0, 1.0),
+            decay: self.decay.clamp(0.0, 1.0),
+            drive: self.drive.clamp(0.0, 1.0),
+            sidechain: self.sidechain.clamp(0.0, 1.0),
+            level: self.level.clamp(0.0, 1.5),
+            delay_send: self.delay_send.clamp(0.0, 1.0),
+            reverb_send: self.reverb_send.clamp(0.0, 1.0),
+            muted: self.muted,
+        }
+    }
+}
+
+/// Per-step note trigger for the SYNTEC T-8+ Modern Synth Rack (`ChordSynth` & `LeadSynth`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SynthNoteStep {
+    #[serde(default)]
+    pub active: bool,
+    #[serde(default = "default_synth_note")]
+    pub note: u8,
+    #[serde(default = "default_synth_velocity")]
+    pub velocity: f32,
+    #[serde(default)]
+    pub accent: bool,
+}
+
+impl Default for SynthNoteStep {
+    fn default() -> Self {
+        Self {
+            active: false,
+            note: default_synth_note(),
+            velocity: default_synth_velocity(),
+            accent: false,
+        }
+    }
+}
+
+impl SynthNoteStep {
+    pub fn clamped(self) -> Self {
+        Self {
+            active: self.active,
+            note: self.note.clamp(24, 96),
+            velocity: self.velocity.clamp(0.0, 1.0),
+            accent: self.accent,
+        }
+    }
+}
+
 fn default_rhythm_accent_steps() -> Vec<bool> {
     vec![false; MAX_STEPS]
 }
@@ -772,6 +1006,18 @@ pub struct Pattern {
     /// SYNTEC T-8+ per-step Punch-In FX + XY Pad sequencer lane.
     #[serde(default = "default_fx_steps")]
     pub fx_steps: [FxSeqStep; MAX_STEPS],
+    /// SYNTEC T-8+ Synth A (`ChordSynth`) parameters (default muted for backwards compatibility).
+    #[serde(default)]
+    pub chord_synth: ChordSynthParams,
+    /// SYNTEC T-8+ Synth B (`LeadSynth`) parameters (default muted for backwards compatibility).
+    #[serde(default)]
+    pub lead_synth: LeadSynthParams,
+    /// SYNTEC T-8+ 32-step Chord/Stab sequencer lane.
+    #[serde(default = "default_synth_steps")]
+    pub chord_steps: [SynthNoteStep; MAX_STEPS],
+    /// SYNTEC T-8+ 32-step Modern Lead/Pad sequencer lane.
+    #[serde(default = "default_synth_steps")]
+    pub lead_steps: [SynthNoteStep; MAX_STEPS],
     /// Official T-8 global rhythm accent lane (per step, 0..MAX_STEPS).
     #[serde(default = "default_rhythm_accent_steps")]
     pub rhythm_accent_steps: Vec<bool>,
@@ -807,6 +1053,10 @@ impl Default for Pattern {
             motion_steps: [StepMotion::default(); MAX_STEPS],
             fx_seq_enabled: false,
             fx_steps: [FxSeqStep::default(); MAX_STEPS],
+            chord_synth: ChordSynthParams::default(),
+            lead_synth: LeadSynthParams::default(),
+            chord_steps: [SynthNoteStep::default(); MAX_STEPS],
+            lead_steps: [SynthNoteStep::default(); MAX_STEPS],
             rhythm_accent_steps: default_rhythm_accent_steps(),
             drum_steps: [[DrumStep::default(); MAX_STEPS]; NUM_DRUM_TRACKS],
             bass_steps: [BassStep::default(); MAX_STEPS],
@@ -830,6 +1080,8 @@ impl Pattern {
                 && !self.rhythm_accent_steps.get(s).copied().unwrap_or(false)
                 && self.motion_steps[s].is_empty()
                 && self.fx_steps[s].punch_in == PunchInFx::Off
+                && !self.chord_steps[s].active
+                && !self.lead_steps[s].active
         })
     }
 
@@ -861,6 +1113,8 @@ impl Pattern {
                 self.rhythm_accent_steps[s + 16] = self.rhythm_accent_steps[s];
                 self.motion_steps[s + 16] = self.motion_steps[s];
                 self.fx_steps[s + 16] = self.fx_steps[s];
+                self.chord_steps[s + 16] = self.chord_steps[s];
+                self.lead_steps[s + 16] = self.lead_steps[s];
             }
         }
     }
@@ -893,6 +1147,14 @@ impl Pattern {
             let old_fx = self.fx_steps;
             for i in 0..MAX_STEPS {
                 self.fx_steps[(i + shift) % MAX_STEPS] = old_fx[i];
+            }
+            let old_chord = self.chord_steps;
+            for i in 0..MAX_STEPS {
+                self.chord_steps[(i + shift) % MAX_STEPS] = old_chord[i];
+            }
+            let old_lead = self.lead_steps;
+            for i in 0..MAX_STEPS {
+                self.lead_steps[(i + shift) % MAX_STEPS] = old_lead[i];
             }
         }
         if matches!(scope, PatternScope::All | PatternScope::Bass) {
@@ -944,6 +1206,10 @@ impl Pattern {
                 self.motion_enabled = src.motion_enabled;
                 self.fx_seq_enabled = src.fx_seq_enabled;
                 self.fx_steps = src.fx_steps;
+                self.chord_synth = src.chord_synth;
+                self.lead_synth = src.lead_synth;
+                self.chord_steps = src.chord_steps;
+                self.lead_steps = src.lead_steps;
                 self.rhythm_scale = src.rhythm_scale;
                 self.kit = src.kit.clone();
             }
@@ -1639,6 +1905,13 @@ pub enum EngineCommand {
     SetFxSeqEnabled { enabled: bool },
     SetFxSeqStep { step: usize, value: FxSeqStep },
     ClearFxSeq,
+    SetChordSynthParams { params: ChordSynthParams },
+    SetChordStep { step: usize, value: SynthNoteStep },
+    TriggerChordPreview { note: u8, velocity: f32 },
+    SetLeadSynthParams { params: LeadSynthParams },
+    SetLeadStep { step: usize, value: SynthNoteStep },
+    TriggerLeadPreview { note: u8, velocity: f32 },
+    ClearModernSynths,
     TriggerReleaseFx { fx: ReleaseFx },
     ResetMasterDj,
     SetSceneA { scene: PerformanceScene },

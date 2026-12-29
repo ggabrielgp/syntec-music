@@ -28,6 +28,10 @@ pub struct SequencerEvents {
     pub motion: Option<StepMotion>,
     /// Active Punch-In FX sequencer step (when `fx_seq_enabled` is true on step start).
     pub fx_seq_step: Option<FxSeqStep>,
+    /// SYNTEC T-8+ ChordSynth note trigger at rhythm step start: `Some((midi_note, velocity, accent))`.
+    pub chord_trigger: Option<(u8, f32, bool)>,
+    /// SYNTEC T-8+ LeadSynth note trigger at rhythm step start: `Some((midi_note, velocity, accent))`.
+    pub lead_trigger: Option<(u8, f32, bool)>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -415,6 +419,15 @@ impl Sequencer {
             }
             if rhythm_pattern.fx_seq_enabled {
                 events.fx_seq_step = Some(rhythm_pattern.fx_steps[self.rhythm_step]);
+            }
+            let master_prob = rhythm_pattern.fx.master_probability;
+            let chord_st = rhythm_pattern.chord_steps[self.rhythm_step];
+            if chord_st.active && self.rng.passes(master_prob) {
+                events.chord_trigger = Some((chord_st.note, chord_st.velocity, chord_st.accent));
+            }
+            let lead_st = rhythm_pattern.lead_steps[self.rhythm_step];
+            if lead_st.active && self.rng.passes(master_prob) {
+                events.lead_trigger = Some((lead_st.note, lead_st.velocity, lead_st.accent));
             }
         }
         if !self.bass_initialized {

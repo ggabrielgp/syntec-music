@@ -192,6 +192,26 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         EngineCommand::ClearFxSeq => {
             bank.patterns[active].fx_steps = [FxSeqStep::default(); MAX_STEPS];
         }
+        EngineCommand::SetChordSynthParams { params } => {
+            bank.patterns[active].chord_synth = params.clamped();
+        }
+        EngineCommand::SetChordStep { step, value } => {
+            if *step < MAX_STEPS {
+                bank.patterns[active].chord_steps[*step] = value.clamped();
+            }
+        }
+        EngineCommand::SetLeadSynthParams { params } => {
+            bank.patterns[active].lead_synth = params.clamped();
+        }
+        EngineCommand::SetLeadStep { step, value } => {
+            if *step < MAX_STEPS {
+                bank.patterns[active].lead_steps[*step] = value.clamped();
+            }
+        }
+        EngineCommand::ClearModernSynths => {
+            bank.patterns[active].chord_steps = [syntec_dsp::SynthNoteStep::default(); MAX_STEPS];
+            bank.patterns[active].lead_steps = [syntec_dsp::SynthNoteStep::default(); MAX_STEPS];
+        }
         EngineCommand::SelectPattern { index } => {
             if *index < bank.patterns.len() {
                 bank.active_pattern = *index;
@@ -245,6 +265,8 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         | EngineCommand::TriggerDrum { .. }
         | EngineCommand::TriggerBassNote { .. }
         | EngineCommand::ReleaseBassNote
+        | EngineCommand::TriggerChordPreview { .. }
+        | EngineCommand::TriggerLeadPreview { .. }
         | EngineCommand::LoadMixIn { .. }
         | EngineCommand::SetMixInPlaying { .. }
         | EngineCommand::ClearMixIn

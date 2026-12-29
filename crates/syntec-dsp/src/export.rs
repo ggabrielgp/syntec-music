@@ -345,4 +345,37 @@ mod tests {
             .unwrap_or(0);
         assert!(peak > 2_000, "Exported song WAV should be audible (peak={peak})");
     }
+
+    #[test]
+    fn exports_pattern_with_modern_synths_audible_in_wav() {
+        let mut pat = Pattern::default();
+        pat.bpm = 120.0;
+        pat.chord_synth.muted = false;
+        pat.lead_synth.muted = false;
+        pat.chord_steps[0] = crate::params::SynthNoteStep {
+            active: true,
+            note: 60,
+            velocity: 0.9,
+            accent: true,
+        };
+        pat.lead_steps[4] = crate::params::SynthNoteStep {
+            active: true,
+            note: 72,
+            velocity: 0.9,
+            accent: false,
+        };
+        let (bytes, frames) =
+            export_pattern_to_wav_bytes(&pat, 1, 48_000).expect("export modern synth wav");
+        assert!(frames > 48_000);
+        let mut reader = hound::WavReader::new(Cursor::new(bytes)).expect("parse wav");
+        let peak = reader
+            .samples::<i16>()
+            .map(|s| s.unwrap().unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            peak > 1_500,
+            "WAV export must render ChordSynth and LeadSynth audio (peak={peak})"
+        );
+    }
 }
