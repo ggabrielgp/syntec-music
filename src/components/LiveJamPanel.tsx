@@ -1,4 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type PointerEvent as ReactPointerEvent,
+  type SetStateAction,
+} from "react";
 import {
   ChordSynthParams,
   ChordType,
@@ -85,8 +94,24 @@ const LEAD_ENGINES: { id: LeadEngine; label: string }[] = [
 
 // C1 (24) through G4 (67) for Melodic 808 BD lock notes
 const BD_LOCK_NOTES: number[] = Array.from({ length: 67 - 24 + 1 }, (_, i) => 24 + i);
-// C2 (36) through C6 (84) for Synth note pickers
-const SYNTH_NOTES: number[] = Array.from({ length: 84 - 36 + 1 }, (_, i) => 36 + i);
+// C1 (24) through C7 (96) for Synth note pickers (matches transpose clamp range)
+const SYNTH_NOTES: number[] = Array.from({ length: 96 - 24 + 1 }, (_, i) => 24 + i);
+
+type PaintLane = "bd" | "fx" | "chord" | "lead";
+
+interface DragPaintSession {
+  lane: PaintLane;
+  paintActive: boolean;
+  visited: Set<number>;
+}
+
+function formatMultiSelectLabel(indices: number[]): string {
+  const count = indices.length;
+  const nums = indices.map((i) => `#${String(i + 1).padStart(2, "0")}`);
+  const list =
+    nums.length <= 5 ? nums.join(", ") : `${nums.slice(0, 4).join(", ")} +${nums.length - 4}`;
+  return `SEL: ${count} ${count === 1 ? "PASO" : "PASOS"} (${list})`;
+}
 
 function clamp01(v: number): number {
   return Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
@@ -115,8 +140,11 @@ export function LiveJamPanel({
   onClose,
 }: LiveJamPanelProps) {
   const [selectedBdStep, setSelectedBdStep] = useState<number>(0);
+  const [bdMultiSelect, setBdMultiSelect] = useState<number[]>([]);
   const [selectedChordStep, setSelectedChordStep] = useState<number>(0);
+  const [chordMultiSelect, setChordMultiSelect] = useState<number[]>([]);
   const [selectedLeadStep, setSelectedLeadStep] = useState<number>(0);
+  const [leadMultiSelect, setLeadMultiSelect] = useState<number[]>([]);
   const [fxRec, setFxRec] = useState<boolean>(false);
   const [lastSelectedFx, setLastSelectedFx] = useState<PunchInFx>("beat_repeat_sixteenth");
 
@@ -137,6 +165,7 @@ export function LiveJamPanel({
 
   const xyPadRef = useRef<HTMLDivElement | null>(null);
   const xyDraggingRef = useRef<boolean>(false);
+  const dragPaintRef = useRef<DragPaintSession | null>(null);
   const activeKeyFxRef = useRef<PunchInFx | null>(null);
   const demoTimerRef = useRef<number | null>(null);
   const targetRefs = useRef<Partial<Record<TutorialTargetKey, HTMLElement | null>>>({});
@@ -256,6 +285,198 @@ export function LiveJamPanel({
     [leadSteps, sendCommand]
   );
 
+  // Target step lists (multi-select when active, otherwise single focused step)
+  const bdTargetSteps = useMemo(
+    () => (bdMultiSelect.length > 0 ? bdMultiSelect : [selectedBdStep]),
+    [bdMultiSelect, selectedBdStep]
+  );
+  const chordTargetSteps = useMemo(
+    () => (chordMultiSelect.length > 0 ? chordMultiSelect : [selectedChordStep]),
+    [chordMultiSelect, selectedChordStep]
+  );
+  const leadTargetSteps = useMemo(
+    () => (leadMultiSelect.length > 0 ? leadMultiSelect : [selectedLeadStep]),
+    [leadMultiSelect, selectedLeadStep]
+  );
+
+  const updateBdTargetSteps = useCallback(
+    (patch: Partial<DrumStep>) => {
+      for (const idx of bdTargetSteps) {
+        updateBdStep(idx, patch);
+      }
+    },
+    [bdTargetSteps, updateBdStep]
+  );
+
+  const transposeChordTargetSteps = useCallback(
+    (delta: number) => {
+      for (const idx of chordTargetSteps) {
+        const cur = chordSteps[idx] ?? defaultSynthNoteStep();
+        const nextNote = Math.max(24, Math.min(96, cur.note + delta));
+        updateChordStep(idx, { note: nextNote });
+      }
+    },
+    [chordTargetSteps, chordSteps, updateChordStep]
+  );
+
+  const transposeLeadTargetSteps = useCallback(
+    (delta: number) => {
+      for (const idx of leadTargetSteps) {
+        const cur = leadSteps[idx] ?? defaultSynthNoteStep();
+        const nextNote = Math.max(24, Math.min(96, cur.note + delta));
+        updateLeadStep(idx, { note: nextNote });
+      }
+    },
+    [leadTargetSteps, leadSteps, updateLeadStep]
+  );
+
+  const toggleMultiSelect = useCallback(
+    (
+      setter: Dispatch<SetStateAction<number[]>>,
+      focusSetter: Dispatch<SetStateAction<number>>,
+      idx: number
+    ) => {
+      setter((prev) => {
+        if (prev.includes(idx)) {
+          const next = prev.filter((i) => i !== idx);
+          if (next.length > 0) {
+            focusSetter(next[next.length - 1]);
+          }
+          return next;
+        }
+        focusSetter(idx);
+        return [...prev, idx].sort((a, b) => a - b);
+      });
+    },
+    []
+  );
+
+  const applyFxPaint = useCallback(
+    (stepIdx: number, stamp: boolean) => {
+      if (stamp) {
+        if (!latestRef.current.fxSeqEnabled) {
+          sendCommand({ type: "set_fx_seq_enabled", enabled: true });
+        }
+        sendCommand({
+          type: "set_fx_seq_step",
+          step: stepIdx,
+          value: {
+            punch_in: lastSelectedFx,
+            x: clamp01(latestRef.current.masterDj.punch_in_x ?? 0.5),
+            y: clamp01(latestRef.current.masterDj.punch_in_y ?? 0.5),
+          },
+        });
+      } else {
+        sendCommand({
+          type: "set_fx_seq_step",
+          step: stepIdx,
+          value: defaultFxSeqStep(),
+        });
+      }
+    },
+    [lastSelectedFx, sendCommand]
+  );
+
+  const handleStepPointerDown = useCallback(
+    (lane: PaintLane, stepIdx: number, e: ReactPointerEvent<HTMLButtonElement>) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+
+      if (e.ctrlKey || e.metaKey) {
+        if (lane === "bd") {
+          toggleMultiSelect(setBdMultiSelect, setSelectedBdStep, stepIdx);
+        } else if (lane === "chord") {
+          toggleMultiSelect(setChordMultiSelect, setSelectedChordStep, stepIdx);
+        } else if (lane === "lead") {
+          toggleMultiSelect(setLeadMultiSelect, setSelectedLeadStep, stepIdx);
+        }
+        return;
+      }
+
+      if (lane === "bd") {
+        const cur = bdSteps[stepIdx];
+        if (!cur) return;
+        const paintActive = !cur.active;
+        setBdMultiSelect([]);
+        setSelectedBdStep(stepIdx);
+        updateBdStep(stepIdx, { active: paintActive });
+        dragPaintRef.current = { lane, paintActive, visited: new Set([stepIdx]) };
+      } else if (lane === "chord") {
+        const cur = chordSteps[stepIdx] ?? defaultSynthNoteStep();
+        const paintActive = !cur.active;
+        setChordMultiSelect([]);
+        setSelectedChordStep(stepIdx);
+        updateChordStep(stepIdx, { active: paintActive });
+        dragPaintRef.current = { lane, paintActive, visited: new Set([stepIdx]) };
+      } else if (lane === "lead") {
+        const cur = leadSteps[stepIdx] ?? defaultSynthNoteStep();
+        const paintActive = !cur.active;
+        setLeadMultiSelect([]);
+        setSelectedLeadStep(stepIdx);
+        updateLeadStep(stepIdx, { active: paintActive });
+        dragPaintRef.current = { lane, paintActive, visited: new Set([stepIdx]) };
+      } else {
+        const cur = fxSteps[stepIdx] ?? defaultFxSeqStep();
+        const paintActive = cur.punch_in === "off";
+        applyFxPaint(stepIdx, paintActive);
+        dragPaintRef.current = { lane, paintActive, visited: new Set([stepIdx]) };
+      }
+    },
+    [
+      applyFxPaint,
+      bdSteps,
+      chordSteps,
+      fxSteps,
+      leadSteps,
+      toggleMultiSelect,
+      updateBdStep,
+      updateChordStep,
+      updateLeadStep,
+    ]
+  );
+
+  const handleStepPointerEnter = useCallback(
+    (lane: PaintLane, stepIdx: number, e: ReactPointerEvent<HTMLElement>) => {
+      const drag = dragPaintRef.current;
+      if (!drag || drag.lane !== lane) return;
+      if (e.buttons === 0) {
+        dragPaintRef.current = null;
+        return;
+      }
+      if (drag.visited.has(stepIdx)) return;
+      drag.visited.add(stepIdx);
+
+      if (lane === "bd") {
+        setSelectedBdStep(stepIdx);
+        updateBdStep(stepIdx, { active: drag.paintActive });
+      } else if (lane === "chord") {
+        setSelectedChordStep(stepIdx);
+        updateChordStep(stepIdx, { active: drag.paintActive });
+      } else if (lane === "lead") {
+        setSelectedLeadStep(stepIdx);
+        updateLeadStep(stepIdx, { active: drag.paintActive });
+      } else {
+        applyFxPaint(stepIdx, drag.paintActive);
+      }
+    },
+    [applyFxPaint, updateBdStep, updateChordStep, updateLeadStep]
+  );
+
+  // Cleanly end drag-paint on global pointerup / pointercancel / blur
+  useEffect(() => {
+    const endDrag = () => {
+      dragPaintRef.current = null;
+    };
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+    window.addEventListener("blur", endDrag);
+    return () => {
+      window.removeEventListener("pointerup", endDrag);
+      window.removeEventListener("pointercancel", endDrag);
+      window.removeEventListener("blur", endDrag);
+    };
+  }, []);
+
   const engagePunchPad = useCallback(
     (fx: PunchInFx) => {
       const { telemetry: tel, masterDj: dj, fxRec: rec, fxSeqEnabled: seqOn } = latestRef.current;
@@ -299,6 +520,12 @@ export function LiveJamPanel({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !isEditableTarget(e.target)) {
+        setBdMultiSelect((prev) => (prev.length > 0 ? [] : prev));
+        setChordMultiSelect((prev) => (prev.length > 0 ? [] : prev));
+        setLeadMultiSelect((prev) => (prev.length > 0 ? [] : prev));
+        return;
+      }
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
       const pad = PUNCH_PADS.find((p) => p.key === e.key);
@@ -686,6 +913,14 @@ export function LiveJamPanel({
   const inspectedBdStep: DrumStep = bdSteps[selectedBdStep] ?? bdSteps[0];
   const inspectedChordStep: SynthNoteStep = chordSteps[selectedChordStep] ?? defaultSynthNoteStep();
   const inspectedLeadStep: SynthNoteStep = leadSteps[selectedLeadStep] ?? defaultSynthNoteStep();
+
+  const allBdTargetsActive = bdTargetSteps.every((idx) => Boolean(bdSteps[idx]?.active));
+  const allChordTargetsAccented = chordTargetSteps.every((idx) =>
+    Boolean((chordSteps[idx] ?? defaultSynthNoteStep()).accent)
+  );
+  const allLeadTargetsAccented = leadTargetSteps.every((idx) =>
+    Boolean((leadSteps[idx] ?? defaultSynthNoteStep()).accent)
+  );
 
   // Signatures for tutorial step auto-detection
   const bdLocksSig = useMemo(
@@ -1166,35 +1401,57 @@ export function LiveJamPanel({
           {activeTutTarget === "plocks" && (
             <span className="lj-tut-badge">👈 PRUEBA AQUÍ</span>
           )}
+          <div className="lj-strip-hint">
+            <span>Arrastra para pintar · Ctrl+Clic para seleccionar uno o varios pasos</span>
+          </div>
           <div className="lj-step-strip" role="group" aria-label="Bass Drum 16-Step Sequencer">
           {Array.from({ length: 16 }, (_, stepIdx) => {
             const st = bdSteps[stepIdx];
             const locked = hasStepLocks(st);
             const isPlayhead = activePlayStep === stepIdx;
-            const isSelected = selectedBdStep === stepIdx;
+            const isMultiSelected = bdMultiSelect.includes(stepIdx);
+            const isSelected = bdMultiSelect.length === 0 && selectedBdStep === stepIdx;
             return (
               <div
                 key={stepIdx}
                 className={`lj-step-cell ${stepIdx % 4 === 0 ? "is-beat" : ""} ${
                   isSelected ? "is-selected" : ""
-                } ${isPlayhead ? "is-playhead" : ""}`}
+                } ${isMultiSelected ? "is-multi-selected" : ""} ${isPlayhead ? "is-playhead" : ""}`}
+                onPointerEnter={(e) => handleStepPointerEnter("bd", stepIdx, e)}
               >
                 <button
                   type="button"
                   className={`lj-step-pad ${st.active ? "is-active-amber" : ""}`}
-                  onClick={() => {
-                    setSelectedBdStep(stepIdx);
-                    updateBdStep(stepIdx, { active: !st.active });
+                  onPointerDown={(e) => handleStepPointerDown("bd", stepIdx, e)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      if (e.ctrlKey || e.metaKey) {
+                        toggleMultiSelect(setBdMultiSelect, setSelectedBdStep, stepIdx);
+                      } else {
+                        setBdMultiSelect([]);
+                        setSelectedBdStep(stepIdx);
+                        updateBdStep(stepIdx, { active: !st.active });
+                      }
+                    }
                   }}
-                  title={`Step ${stepIdx + 1}: click to toggle BD & inspect P-Locks`}
+                  aria-pressed={isMultiSelected ? true : st.active}
+                  title={`Paso ${stepIdx + 1}: arrastra para pintar · Ctrl+Clic para seleccionar`}
                 >
                   <span>{st.active ? (st.lock_note != null ? midiToNoteName(st.lock_note) : "BD") : "·"}</span>
                 </button>
                 <button
                   type="button"
                   className="lj-step-foot"
-                  onClick={() => setSelectedBdStep(stepIdx)}
-                  title={`Select Step ${stepIdx + 1} for P-Lock editing`}
+                  onClick={(e) => {
+                    if (e.ctrlKey || e.metaKey) {
+                      toggleMultiSelect(setBdMultiSelect, setSelectedBdStep, stepIdx);
+                    } else {
+                      setBdMultiSelect([]);
+                      setSelectedBdStep(stepIdx);
+                    }
+                  }}
+                  title={`Seleccionar Paso ${stepIdx + 1} para P-Locks (Ctrl+Clic para selección múltiple)`}
                 >
                   <span>{String(stepIdx + 1).padStart(2, "0")}</span>
                   {locked && <span className="lj-lock-dot" aria-label="Locked" />}
@@ -1207,23 +1464,38 @@ export function LiveJamPanel({
         {/* P-Lock Inspector */}
         <div className="lj-plock-box">
           <div className="lj-plock-head">
-            <span className="lj-plock-title">
-              STEP {String(selectedBdStep + 1).padStart(2, "0")} P-LOCK INSPECTOR
-              {inspectedBdStep.active ? " • ACTIVE" : " • OFF"}
-            </span>
+            <div className="lj-pill-row">
+              {bdMultiSelect.length > 0 ? (
+                <>
+                  <span className="lj-sel-pill">BD · {formatMultiSelectLabel(bdMultiSelect)}</span>
+                  <button
+                    type="button"
+                    className="lj-sel-clear-btn"
+                    onClick={() => setBdMultiSelect([])}
+                  >
+                    × Limpiar
+                  </button>
+                </>
+              ) : (
+                <span className="lj-plock-title">
+                  STEP {String(selectedBdStep + 1).padStart(2, "0")} P-LOCK INSPECTOR
+                  {inspectedBdStep.active ? " • ACTIVE" : " • OFF"}
+                </span>
+              )}
+            </div>
             <div className="lj-pill-row">
               <button
                 type="button"
-                className={`lj-pill ${inspectedBdStep.active ? "is-active-amber" : ""}`}
-                onClick={() => updateBdStep(selectedBdStep, { active: !inspectedBdStep.active })}
+                className={`lj-pill ${allBdTargetsActive ? "is-active-amber" : ""}`}
+                onClick={() => updateBdTargetSteps({ active: !allBdTargetsActive })}
               >
-                {inspectedBdStep.active ? "STEP ON" : "STEP OFF"}
+                {allBdTargetsActive ? "STEP ON" : "STEP OFF"}
               </button>
               <button
                 type="button"
                 className="lj-pill"
                 onClick={() =>
-                  updateBdStep(selectedBdStep, {
+                  updateBdTargetSteps({
                     lock_tune: null,
                     lock_decay: null,
                     lock_attack: null,
@@ -1247,7 +1519,7 @@ export function LiveJamPanel({
                     type="checkbox"
                     checked={inspectedBdStep.lock_tune != null}
                     onChange={(e) =>
-                      updateBdStep(selectedBdStep, {
+                      updateBdTargetSteps({
                         lock_tune: e.target.checked ? bdVoice.tune : null,
                       })
                     }
@@ -1264,7 +1536,7 @@ export function LiveJamPanel({
                 step={0.01}
                 value={inspectedBdStep.lock_tune ?? bdVoice.tune}
                 onChange={(e) =>
-                  updateBdStep(selectedBdStep, { lock_tune: parseFloat(e.target.value) })
+                  updateBdTargetSteps({ lock_tune: parseFloat(e.target.value) })
                 }
               />
             </div>
@@ -1277,7 +1549,7 @@ export function LiveJamPanel({
                     type="checkbox"
                     checked={inspectedBdStep.lock_decay != null}
                     onChange={(e) =>
-                      updateBdStep(selectedBdStep, {
+                      updateBdTargetSteps({
                         lock_decay: e.target.checked ? bdVoice.decay : null,
                       })
                     }
@@ -1294,7 +1566,7 @@ export function LiveJamPanel({
                 step={0.01}
                 value={inspectedBdStep.lock_decay ?? bdVoice.decay}
                 onChange={(e) =>
-                  updateBdStep(selectedBdStep, { lock_decay: parseFloat(e.target.value) })
+                  updateBdTargetSteps({ lock_decay: parseFloat(e.target.value) })
                 }
               />
             </div>
@@ -1307,7 +1579,7 @@ export function LiveJamPanel({
                     type="checkbox"
                     checked={inspectedBdStep.lock_attack != null}
                     onChange={(e) =>
-                      updateBdStep(selectedBdStep, {
+                      updateBdTargetSteps({
                         lock_attack: e.target.checked ? bdVoice.attack : null,
                       })
                     }
@@ -1324,7 +1596,7 @@ export function LiveJamPanel({
                 step={0.01}
                 value={inspectedBdStep.lock_attack ?? bdVoice.attack}
                 onChange={(e) =>
-                  updateBdStep(selectedBdStep, { lock_attack: parseFloat(e.target.value) })
+                  updateBdTargetSteps({ lock_attack: parseFloat(e.target.value) })
                 }
               />
             </div>
@@ -1337,7 +1609,7 @@ export function LiveJamPanel({
                     type="checkbox"
                     checked={inspectedBdStep.lock_drive != null}
                     onChange={(e) =>
-                      updateBdStep(selectedBdStep, {
+                      updateBdTargetSteps({
                         lock_drive: e.target.checked ? Math.max(0.3, bdVoice.overdrive_send) : null,
                       })
                     }
@@ -1354,7 +1626,7 @@ export function LiveJamPanel({
                 step={0.01}
                 value={inspectedBdStep.lock_drive ?? bdVoice.overdrive_send}
                 onChange={(e) =>
-                  updateBdStep(selectedBdStep, { lock_drive: parseFloat(e.target.value) })
+                  updateBdTargetSteps({ lock_drive: parseFloat(e.target.value) })
                 }
               />
             </div>
@@ -1370,7 +1642,7 @@ export function LiveJamPanel({
                 aria-label="Lock BD Machine"
                 value={inspectedBdStep.lock_model ?? ""}
                 onChange={(e) =>
-                  updateBdStep(selectedBdStep, {
+                  updateBdTargetSteps({
                     lock_model: (e.target.value || null) as DrumVoiceModel | null,
                   })
                 }
@@ -1397,7 +1669,7 @@ export function LiveJamPanel({
                 aria-label="Lock BD Note"
                 value={inspectedBdStep.lock_note != null ? String(inspectedBdStep.lock_note) : ""}
                 onChange={(e) =>
-                  updateBdStep(selectedBdStep, {
+                  updateBdTargetSteps({
                     lock_note: e.target.value === "" ? null : Number(e.target.value),
                   })
                 }
@@ -1540,7 +1812,7 @@ export function LiveJamPanel({
           )}
           <div className="lj-fx-seq-bar">
             <span className="lj-preset-label">
-              16-STEP FX LANE (click step to stamp {FX_SHORT_BY_TYPE[lastSelectedFx] ?? "FX"} or clear • keys 1–8 trigger pads)
+              16-STEP FX LANE · Arrastra para pintar {FX_SHORT_BY_TYPE[lastSelectedFx] ?? "FX"} o borrar · Teclas 1–8 disparan pads
             </span>
           </div>
           <div className="lj-step-strip" role="group" aria-label="16-Step FX Sequencer">
@@ -1555,36 +1827,22 @@ export function LiveJamPanel({
                   className={`lj-step-cell ${stepIdx % 4 === 0 ? "is-beat" : ""} ${
                     isPlayhead ? "is-playhead" : ""
                   }`}
+                  onPointerEnter={(e) => handleStepPointerEnter("fx", stepIdx, e)}
                 >
                   <button
                     type="button"
                     className={`lj-step-pad ${active ? "is-active-magenta" : ""}`}
-                    onClick={() => {
-                      if (active) {
-                        sendCommand({
-                          type: "set_fx_seq_step",
-                          step: stepIdx,
-                          value: defaultFxSeqStep(),
-                        });
-                      } else {
-                        if (!fxSeqEnabled) {
-                          sendCommand({ type: "set_fx_seq_enabled", enabled: true });
-                        }
-                        sendCommand({
-                          type: "set_fx_seq_step",
-                          step: stepIdx,
-                          value: {
-                            punch_in: lastSelectedFx,
-                            x: clamp01(masterDj.punch_in_x ?? 0.5),
-                            y: clamp01(masterDj.punch_in_y ?? 0.5),
-                          },
-                        });
+                    onPointerDown={(e) => handleStepPointerDown("fx", stepIdx, e)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        applyFxPaint(stepIdx, !active);
                       }
                     }}
                     title={
                       active
-                        ? `Step ${stepIdx + 1}: ${st.punch_in} (click to clear)`
-                        : `Step ${stepIdx + 1}: click to stamp ${lastSelectedFx}`
+                        ? `Paso ${stepIdx + 1}: ${st.punch_in} (clic o arrastra para borrar)`
+                        : `Paso ${stepIdx + 1}: clic o arrastra para pintar ${lastSelectedFx}`
                     }
                   >
                     <span>{abbr}</span>
@@ -1697,25 +1955,41 @@ export function LiveJamPanel({
               ))}
             </div>
 
+            <div className="lj-strip-hint">
+              <span>Arrastra para pintar · Ctrl+Clic para seleccionar varios y cambiar tono</span>
+            </div>
             <div className="lj-step-strip" role="group" aria-label="Chord 16-Step Sequencer">
               {Array.from({ length: 16 }, (_, stepIdx) => {
                 const st = chordSteps[stepIdx] ?? defaultSynthNoteStep();
                 const isPlayhead = activePlayStep === stepIdx;
-                const isSelected = selectedChordStep === stepIdx;
+                const isMultiSelected = chordMultiSelect.includes(stepIdx);
+                const isSelected = chordMultiSelect.length === 0 && selectedChordStep === stepIdx;
                 return (
                   <div
                     key={stepIdx}
                     className={`lj-step-cell ${stepIdx % 4 === 0 ? "is-beat" : ""} ${
                       isSelected ? "is-selected" : ""
-                    } ${isPlayhead ? "is-playhead" : ""}`}
+                    } ${isMultiSelected ? "is-multi-selected" : ""} ${isPlayhead ? "is-playhead" : ""}`}
+                    onPointerEnter={(e) => handleStepPointerEnter("chord", stepIdx, e)}
                   >
                     <button
                       type="button"
                       className={`lj-step-pad ${st.active ? "is-active-cyan" : ""}`}
-                      onClick={() => {
-                        setSelectedChordStep(stepIdx);
-                        updateChordStep(stepIdx, { active: !st.active });
+                      onPointerDown={(e) => handleStepPointerDown("chord", stepIdx, e)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          if (e.ctrlKey || e.metaKey) {
+                            toggleMultiSelect(setChordMultiSelect, setSelectedChordStep, stepIdx);
+                          } else {
+                            setChordMultiSelect([]);
+                            setSelectedChordStep(stepIdx);
+                            updateChordStep(stepIdx, { active: !st.active });
+                          }
+                        }
                       }}
+                      aria-pressed={isMultiSelected ? true : st.active}
+                      title={`Paso ${stepIdx + 1}: arrastra para pintar · Ctrl+Clic para seleccionar`}
                     >
                       <span className="lj-step-note-text">
                         {st.active ? midiToNoteName(st.note) : "·"}
@@ -1724,7 +1998,14 @@ export function LiveJamPanel({
                     <button
                       type="button"
                       className="lj-step-foot"
-                      onClick={() => setSelectedChordStep(stepIdx)}
+                      onClick={(e) => {
+                        if (e.ctrlKey || e.metaKey) {
+                          toggleMultiSelect(setChordMultiSelect, setSelectedChordStep, stepIdx);
+                        } else {
+                          setChordMultiSelect([]);
+                          setSelectedChordStep(stepIdx);
+                        }
+                      }}
                     >
                       {String(stepIdx + 1).padStart(2, "0")}
                     </button>
@@ -1734,28 +2015,33 @@ export function LiveJamPanel({
             </div>
 
             <div className="lj-note-editor">
-              <span className="lj-note-step-tag">
-                CHORD STEP {String(selectedChordStep + 1).padStart(2, "0")}
-              </span>
+              {chordMultiSelect.length > 0 ? (
+                <>
+                  <span className="lj-sel-pill">{formatMultiSelectLabel(chordMultiSelect)}</span>
+                  <button
+                    type="button"
+                    className="lj-sel-clear-btn"
+                    onClick={() => setChordMultiSelect([])}
+                  >
+                    × Limpiar
+                  </button>
+                </>
+              ) : (
+                <span className="lj-note-step-tag">
+                  CHORD STEP {String(selectedChordStep + 1).padStart(2, "0")}
+                </span>
+              )}
               <button
                 type="button"
                 className="lj-mini-btn"
-                onClick={() =>
-                  updateChordStep(selectedChordStep, {
-                    note: Math.max(36, inspectedChordStep.note - 12),
-                  })
-                }
+                onClick={() => transposeChordTargetSteps(-12)}
               >
                 -12
               </button>
               <button
                 type="button"
                 className="lj-mini-btn"
-                onClick={() =>
-                  updateChordStep(selectedChordStep, {
-                    note: Math.max(36, inspectedChordStep.note - 1),
-                  })
-                }
+                onClick={() => transposeChordTargetSteps(-1)}
               >
                 -1
               </button>
@@ -1763,9 +2049,12 @@ export function LiveJamPanel({
                 className="lj-select lj-note-select"
                 aria-label="Chord Step Note"
                 value={inspectedChordStep.note}
-                onChange={(e) =>
-                  updateChordStep(selectedChordStep, { note: Number(e.target.value) })
-                }
+                onChange={(e) => {
+                  const note = Number(e.target.value);
+                  for (const idx of chordTargetSteps) {
+                    updateChordStep(idx, { note });
+                  }
+                }}
               >
                 {SYNTH_NOTES.map((n) => (
                   <option key={n} value={n}>
@@ -1776,31 +2065,26 @@ export function LiveJamPanel({
               <button
                 type="button"
                 className="lj-mini-btn"
-                onClick={() =>
-                  updateChordStep(selectedChordStep, {
-                    note: Math.min(84, inspectedChordStep.note + 1),
-                  })
-                }
+                onClick={() => transposeChordTargetSteps(1)}
               >
                 +1
               </button>
               <button
                 type="button"
                 className="lj-mini-btn"
-                onClick={() =>
-                  updateChordStep(selectedChordStep, {
-                    note: Math.min(84, inspectedChordStep.note + 12),
-                  })
-                }
+                onClick={() => transposeChordTargetSteps(12)}
               >
                 +12
               </button>
               <button
                 type="button"
-                className={`lj-mini-btn ${inspectedChordStep.accent ? "is-on" : ""}`}
-                onClick={() =>
-                  updateChordStep(selectedChordStep, { accent: !inspectedChordStep.accent })
-                }
+                className={`lj-mini-btn ${allChordTargetsAccented ? "is-on" : ""}`}
+                onClick={() => {
+                  const nextAcc = !allChordTargetsAccented;
+                  for (const idx of chordTargetSteps) {
+                    updateChordStep(idx, { accent: nextAcc });
+                  }
+                }}
               >
                 ACC
               </button>
@@ -1893,25 +2177,41 @@ export function LiveJamPanel({
               ))}
             </div>
 
+            <div className="lj-strip-hint">
+              <span>Arrastra para pintar · Ctrl+Clic para seleccionar varios y cambiar tono</span>
+            </div>
             <div className="lj-step-strip" role="group" aria-label="Lead 16-Step Sequencer">
               {Array.from({ length: 16 }, (_, stepIdx) => {
                 const st = leadSteps[stepIdx] ?? defaultSynthNoteStep();
                 const isPlayhead = activePlayStep === stepIdx;
-                const isSelected = selectedLeadStep === stepIdx;
+                const isMultiSelected = leadMultiSelect.includes(stepIdx);
+                const isSelected = leadMultiSelect.length === 0 && selectedLeadStep === stepIdx;
                 return (
                   <div
                     key={stepIdx}
                     className={`lj-step-cell ${stepIdx % 4 === 0 ? "is-beat" : ""} ${
                       isSelected ? "is-selected" : ""
-                    } ${isPlayhead ? "is-playhead" : ""}`}
+                    } ${isMultiSelected ? "is-multi-selected" : ""} ${isPlayhead ? "is-playhead" : ""}`}
+                    onPointerEnter={(e) => handleStepPointerEnter("lead", stepIdx, e)}
                   >
                     <button
                       type="button"
                       className={`lj-step-pad ${st.active ? "is-active-emerald" : ""}`}
-                      onClick={() => {
-                        setSelectedLeadStep(stepIdx);
-                        updateLeadStep(stepIdx, { active: !st.active });
+                      onPointerDown={(e) => handleStepPointerDown("lead", stepIdx, e)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          if (e.ctrlKey || e.metaKey) {
+                            toggleMultiSelect(setLeadMultiSelect, setSelectedLeadStep, stepIdx);
+                          } else {
+                            setLeadMultiSelect([]);
+                            setSelectedLeadStep(stepIdx);
+                            updateLeadStep(stepIdx, { active: !st.active });
+                          }
+                        }
                       }}
+                      aria-pressed={isMultiSelected ? true : st.active}
+                      title={`Paso ${stepIdx + 1}: arrastra para pintar · Ctrl+Clic para seleccionar`}
                     >
                       <span className="lj-step-note-text">
                         {st.active ? midiToNoteName(st.note) : "·"}
@@ -1920,7 +2220,14 @@ export function LiveJamPanel({
                     <button
                       type="button"
                       className="lj-step-foot"
-                      onClick={() => setSelectedLeadStep(stepIdx)}
+                      onClick={(e) => {
+                        if (e.ctrlKey || e.metaKey) {
+                          toggleMultiSelect(setLeadMultiSelect, setSelectedLeadStep, stepIdx);
+                        } else {
+                          setLeadMultiSelect([]);
+                          setSelectedLeadStep(stepIdx);
+                        }
+                      }}
                     >
                       {String(stepIdx + 1).padStart(2, "0")}
                     </button>
@@ -1930,28 +2237,33 @@ export function LiveJamPanel({
             </div>
 
             <div className="lj-note-editor">
-              <span className="lj-note-step-tag">
-                LEAD STEP {String(selectedLeadStep + 1).padStart(2, "0")}
-              </span>
+              {leadMultiSelect.length > 0 ? (
+                <>
+                  <span className="lj-sel-pill">{formatMultiSelectLabel(leadMultiSelect)}</span>
+                  <button
+                    type="button"
+                    className="lj-sel-clear-btn"
+                    onClick={() => setLeadMultiSelect([])}
+                  >
+                    × Limpiar
+                  </button>
+                </>
+              ) : (
+                <span className="lj-note-step-tag">
+                  LEAD STEP {String(selectedLeadStep + 1).padStart(2, "0")}
+                </span>
+              )}
               <button
                 type="button"
                 className="lj-mini-btn"
-                onClick={() =>
-                  updateLeadStep(selectedLeadStep, {
-                    note: Math.max(36, inspectedLeadStep.note - 12),
-                  })
-                }
+                onClick={() => transposeLeadTargetSteps(-12)}
               >
                 -12
               </button>
               <button
                 type="button"
                 className="lj-mini-btn"
-                onClick={() =>
-                  updateLeadStep(selectedLeadStep, {
-                    note: Math.max(36, inspectedLeadStep.note - 1),
-                  })
-                }
+                onClick={() => transposeLeadTargetSteps(-1)}
               >
                 -1
               </button>
@@ -1959,9 +2271,12 @@ export function LiveJamPanel({
                 className="lj-select lj-note-select"
                 aria-label="Lead Step Note"
                 value={inspectedLeadStep.note}
-                onChange={(e) =>
-                  updateLeadStep(selectedLeadStep, { note: Number(e.target.value) })
-                }
+                onChange={(e) => {
+                  const note = Number(e.target.value);
+                  for (const idx of leadTargetSteps) {
+                    updateLeadStep(idx, { note });
+                  }
+                }}
               >
                 {SYNTH_NOTES.map((n) => (
                   <option key={n} value={n}>
@@ -1972,31 +2287,26 @@ export function LiveJamPanel({
               <button
                 type="button"
                 className="lj-mini-btn"
-                onClick={() =>
-                  updateLeadStep(selectedLeadStep, {
-                    note: Math.min(84, inspectedLeadStep.note + 1),
-                  })
-                }
+                onClick={() => transposeLeadTargetSteps(1)}
               >
                 +1
               </button>
               <button
                 type="button"
                 className="lj-mini-btn"
-                onClick={() =>
-                  updateLeadStep(selectedLeadStep, {
-                    note: Math.min(84, inspectedLeadStep.note + 12),
-                  })
-                }
+                onClick={() => transposeLeadTargetSteps(12)}
               >
                 +12
               </button>
               <button
                 type="button"
-                className={`lj-mini-btn ${inspectedLeadStep.accent ? "is-on" : ""}`}
-                onClick={() =>
-                  updateLeadStep(selectedLeadStep, { accent: !inspectedLeadStep.accent })
-                }
+                className={`lj-mini-btn ${allLeadTargetsAccented ? "is-on" : ""}`}
+                onClick={() => {
+                  const nextAcc = !allLeadTargetsAccented;
+                  for (const idx of leadTargetSteps) {
+                    updateLeadStep(idx, { accent: nextAcc });
+                  }
+                }}
               >
                 ACC
               </button>
