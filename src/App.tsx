@@ -4,6 +4,8 @@ import { Display7Seg } from "./components/Display7Seg";
 import { Knob } from "./components/Knob";
 import { MasterDjStagePanel, STARTER_LOOP_PRESETS } from "./components/MasterDjStagePanel";
 import { SongStudioPanel } from "./components/SongStudioPanel";
+import { LiveJamPanel } from "./components/LiveJamPanel";
+import "./styles/liveJam.css";
 import { DrawerTab, StudioMenuDrawer } from "./components/StudioMenuDrawer";
 import { useSongStudio } from "./hooks/useSongStudio";
 import {
@@ -339,6 +341,7 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [djStageOpen, setDjStageOpen] = useState<boolean>(false);
   const [songStudioOpen, setSongStudioOpen] = useState<boolean>(false);
+  const [liveJamOpen, setLiveJamOpen] = useState<boolean>(false);
   const [linkTransport, setLinkTransport] = useState<boolean>(false);
   const [songWavExported, setSongWavExported] = useState<boolean>(false);
 
@@ -2860,6 +2863,14 @@ export default function App() {
             {songStudio.songMode && <span className="t8-studio-dot" aria-label="Modo SONG activo" />}
           </button>
           <button
+            className={`t8-desk-pill lj-entry-btn ${liveJamOpen ? "is-active" : ""}`}
+            aria-expanded={liveJamOpen}
+            onClick={() => setLiveJamOpen((open) => !open)}
+            title="Toggle SYNTEC T-8+ Live Jam Panel (BD Machines & P-Locks, 8-Pad Punch-In FX + XY Pad + FX Seq, Chord & Lead Synths)"
+          >
+            ★ LIVE JAM
+          </button>
+          <button
             className={`t8-desk-pill t8-dj-entry ${djStageOpen ? "is-active" : ""} ${
               tutorial.isTarget({ ui: "open_dj" }) ? "is-tutorial-target" : ""
             }`}
@@ -3007,6 +3018,16 @@ export default function App() {
           isTutorialArrowTarget={(ui) => tutorial.isArrowTarget({ ui })}
           onExportedWav={() => setSongWavExported(true)}
           onClose={() => setSongStudioOpen(false)}
+        />
+      )}
+
+      {liveJamOpen && (
+        <LiveJamPanel
+          pattern={activePattern}
+          telemetry={telemetry}
+          masterDj={masterDj}
+          sendCommand={sendCommand}
+          onClose={() => setLiveJamOpen(false)}
         />
       )}
 
