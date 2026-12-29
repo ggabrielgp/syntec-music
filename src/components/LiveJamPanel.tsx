@@ -101,6 +101,7 @@ type PaintLane = "bd" | "fx" | "chord" | "lead";
 
 interface DragPaintSession {
   lane: PaintLane;
+  mode: "paint" | "select";
   paintActive: boolean;
   visited: Set<number>;
 }
@@ -351,6 +352,31 @@ export function LiveJamPanel({
     []
   );
 
+  const setStepMultiSelected = useCallback(
+    (
+      setter: Dispatch<SetStateAction<number[]>>,
+      focusSetter: Dispatch<SetStateAction<number>>,
+      idx: number,
+      selected: boolean
+    ) => {
+      setter((prev) => {
+        const has = prev.includes(idx);
+        if (selected) {
+          if (has) return prev;
+          focusSetter(idx);
+          return [...prev, idx].sort((a, b) => a - b);
+        }
+        if (!has) return prev;
+        const next = prev.filter((i) => i !== idx);
+        if (next.length > 0) {
+          focusSetter(next[next.length - 1]);
+        }
+        return next;
+      });
+    },
+    []
+  );
+
   const applyFxPaint = useCallback(
     (stepIdx: number, stamp: boolean) => {
       if (stamp) {
@@ -384,11 +410,32 @@ export function LiveJamPanel({
 
       if (e.ctrlKey || e.metaKey) {
         if (lane === "bd") {
-          toggleMultiSelect(setBdMultiSelect, setSelectedBdStep, stepIdx);
+          const selectValue = !bdMultiSelect.includes(stepIdx);
+          setStepMultiSelected(setBdMultiSelect, setSelectedBdStep, stepIdx, selectValue);
+          dragPaintRef.current = {
+            lane,
+            mode: "select",
+            paintActive: selectValue,
+            visited: new Set([stepIdx]),
+          };
         } else if (lane === "chord") {
-          toggleMultiSelect(setChordMultiSelect, setSelectedChordStep, stepIdx);
+          const selectValue = !chordMultiSelect.includes(stepIdx);
+          setStepMultiSelected(setChordMultiSelect, setSelectedChordStep, stepIdx, selectValue);
+          dragPaintRef.current = {
+            lane,
+            mode: "select",
+            paintActive: selectValue,
+            visited: new Set([stepIdx]),
+          };
         } else if (lane === "lead") {
-          toggleMultiSelect(setLeadMultiSelect, setSelectedLeadStep, stepIdx);
+          const selectValue = !leadMultiSelect.includes(stepIdx);
+          setStepMultiSelected(setLeadMultiSelect, setSelectedLeadStep, stepIdx, selectValue);
+          dragPaintRef.current = {
+            lane,
+            mode: "select",
+            paintActive: selectValue,
+            visited: new Set([stepIdx]),
+          };
         }
         return;
       }
@@ -400,35 +447,58 @@ export function LiveJamPanel({
         setBdMultiSelect([]);
         setSelectedBdStep(stepIdx);
         updateBdStep(stepIdx, { active: paintActive });
-        dragPaintRef.current = { lane, paintActive, visited: new Set([stepIdx]) };
+        dragPaintRef.current = {
+          lane,
+          mode: "paint",
+          paintActive,
+          visited: new Set([stepIdx]),
+        };
       } else if (lane === "chord") {
         const cur = chordSteps[stepIdx] ?? defaultSynthNoteStep();
         const paintActive = !cur.active;
         setChordMultiSelect([]);
         setSelectedChordStep(stepIdx);
         updateChordStep(stepIdx, { active: paintActive });
-        dragPaintRef.current = { lane, paintActive, visited: new Set([stepIdx]) };
+        dragPaintRef.current = {
+          lane,
+          mode: "paint",
+          paintActive,
+          visited: new Set([stepIdx]),
+        };
       } else if (lane === "lead") {
         const cur = leadSteps[stepIdx] ?? defaultSynthNoteStep();
         const paintActive = !cur.active;
         setLeadMultiSelect([]);
         setSelectedLeadStep(stepIdx);
         updateLeadStep(stepIdx, { active: paintActive });
-        dragPaintRef.current = { lane, paintActive, visited: new Set([stepIdx]) };
+        dragPaintRef.current = {
+          lane,
+          mode: "paint",
+          paintActive,
+          visited: new Set([stepIdx]),
+        };
       } else {
         const cur = fxSteps[stepIdx] ?? defaultFxSeqStep();
         const paintActive = cur.punch_in === "off";
         applyFxPaint(stepIdx, paintActive);
-        dragPaintRef.current = { lane, paintActive, visited: new Set([stepIdx]) };
+        dragPaintRef.current = {
+          lane,
+          mode: "paint",
+          paintActive,
+          visited: new Set([stepIdx]),
+        };
       }
     },
     [
       applyFxPaint,
+      bdMultiSelect,
       bdSteps,
+      chordMultiSelect,
       chordSteps,
       fxSteps,
+      leadMultiSelect,
       leadSteps,
-      toggleMultiSelect,
+      setStepMultiSelected,
       updateBdStep,
       updateChordStep,
       updateLeadStep,
@@ -446,6 +516,22 @@ export function LiveJamPanel({
       if (drag.visited.has(stepIdx)) return;
       drag.visited.add(stepIdx);
 
+      if (drag.mode === "select") {
+        if (lane === "bd") {
+          setStepMultiSelected(setBdMultiSelect, setSelectedBdStep, stepIdx, drag.paintActive);
+        } else if (lane === "chord") {
+          setStepMultiSelected(
+            setChordMultiSelect,
+            setSelectedChordStep,
+            stepIdx,
+            drag.paintActive
+          );
+        } else if (lane === "lead") {
+          setStepMultiSelected(setLeadMultiSelect, setSelectedLeadStep, stepIdx, drag.paintActive);
+        }
+        return;
+      }
+
       if (lane === "bd") {
         setSelectedBdStep(stepIdx);
         updateBdStep(stepIdx, { active: drag.paintActive });
@@ -459,7 +545,7 @@ export function LiveJamPanel({
         applyFxPaint(stepIdx, drag.paintActive);
       }
     },
-    [applyFxPaint, updateBdStep, updateChordStep, updateLeadStep]
+    [applyFxPaint, setStepMultiSelected, updateBdStep, updateChordStep, updateLeadStep]
   );
 
   // Cleanly end drag-paint on global pointerup / pointercancel / blur
@@ -1402,7 +1488,7 @@ export function LiveJamPanel({
             <span className="lj-tut-badge">👈 PRUEBA AQUÍ</span>
           )}
           <div className="lj-strip-hint">
-            <span>Arrastra para pintar · Ctrl+Clic para seleccionar uno o varios pasos</span>
+            <span>Arrastra para pintar · Ctrl+Clic o Ctrl+Arrastra para seleccionar varios pasos</span>
           </div>
           <div className="lj-step-strip" role="group" aria-label="Bass Drum 16-Step Sequencer">
           {Array.from({ length: 16 }, (_, stepIdx) => {
@@ -1956,7 +2042,7 @@ export function LiveJamPanel({
             </div>
 
             <div className="lj-strip-hint">
-              <span>Arrastra para pintar · Ctrl+Clic para seleccionar varios y cambiar tono</span>
+              <span>Arrastra para pintar · Ctrl+Clic o Ctrl+Arrastra para seleccionar y cambiar tono</span>
             </div>
             <div className="lj-step-strip" role="group" aria-label="Chord 16-Step Sequencer">
               {Array.from({ length: 16 }, (_, stepIdx) => {
@@ -2178,7 +2264,7 @@ export function LiveJamPanel({
             </div>
 
             <div className="lj-strip-hint">
-              <span>Arrastra para pintar · Ctrl+Clic para seleccionar varios y cambiar tono</span>
+              <span>Arrastra para pintar · Ctrl+Clic o Ctrl+Arrastra para seleccionar y cambiar tono</span>
             </div>
             <div className="lj-step-strip" role="group" aria-label="Lead 16-Step Sequencer">
               {Array.from({ length: 16 }, (_, stepIdx) => {
