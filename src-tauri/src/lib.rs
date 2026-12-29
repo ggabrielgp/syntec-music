@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use audio::AudioHost;
 use syntec_dsp::{
-    export_pattern_to_wav, export_song_to_wav_bytes, ControlAllParams, EngineCommand,
+    export_pattern_to_wav, export_song_to_wav_bytes, ControlAllParams, EngineCommand, FxSeqStep,
     MasterDjParams, PatternBank, PerformanceScene, ScaleLockParams, SongArrangement,
     SongAudioBuffer, StepMotion, TelemetrySnapshot, MAX_STEPS,
 };
@@ -78,6 +78,13 @@ fn mirror_command_to_song(song: &mut SongMirrorState, cmd: &EngineCommand) {
         }
         EngineCommand::SetPunchInFx { fx } => {
             song.master_dj.punch_in = *fx;
+        }
+        EngineCommand::SetPunchInXy { x, y } => {
+            song.master_dj.punch_in_x = x.clamp(0.0, 1.0);
+            song.master_dj.punch_in_y = y.clamp(0.0, 1.0);
+        }
+        EngineCommand::SetPunchInHold { hold } => {
+            song.master_dj.punch_in_hold = *hold;
         }
         EngineCommand::ResetMasterDj => {
             song.master_dj = MasterDjParams::default();
@@ -170,6 +177,21 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         EngineCommand::ClearMotion => {
             bank.patterns[active].motion_steps = [StepMotion::default(); MAX_STEPS];
         }
+        EngineCommand::SetFxSeqEnabled { enabled } => {
+            bank.patterns[active].fx_seq_enabled = *enabled;
+        }
+        EngineCommand::SetFxSeqStep { step, value } => {
+            if *step < MAX_STEPS {
+                bank.patterns[active].fx_steps[*step] = FxSeqStep {
+                    punch_in: value.punch_in,
+                    x: value.x.clamp(0.0, 1.0),
+                    y: value.y.clamp(0.0, 1.0),
+                };
+            }
+        }
+        EngineCommand::ClearFxSeq => {
+            bank.patterns[active].fx_steps = [FxSeqStep::default(); MAX_STEPS];
+        }
         EngineCommand::SelectPattern { index } => {
             if *index < bank.patterns.len() {
                 bank.active_pattern = *index;
@@ -228,6 +250,8 @@ fn mirror_command_to_bank(bank: &mut PatternBank, cmd: &EngineCommand) {
         | EngineCommand::ClearMixIn
         | EngineCommand::SetMasterDjParams { .. }
         | EngineCommand::SetPunchInFx { .. }
+        | EngineCommand::SetPunchInXy { .. }
+        | EngineCommand::SetPunchInHold { .. }
         | EngineCommand::TriggerReleaseFx { .. }
         | EngineCommand::ResetMasterDj
         | EngineCommand::SetSceneA { .. }

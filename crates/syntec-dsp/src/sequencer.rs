@@ -1,5 +1,5 @@
 use crate::params::{
-    DrumStepLocks, DrumTrack, Pattern, PatternSync, StepMotion, SubStepMode, MAX_STEPS,
+    DrumStepLocks, DrumTrack, FxSeqStep, Pattern, PatternSync, StepMotion, SubStepMode, MAX_STEPS,
     NUM_DRUM_TRACKS,
 };
 
@@ -26,6 +26,8 @@ pub struct SequencerEvents {
     pub bar_wrapped: bool,
     /// Active motion snapshot for the current rhythm step (when `motion_enabled` is true).
     pub motion: Option<StepMotion>,
+    /// Active Punch-In FX sequencer step (when `fx_seq_enabled` is true on step start).
+    pub fx_seq_step: Option<FxSeqStep>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -410,6 +412,9 @@ impl Sequencer {
             self.init_rhythm_step(rhythm_pattern, sample_rate);
             if rhythm_pattern.motion_enabled {
                 events.motion = Some(rhythm_pattern.motion_steps[self.rhythm_step]);
+            }
+            if rhythm_pattern.fx_seq_enabled {
+                events.fx_seq_step = Some(rhythm_pattern.fx_steps[self.rhythm_step]);
             }
         }
         if !self.bass_initialized {

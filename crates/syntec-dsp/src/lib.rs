@@ -182,6 +182,7 @@ pub struct SynthEngine {
     chain_pos: usize,
     // Current Motion snapshot + slewed playback values
     active_motion: StepMotion,
+    active_fx_seq_step: FxSeqStep,
     motion_slew: MotionSlew,
     committed: PatternBank,
     rhythm_play_idx: usize,
@@ -245,6 +246,7 @@ impl SynthEngine {
             base_pattern_before_fill: None,
             chain_pos: 0,
             active_motion: StepMotion::default(),
+            active_fx_seq_step: FxSeqStep::default(),
             motion_slew: MotionSlew::new(),
             committed: PatternBank::default(),
             rhythm_play_idx: 0,
@@ -420,6 +422,7 @@ impl SynthEngine {
                 self.bank.active_pattern = idx;
                 self.queued_pattern = None;
                 self.active_motion = StepMotion::default();
+                self.active_fx_seq_step = FxSeqStep::default();
             }
         }
     }
@@ -436,6 +439,7 @@ impl SynthEngine {
                     self.sequencer.reset();
                     self.bass.note_off();
                     self.active_motion = StepMotion::default();
+                    self.active_fx_seq_step = FxSeqStep::default();
                     self.motion_slew.reset();
                     self.song_studio.reset_playhead_for_start();
                     if let Some(base) = self.base_pattern_before_fill.take() {
@@ -518,6 +522,7 @@ impl SynthEngine {
                     self.fill_active = false;
                     self.base_pattern_before_fill = None;
                     self.active_motion = StepMotion::default();
+                    self.active_fx_seq_step = FxSeqStep::default();
                     if self.playing {
                         self.queued_pattern = Some(index);
                         self.queued_rhythm_applied = false;
@@ -663,6 +668,32 @@ impl SynthEngine {
             }
             EngineCommand::SetPunchInFx { fx } => {
                 self.master_dj.punch_in = fx;
+            }
+            EngineCommand::SetPunchInXy { x, y } => {
+                self.master_dj.punch_in_x = x.clamp(0.0, 1.0);
+                self.master_dj.punch_in_y = y.clamp(0.0, 1.0);
+            }
+            EngineCommand::SetPunchInHold { hold } => {
+                self.master_dj.punch_in_hold = hold;
+            }
+            EngineCommand::SetFxSeqEnabled { enabled } => {
+                self.active_pattern_mut().fx_seq_enabled = enabled;
+                if !enabled {
+                    self.active_fx_seq_step = FxSeqStep::default();
+                }
+            }
+            EngineCommand::SetFxSeqStep { step, value } => {
+                if step < MAX_STEPS {
+                    self.active_pattern_mut().fx_steps[step] = FxSeqStep {
+                        punch_in: value.punch_in,
+                        x: value.x.clamp(0.0, 1.0),
+                        y: value.y.clamp(0.0, 1.0),
+                    };
+                }
+            }
+            EngineCommand::ClearFxSeq => {
+                self.active_pattern_mut().fx_steps = [FxSeqStep::default(); MAX_STEPS];
+                self.active_fx_seq_step = FxSeqStep::default();
             }
             EngineCommand::TriggerReleaseFx { fx } => {
                 let bpm = self.rhythm_pattern().bpm;
@@ -986,6 +1017,9 @@ impl SynthEngine {
             if let Some(m) = events.motion {
                 self.active_motion = m;
             }
+            if let Some(fx_step) = events.fx_seq_step {
+                self.active_fx_seq_step = fx_step;
+            }
 
             let r_idx = self.rhythm_play_idx.min(self.bank.patterns.len() - 1);
             let kit_ref = &self.bank.patterns[r_idx].kit;
@@ -1026,12 +1060,14 @@ impl SynthEngine {
                     }
                     self.fill_active = false;
                     self.active_motion = StepMotion::default();
+                    self.active_fx_seq_step = FxSeqStep::default();
                     self.sync_playheads_to_active();
                 } else if !self.bank.chain.is_empty() {
                     self.chain_pos = (self.chain_pos + 1) % self.bank.chain.len();
                     let next_pat = self.bank.chain[self.chain_pos].min(self.bank.patterns.len() - 1);
                     self.bank.active_pattern = next_pat;
                     self.active_motion = StepMotion::default();
+                    self.active_fx_seq_step = FxSeqStep::default();
                     self.sync_playheads_to_active();
                 } else if self.queued_pattern.is_some() {
                     match self.rhythm_pattern().pattern_sync {
@@ -1071,6 +1107,7 @@ impl SynthEngine {
         let mut bass = bass_pat.bass;
         let mut fx = rhythm_pat.fx;
         let bpm = rhythm_pat.bpm;
+        let fx_seq_enabled = rhythm_pat.fx_seq_enabled;
         self.motion_slew.apply(
             rhythm_pat.motion_enabled,
             &self.active_motion,
@@ -1081,6 +1118,15 @@ impl SynthEngine {
         );
 
         let mut effective_dj = self.master_dj;
+        if self.playing
+            && fx_seq_enabled
+            && self.master_dj.punch_in == PunchInFx::Off
+            && self.active_fx_seq_step.punch_in != PunchInFx::Off
+        {
+            effective_dj.punch_in = self.active_fx_seq_step.punch_in;
+            effective_dj.punch_in_x = self.active_fx_seq_step.x;
+            effective_dj.punch_in_y = self.active_fx_seq_step.y;
+        }
         self.performance.apply_to_frame(
             &self.scene_a,
             &self.scene_b,
@@ -3928,5 +3974,95 @@ mod tests {
         let legacy_step = r#"{"active":true,"velocity":0.9,"accent":false,"probability":100,"sub_step":"off"}"#;
         let parsed: DrumStep = serde_json::from_str(legacy_step).expect("legacy DrumStep JSON");
         assert!(parsed.active && parsed.locks().is_empty());
+    }
+
+    #[test]
+    fn t8_plus_fx_sequencer_triggers_clears_and_respects_manual_override_and_legacy_serde() {
+        let sr = 48_000.0;
+        let mut engine = SynthEngine::new(sr);
+        engine.apply_command(EngineCommand::SetBpm { bpm: 120.0 });
+        engine.apply_command(EngineCommand::SetShuffle { shuffle: 0.0 });
+        engine.apply_command(EngineCommand::SetFxSeqEnabled { enabled: true });
+        engine.apply_command(EngineCommand::SetFxSeqStep {
+            step: 0,
+            value: FxSeqStep {
+                punch_in: PunchInFx::Crush,
+                x: 0.8,
+                y: 0.9,
+            },
+        });
+        engine.apply_command(EngineCommand::SetFxSeqStep {
+            step: 1,
+            value: FxSeqStep::default(), // Off
+        });
+        engine.apply_command(EngineCommand::SetPunchInXy { x: 0.25, y: 0.75 });
+        engine.apply_command(EngineCommand::SetPunchInHold { hold: true });
+        assert!((engine.master_dj_params().punch_in_x - 0.25).abs() < 1e-5);
+        assert!((engine.master_dj_params().punch_in_y - 0.75).abs() < 1e-5);
+        assert!(engine.master_dj_params().punch_in_hold);
+
+        engine.apply_command(EngineCommand::SetPlaying { playing: true });
+        // Step 0 (6000 samples at 120 BPM, 48kHz): FX sequencer activates Crush
+        for _ in 0..100 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+        }
+        assert!(
+            engine.telemetry().punch_in_active,
+            "Step 0 FX sequencer Crush must activate punch_in_active"
+        );
+
+        // Advance into step 1 (after 6000 samples): FX sequencer returns to Off
+        for _ in 0..6_000 {
+            let (l, r) = engine.process_frame();
+            assert!(l.is_finite() && r.is_finite());
+        }
+        assert!(
+            !engine.telemetry().punch_in_active,
+            "Step 1 FX sequencer Off must cleanly clear punch_in_active"
+        );
+
+        // Manual live Punch-In FX overrides FX sequencer even on an Off step
+        engine.apply_command(EngineCommand::SetPunchInFx {
+            fx: PunchInFx::Gater,
+        });
+        engine.process_frame();
+        assert!(
+            engine.telemetry().punch_in_active,
+            "Manual live Punch-In FX must win over FX sequencer Off step"
+        );
+        engine.apply_command(EngineCommand::SetPunchInFx { fx: PunchInFx::Off });
+        engine.process_frame();
+        assert!(!engine.telemetry().punch_in_active);
+
+        // ClearFxSeq resets all steps
+        engine.apply_command(EngineCommand::ClearFxSeq);
+        assert!(engine
+            .active_pattern()
+            .fx_steps
+            .iter()
+            .all(|s| s.punch_in == PunchInFx::Off));
+
+        // Legacy MasterDjParams JSON without punch_in_x / punch_in_y / punch_in_hold
+        let legacy_dj = r#"{"iso_low":1.0,"iso_mid":1.0,"iso_high":1.0,"kill_low":false,"kill_mid":false,"kill_high":false,"filter":0.0,"filter_resonance":0.25,"punch_in":"off","release_fx":"off"}"#;
+        let parsed_dj: MasterDjParams =
+            serde_json::from_str(legacy_dj).expect("legacy MasterDjParams JSON");
+        assert!((parsed_dj.punch_in_x - 0.5).abs() < 1e-5);
+        assert!((parsed_dj.punch_in_y - 0.5).abs() < 1e-5);
+        assert!(!parsed_dj.punch_in_hold);
+        assert!(parsed_dj.is_neutral());
+
+        // Legacy Pattern JSON without fx_seq_enabled / fx_steps
+        let mut pat_val = serde_json::to_value(Pattern::default()).expect("serialize Pattern");
+        let obj = pat_val.as_object_mut().expect("Pattern JSON object");
+        obj.remove("fx_seq_enabled");
+        obj.remove("fx_steps");
+        let parsed_pat: Pattern =
+            serde_json::from_value(pat_val).expect("legacy Pattern JSON without fx_seq fields");
+        assert!(!parsed_pat.fx_seq_enabled);
+        assert!(parsed_pat
+            .fx_steps
+            .iter()
+            .all(|s| s.punch_in == PunchInFx::Off && (s.x - 0.5).abs() < 1e-5));
     }
 }

@@ -739,6 +739,10 @@ fn default_motion_steps() -> [StepMotion; MAX_STEPS] {
     [StepMotion::default(); MAX_STEPS]
 }
 
+fn default_fx_steps() -> [FxSeqStep; MAX_STEPS] {
+    [FxSeqStep::default(); MAX_STEPS]
+}
+
 fn default_rhythm_accent_steps() -> Vec<bool> {
     vec![false; MAX_STEPS]
 }
@@ -762,6 +766,12 @@ pub struct Pattern {
     /// Per-step Motion parameter automation overrides.
     #[serde(default = "default_motion_steps")]
     pub motion_steps: [StepMotion; MAX_STEPS],
+    /// SYNTEC T-8+ enable/bypass per-step Punch-In FX sequencer lane.
+    #[serde(default)]
+    pub fx_seq_enabled: bool,
+    /// SYNTEC T-8+ per-step Punch-In FX + XY Pad sequencer lane.
+    #[serde(default = "default_fx_steps")]
+    pub fx_steps: [FxSeqStep; MAX_STEPS],
     /// Official T-8 global rhythm accent lane (per step, 0..MAX_STEPS).
     #[serde(default = "default_rhythm_accent_steps")]
     pub rhythm_accent_steps: Vec<bool>,
@@ -795,6 +805,8 @@ impl Default for Pattern {
             fill_pattern: None,
             motion_enabled: true,
             motion_steps: [StepMotion::default(); MAX_STEPS],
+            fx_seq_enabled: false,
+            fx_steps: [FxSeqStep::default(); MAX_STEPS],
             rhythm_accent_steps: default_rhythm_accent_steps(),
             drum_steps: [[DrumStep::default(); MAX_STEPS]; NUM_DRUM_TRACKS],
             bass_steps: [BassStep::default(); MAX_STEPS],
@@ -817,6 +829,7 @@ impl Pattern {
                 .all(|&t| !self.drum_steps[t.index()][s].active)
                 && !self.rhythm_accent_steps.get(s).copied().unwrap_or(false)
                 && self.motion_steps[s].is_empty()
+                && self.fx_steps[s].punch_in == PunchInFx::Off
         })
     }
 
@@ -847,6 +860,7 @@ impl Pattern {
             for s in 0..16 {
                 self.rhythm_accent_steps[s + 16] = self.rhythm_accent_steps[s];
                 self.motion_steps[s + 16] = self.motion_steps[s];
+                self.fx_steps[s + 16] = self.fx_steps[s];
             }
         }
     }
@@ -875,6 +889,10 @@ impl Pattern {
             let old_motion = self.motion_steps;
             for i in 0..MAX_STEPS {
                 self.motion_steps[(i + shift) % MAX_STEPS] = old_motion[i];
+            }
+            let old_fx = self.fx_steps;
+            for i in 0..MAX_STEPS {
+                self.fx_steps[(i + shift) % MAX_STEPS] = old_fx[i];
             }
         }
         if matches!(scope, PatternScope::All | PatternScope::Bass) {
@@ -924,6 +942,8 @@ impl Pattern {
                 self.last_step = src.last_step;
                 self.motion_steps = src.motion_steps;
                 self.motion_enabled = src.motion_enabled;
+                self.fx_seq_enabled = src.fx_seq_enabled;
+                self.fx_steps = src.fx_steps;
                 self.rhythm_scale = src.rhythm_scale;
                 self.kit = src.kit.clone();
             }
@@ -1147,6 +1167,33 @@ pub enum PunchInFx {
     TapeStop,
     FilterRoll,
     NoiseRiser,
+    Crush,
+    Comb,
+    Gater,
+    WashOut,
+    DubFreeze,
+    Reverse,
+}
+
+/// Per-step Punch-In FX + XY Pad automation snapshot for the 32-step FX Sequencer.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct FxSeqStep {
+    #[serde(default)]
+    pub punch_in: PunchInFx,
+    #[serde(default = "default_half")]
+    pub x: f32,
+    #[serde(default = "default_half")]
+    pub y: f32,
+}
+
+impl Default for FxSeqStep {
+    fn default() -> Self {
+        Self {
+            punch_in: PunchInFx::Off,
+            x: 0.5,
+            y: 0.5,
+        }
+    }
 }
 
 /// Transition Release FX triggered on Punch-in release or drop.
@@ -1192,6 +1239,15 @@ pub struct MasterDjParams {
     /// Armed Release FX triggered when releasing a Punch-in FX (or via `TriggerReleaseFx`).
     #[serde(default)]
     pub release_fx: ReleaseFx,
+    /// SYNTEC T-8+ XY Pad X axis (`0.0..=1.0`, default `0.5`) — frequency / rate / division.
+    #[serde(default = "default_half")]
+    pub punch_in_x: f32,
+    /// SYNTEC T-8+ XY Pad Y axis (`0.0..=1.0`, default `0.5`) — depth / mix / feedback / resonance.
+    #[serde(default = "default_half")]
+    pub punch_in_y: f32,
+    /// SYNTEC T-8+ Latch/Hold state for Punch-in FX pads.
+    #[serde(default)]
+    pub punch_in_hold: bool,
 }
 
 fn default_dj_reso() -> f32 {
@@ -1211,7 +1267,25 @@ impl Default for MasterDjParams {
             filter_resonance: 0.25,
             punch_in: PunchInFx::Off,
             release_fx: ReleaseFx::Off,
+            punch_in_x: 0.5,
+            punch_in_y: 0.5,
+            punch_in_hold: false,
         }
+    }
+}
+
+impl MasterDjParams {
+    /// Returns true when the DJ stage is completely neutral (bit-transparent).
+    /// XY Pad coordinates and hold latch alone do not break neutrality while `punch_in == Off`.
+    pub fn is_neutral(&self) -> bool {
+        (self.iso_low - 1.0).abs() < 1e-4
+            && (self.iso_mid - 1.0).abs() < 1e-4
+            && (self.iso_high - 1.0).abs() < 1e-4
+            && !self.kill_low
+            && !self.kill_mid
+            && !self.kill_high
+            && self.filter.abs() < 1e-4
+            && self.punch_in == PunchInFx::Off
     }
 }
 
@@ -1560,6 +1634,11 @@ pub enum EngineCommand {
     ClearMixIn,
     SetMasterDjParams { params: MasterDjParams },
     SetPunchInFx { fx: PunchInFx },
+    SetPunchInXy { x: f32, y: f32 },
+    SetPunchInHold { hold: bool },
+    SetFxSeqEnabled { enabled: bool },
+    SetFxSeqStep { step: usize, value: FxSeqStep },
+    ClearFxSeq,
     TriggerReleaseFx { fx: ReleaseFx },
     ResetMasterDj,
     SetSceneA { scene: PerformanceScene },

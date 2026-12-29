@@ -99,6 +99,8 @@ pub struct MasterDjStage {
     slew_iso_wet: f32,
     slew_filter: f32,
     slew_reso: f32,
+    slew_punch_x: f32,
+    slew_punch_y: f32,
     slew_coeff: f32,
     // 3-band LR4 (24 dB/oct) isolator crossover states (280 Hz & 2.5 kHz)
     iso_low_l: Lr4Section,
@@ -129,6 +131,33 @@ pub struct MasterDjStage {
     riser_hp_l: SvfFilter,
     riser_hp_r: SvfFilter,
     noise_rng: u32,
+    // Extended T-8+ Punch-in FX pre-allocated state (zero alloc in process_frame)
+    crush_phase: f32,
+    crush_hold_l: f32,
+    crush_hold_r: f32,
+    comb_l: Vec<f32>,
+    comb_r: Vec<f32>,
+    comb_write: usize,
+    comb_lp_l: f32,
+    comb_lp_r: f32,
+    gater_phase: f32,
+    gater_env: f32,
+    wash_hp_l: SvfFilter,
+    wash_hp_r: SvfFilter,
+    wash_buf_l: Vec<f32>,
+    wash_buf_r: Vec<f32>,
+    wash_write: usize,
+    wash_lp_l: f32,
+    wash_lp_r: f32,
+    dub_l: Vec<f32>,
+    dub_r: Vec<f32>,
+    dub_write: usize,
+    dub_delay_samples: usize,
+    dub_bp_l: SvfFilter,
+    dub_bp_r: SvfFilter,
+    rev_start: usize,
+    rev_len: usize,
+    rev_pos: usize,
     // Release FX state
     active_release: ReleaseFx,
     echo_l: Vec<f32>,
@@ -150,6 +179,8 @@ impl MasterDjStage {
         let sr = sample_rate.max(8_000.0);
         let ring_len = ((sr * 2.5) as usize).max(2_048);
         let echo_len = ((sr * 1.5) as usize).max(1_024);
+        let comb_len = ((sr / 40.0) as usize).max(128) + 8;
+        let wash_len = ((sr * 0.45) as usize).max(1_024);
         let slew_coeff = 1.0 - (-1.0 / (0.008 * sr)).exp();
 
         Self {
@@ -160,6 +191,8 @@ impl MasterDjStage {
             slew_iso_wet: 0.0,
             slew_filter: 0.0,
             slew_reso: 0.25,
+            slew_punch_x: 0.5,
+            slew_punch_y: 0.5,
             slew_coeff,
             iso_low_l: Lr4Section::default(),
             iso_low_r: Lr4Section::default(),
@@ -186,6 +219,32 @@ impl MasterDjStage {
             riser_hp_l: SvfFilter::default(),
             riser_hp_r: SvfFilter::default(),
             noise_rng: 0x5EED_CAFE,
+            crush_phase: 1.0,
+            crush_hold_l: 0.0,
+            crush_hold_r: 0.0,
+            comb_l: vec![0.0; comb_len],
+            comb_r: vec![0.0; comb_len],
+            comb_write: 0,
+            comb_lp_l: 0.0,
+            comb_lp_r: 0.0,
+            gater_phase: 0.0,
+            gater_env: 1.0,
+            wash_hp_l: SvfFilter::default(),
+            wash_hp_r: SvfFilter::default(),
+            wash_buf_l: vec![0.0; wash_len],
+            wash_buf_r: vec![0.0; wash_len],
+            wash_write: 0,
+            wash_lp_l: 0.0,
+            wash_lp_r: 0.0,
+            dub_l: vec![0.0; echo_len],
+            dub_r: vec![0.0; echo_len],
+            dub_write: 0,
+            dub_delay_samples: ((sr * 0.375) as usize).max(16),
+            dub_bp_l: SvfFilter::default(),
+            dub_bp_r: SvfFilter::default(),
+            rev_start: 0,
+            rev_len: 64,
+            rev_pos: 0,
             active_release: ReleaseFx::Off,
             echo_l: vec![0.0; echo_len],
             echo_r: vec![0.0; echo_len],
@@ -209,6 +268,8 @@ impl MasterDjStage {
         self.slew_iso_wet = 0.0;
         self.slew_filter = 0.0;
         self.slew_reso = 0.25;
+        self.slew_punch_x = 0.5;
+        self.slew_punch_y = 0.5;
         self.iso_low_l.reset();
         self.iso_low_r.reset();
         self.iso_mid_l.reset();
@@ -230,6 +291,29 @@ impl MasterDjStage {
         self.riser_svf_r.reset();
         self.riser_hp_l.reset();
         self.riser_hp_r.reset();
+        self.crush_phase = 1.0;
+        self.crush_hold_l = 0.0;
+        self.crush_hold_r = 0.0;
+        self.comb_l.fill(0.0);
+        self.comb_r.fill(0.0);
+        self.comb_write = 0;
+        self.comb_lp_l = 0.0;
+        self.comb_lp_r = 0.0;
+        self.gater_phase = 0.0;
+        self.gater_env = 1.0;
+        self.wash_hp_l.reset();
+        self.wash_hp_r.reset();
+        self.wash_buf_l.fill(0.0);
+        self.wash_buf_r.fill(0.0);
+        self.wash_write = 0;
+        self.wash_lp_l = 0.0;
+        self.wash_lp_r = 0.0;
+        self.dub_l.fill(0.0);
+        self.dub_r.fill(0.0);
+        self.dub_write = 0;
+        self.dub_bp_l.reset();
+        self.dub_bp_r.reset();
+        self.rev_pos = 0;
         self.active_release = ReleaseFx::Off;
         self.echo_l.fill(0.0);
         self.echo_r.fill(0.0);
@@ -268,6 +352,8 @@ impl MasterDjStage {
         self.slew_iso_wet = if iso_neutral { 0.0 } else { 1.0 };
         self.slew_filter = params.filter.clamp(-1.0, 1.0);
         self.slew_reso = params.filter_resonance.clamp(0.0, 1.0);
+        self.slew_punch_x = params.punch_in_x.clamp(0.0, 1.0);
+        self.slew_punch_y = params.punch_in_y.clamp(0.0, 1.0);
     }
 
     pub fn is_release_fx_active(&self) -> bool {
@@ -368,6 +454,53 @@ impl MasterDjStage {
                 self.riser_hp_l.reset();
                 self.riser_hp_r.reset();
             }
+            PunchInFx::Crush => {
+                self.crush_phase = 1.0;
+                self.crush_hold_l = 0.0;
+                self.crush_hold_r = 0.0;
+            }
+            PunchInFx::Comb => {
+                self.comb_l.fill(0.0);
+                self.comb_r.fill(0.0);
+                self.comb_write = 0;
+                self.comb_lp_l = 0.0;
+                self.comb_lp_r = 0.0;
+            }
+            PunchInFx::Gater => {
+                self.gater_phase = 0.0;
+                self.gater_env = 1.0;
+            }
+            PunchInFx::WashOut => {
+                self.wash_hp_l.reset();
+                self.wash_hp_r.reset();
+                self.wash_buf_l.fill(0.0);
+                self.wash_buf_r.fill(0.0);
+                self.wash_write = 0;
+                self.wash_lp_l = 0.0;
+                self.wash_lp_r = 0.0;
+            }
+            PunchInFx::DubFreeze => {
+                let delay = ((beat_samples * 0.75).round() as usize)
+                    .clamp(32, self.dub_l.len().saturating_sub(2));
+                self.dub_l.fill(0.0);
+                self.dub_r.fill(0.0);
+                for i in 0..delay {
+                    let src = (self.ring_write + ring_len - delay + i) % ring_len;
+                    self.dub_l[i] = self.ring_l[src];
+                    self.dub_r[i] = self.ring_r[src];
+                }
+                self.dub_delay_samples = delay;
+                self.dub_write = delay % self.dub_l.len();
+                self.dub_bp_l.reset();
+                self.dub_bp_r.reset();
+            }
+            PunchInFx::Reverse => {
+                let mult = 0.25 + self.slew_punch_x.clamp(0.0, 1.0) * 0.75;
+                let max_slice = (ring_len / 2).max(64);
+                self.rev_len = ((beat_samples * mult).round() as usize).clamp(64, max_slice);
+                self.rev_start = (self.ring_write + ring_len - 1) % ring_len;
+                self.rev_pos = 0;
+            }
         }
         self.active_punch = fx;
     }
@@ -397,12 +530,16 @@ impl MasterDjStage {
         };
         let target_filter = params.filter.clamp(-1.0, 1.0);
         let target_reso = params.filter_resonance.clamp(0.0, 1.0);
+        let target_px = params.punch_in_x.clamp(0.0, 1.0);
+        let target_py = params.punch_in_y.clamp(0.0, 1.0);
 
         self.slew_iso_low += (target_low - self.slew_iso_low) * self.slew_coeff;
         self.slew_iso_mid += (target_mid - self.slew_iso_mid) * self.slew_coeff;
         self.slew_iso_high += (target_high - self.slew_iso_high) * self.slew_coeff;
         self.slew_filter += (target_filter - self.slew_filter) * self.slew_coeff;
         self.slew_reso += (target_reso - self.slew_reso) * self.slew_coeff;
+        self.slew_punch_x += (target_px - self.slew_punch_x) * self.slew_coeff;
+        self.slew_punch_y += (target_py - self.slew_punch_y) * self.slew_coeff;
 
         // Handle Punch-in transitions
         if params.punch_in != self.active_punch {
@@ -487,51 +624,62 @@ impl MasterDjStage {
             self.ring_write = (self.ring_write + 1) % ring_len;
         }
 
-        // 3. Momentary Punch-in FX
+        // 3. Momentary Punch-in FX (modulated smoothly by XY Pad)
+        let px = self.slew_punch_x.clamp(0.0, 1.0);
+        let py = self.slew_punch_y.clamp(0.0, 1.0);
         match self.active_punch {
             PunchInFx::Off => {}
             PunchInFx::BeatRepeatQuarter
             | PunchInFx::BeatRepeatEighth
             | PunchInFx::BeatRepeatSixteenth => {
-                let idx = (self.repeat_start + self.repeat_pos) % ring_len;
+                // At x=0.5, y=0.5: length scale = 1.0, wet = 1.0 (exact classic parity)
+                let eff_len = (((self.repeat_len as f32) * (0.5 + px)).round() as usize)
+                    .clamp(32, self.repeat_len.max(32));
+                let pos = self.repeat_pos % eff_len;
+                let idx = (self.repeat_start + pos) % ring_len;
                 let mut out_l = self.ring_l[idx];
                 let mut out_r = self.ring_r[idx];
                 // Short 2ms edge ramp to prevent click at slice wrap
-                let fade_samples = ((self.sample_rate * 0.002) as usize).clamp(4, self.repeat_len / 4);
-                let gain = if self.repeat_pos < fade_samples {
-                    self.repeat_pos as f32 / fade_samples as f32
-                } else if self.repeat_pos >= self.repeat_len.saturating_sub(fade_samples) {
-                    (self.repeat_len.saturating_sub(self.repeat_pos)) as f32 / fade_samples as f32
+                let fade_samples = ((self.sample_rate * 0.002) as usize).clamp(4, eff_len / 4);
+                let gain = if pos < fade_samples {
+                    pos as f32 / fade_samples as f32
+                } else if pos >= eff_len.saturating_sub(fade_samples) {
+                    (eff_len.saturating_sub(pos)) as f32 / fade_samples as f32
                 } else {
                     1.0
                 };
                 out_l *= gain;
                 out_r *= gain;
-                self.repeat_pos = (self.repeat_pos + 1) % self.repeat_len.max(1);
-                l = out_l;
-                r = out_r;
+                self.repeat_pos = (pos + 1) % eff_len;
+                let wet = (0.4 + py * 1.2).clamp(0.0, 1.0);
+                l = l * (1.0 - wet) + out_l * wet;
+                r = r * (1.0 - wet) + out_r * wet;
             }
             PunchInFx::TapeStop => {
                 let out_l = read_ring_interp(&self.ring_l, self.tape_read_pos) * self.tape_gain;
                 let out_r = read_ring_interp(&self.ring_r, self.tape_read_pos) * self.tape_gain;
                 self.tape_read_pos = (self.tape_read_pos + self.tape_speed) % (ring_len as f32);
-                let decel = 1.0 / (0.45 * self.sample_rate);
+                // At x=0.5: brake_sec = 0.45s (exact classic parity); higher X = faster brake
+                let brake_sec = (0.45 * (1.5 - px)).clamp(0.12, 1.2);
+                let decel = 1.0 / (brake_sec * self.sample_rate);
                 self.tape_speed = (self.tape_speed - decel).max(0.0);
                 if self.tape_speed < 0.08 {
                     self.tape_gain = (self.tape_speed / 0.08).clamp(0.0, 1.0);
                 }
-                l = out_l;
-                r = out_r;
+                let wet = (0.4 + py * 1.2).clamp(0.0, 1.0);
+                l = l * (1.0 - wet) + out_l * wet;
+                r = r * (1.0 - wet) + out_r * wet;
             }
             PunchInFx::FilterRoll => {
                 let bpm_c = bpm.clamp(40.0, 300.0);
-                // 1/8-note modulation cycle
-                let hz = (bpm_c / 60.0) * 2.0;
+                // 1/8-note modulation cycle scaled by X (1.0x at x=0.5)
+                let hz = (bpm_c / 60.0) * 2.0 * (0.5 + px);
                 self.roll_phase = (self.roll_phase + hz / self.sample_rate) % 1.0;
                 let lfo = 0.5 - 0.5 * (2.0 * PI * self.roll_phase).cos();
                 let cutoff = 220.0 * (4_200.0_f32 / 220.0).powf(lfo);
-                let (_, bp_l, hp_l) = self.roll_svf_l.process(l, cutoff, 2.8, self.sample_rate);
-                let (_, bp_r, hp_r) = self.roll_svf_r.process(r, cutoff, 2.8, self.sample_rate);
+                let q = (2.8 * (0.5 + py)).clamp(0.8, 5.5);
+                let (_, bp_l, hp_l) = self.roll_svf_l.process(l, cutoff, q, self.sample_rate);
+                let (_, bp_r, hp_r) = self.roll_svf_r.process(r, cutoff, q, self.sample_rate);
                 let gate = 0.35 + 0.65 * lfo;
                 l = (bp_l * 0.75 + hp_l * 0.35) * gate;
                 r = (bp_r * 0.75 + hp_r * 0.35) * gate;
@@ -543,16 +691,160 @@ impl MasterDjStage {
                 let p = self.riser_progress;
                 let nl = self.next_noise();
                 let nr = self.next_noise();
-                let riser_fc = 260.0 * (9_000.0_f32 / 260.0).powf(p);
+                let riser_fc = (260.0 * (9_000.0_f32 / 260.0).powf(p) * (0.5 + px)).clamp(120.0, 14_000.0);
                 let (_, bp_l, _) = self.riser_svf_l.process(nl, riser_fc, 3.2, self.sample_rate);
                 let (_, bp_r, _) = self.riser_svf_r.process(nr, riser_fc, 3.2, self.sample_rate);
                 // Gradually lift dry mix low-end for club build-up tension
                 let hp_fc = 40.0 + p * p * 1_600.0;
                 let (_, _, dry_hp_l) = self.riser_hp_l.process(l, hp_fc, 0.85, self.sample_rate);
                 let (_, _, dry_hp_r) = self.riser_hp_r.process(r, hp_fc, 0.85, self.sample_rate);
-                let noise_gain = 0.08 + p * p * 0.42;
+                let noise_gain = (0.08 + p * p * 0.42) * (0.5 + py);
                 l = dry_hp_l + bp_l * noise_gain;
                 r = dry_hp_r + bp_r * noise_gain;
+            }
+            PunchInFx::Crush => {
+                // Sample-rate hold decimation (X: 16 kHz -> 900 Hz) + bit quantization (Y: 12-bit -> 3-bit)
+                let target_sr = 16_000.0 * (900.0_f32 / 16_000.0).powf(px);
+                let bits = 12.0 - py * 9.0;
+                let levels = 2.0_f32.powf((bits - 1.0).max(1.0));
+                let wet = (0.35 + py * 0.65).clamp(0.0, 1.0);
+                self.crush_phase += target_sr / self.sample_rate;
+                if self.crush_phase >= 1.0 {
+                    self.crush_phase -= self.crush_phase.floor();
+                    self.crush_hold_l = (l.clamp(-1.5, 1.5) * levels).round() / levels;
+                    self.crush_hold_r = (r.clamp(-1.5, 1.5) * levels).round() / levels;
+                }
+                l = l * (1.0 - wet) + self.crush_hold_l * wet;
+                r = r * (1.0 - wet) + self.crush_hold_r * wet;
+            }
+            PunchInFx::Comb => {
+                // Tunable stereo feedback comb resonator (X: 55..880 Hz, Y: feedback 0.35..0.93)
+                let comb_len = self.comb_l.len();
+                let freq = 55.0 * (880.0_f32 / 55.0).powf(px);
+                let delay_l = (self.sample_rate / freq).clamp(2.0, (comb_len - 2) as f32);
+                let delay_r = (delay_l * 1.012).clamp(2.0, (comb_len - 2) as f32);
+                let fb = 0.35 + py * 0.58;
+                let wet = 0.45 + py * 0.50;
+
+                let dl = read_ring_interp(&self.comb_l, self.comb_write as f32 - delay_l);
+                let dr = read_ring_interp(&self.comb_r, self.comb_write as f32 - delay_r);
+                self.comb_lp_l += (dl - self.comb_lp_l) * 0.65;
+                self.comb_lp_r += (dr - self.comb_lp_r) * 0.65;
+
+                self.comb_l[self.comb_write] = (l + self.comb_lp_l * fb).tanh();
+                self.comb_r[self.comb_write] = (r + self.comb_lp_r * fb).tanh();
+                self.comb_write = (self.comb_write + 1) % comb_len;
+
+                l = (l * (1.0 - wet) + dl * wet).tanh();
+                r = (r * (1.0 - wet) + dr * wet).tanh();
+            }
+            PunchInFx::Gater => {
+                // Tempo-synced trance gate (X: 1/8, 1/16, 1/32; Y: depth & duty cycle)
+                let bpm_c = bpm.clamp(40.0, 300.0);
+                let cycles_per_beat = if px < 0.33 {
+                    2.0
+                } else if px < 0.67 {
+                    4.0
+                } else {
+                    8.0
+                };
+                self.gater_phase =
+                    (self.gater_phase + (bpm_c / 60.0) * cycles_per_beat / self.sample_rate) % 1.0;
+                let depth = 0.35 + 0.65 * py;
+                let duty = 0.72 - 0.48 * py;
+                let target_gain = if self.gater_phase < duty {
+                    1.0
+                } else {
+                    1.0 - depth
+                };
+                let gate_slew = 1.0 - (-1.0 / (0.002 * self.sample_rate)).exp();
+                self.gater_env += (target_gain - self.gater_env) * gate_slew;
+                l *= self.gater_env;
+                r *= self.gater_env;
+            }
+            PunchInFx::WashOut => {
+                // DJ build-up HPF sweep (X: 120..4500 Hz) + lush diffused stereo echo wash (Y: fb/mix)
+                let hp_fc = 120.0 * (4_500.0_f32 / 120.0).powf(px);
+                let q = 0.85 + py * 0.9;
+                let (_, _, hp_l) = self.wash_hp_l.process(l, hp_fc, q, self.sample_rate);
+                let (_, _, hp_r) = self.wash_hp_r.process(r, hp_fc, q, self.sample_rate);
+
+                let wlen = self.wash_buf_l.len();
+                let tap1_l = ((self.sample_rate * 0.113) as usize).clamp(16, wlen - 2);
+                let tap2_l = ((self.sample_rate * 0.271) as usize).clamp(16, wlen - 2);
+                let tap1_r = ((self.sample_rate * 0.149) as usize).clamp(16, wlen - 2);
+                let tap2_r = ((self.sample_rate * 0.317) as usize).clamp(16, wlen - 2);
+
+                let wl = 0.55 * self.wash_buf_l[(self.wash_write + wlen - tap1_l) % wlen]
+                    + 0.45 * self.wash_buf_l[(self.wash_write + wlen - tap2_l) % wlen];
+                let wr = 0.55 * self.wash_buf_r[(self.wash_write + wlen - tap1_r) % wlen]
+                    + 0.45 * self.wash_buf_r[(self.wash_write + wlen - tap2_r) % wlen];
+
+                self.wash_lp_l += (wl - self.wash_lp_l) * 0.38;
+                self.wash_lp_r += (wr - self.wash_lp_r) * 0.38;
+
+                let fb = 0.38 + py * 0.50;
+                let wet = 0.25 + py * 0.65;
+                // Cross-coupled feedback for wide club wash
+                self.wash_buf_l[self.wash_write] = (hp_l + self.wash_lp_r * fb).tanh();
+                self.wash_buf_r[self.wash_write] = (hp_r + self.wash_lp_l * fb).tanh();
+                self.wash_write = (self.wash_write + 1) % wlen;
+
+                l = hp_l * (1.0 - wet * 0.45) + wl * wet;
+                r = hp_r * (1.0 - wet * 0.45) + wr * wet;
+            }
+            PunchInFx::DubFreeze => {
+                // Tempo-synced stereo dub delay freeze circulating through a resonant bandpass filter
+                let dlen = self.dub_l.len();
+                let read_idx = (self.dub_write + dlen - self.dub_delay_samples) % dlen;
+                let dl = self.dub_l[read_idx];
+                let dr = self.dub_r[read_idx];
+
+                let bp_fc = 300.0 * (4_000.0_f32 / 300.0).powf(px);
+                let q = 1.6 + py * 2.2;
+                let (_, bp_l, _) = self.dub_bp_l.process(dl, bp_fc, q, self.sample_rate);
+                let (_, bp_r, _) = self.dub_bp_r.process(dr, bp_fc, q, self.sample_rate);
+
+                let fb = 0.62 + py * 0.36;
+                let wet = 0.45 + py * 0.50;
+                let bleed = (1.0 - py) * 0.25;
+                self.dub_l[self.dub_write] = (l * bleed + (bp_l * 0.75 + bp_r * 0.25) * fb).tanh();
+                self.dub_r[self.dub_write] = (r * bleed + (bp_r * 0.75 + bp_l * 0.25) * fb).tanh();
+                self.dub_write = (self.dub_write + 1) % dlen;
+
+                l = l * (1.0 - wet * 0.75) + bp_l * wet;
+                r = r * (1.0 - wet * 0.75) + bp_r * wet;
+            }
+            PunchInFx::Reverse => {
+                // Beat-synced reverse playback from pre-allocated ring buffer with click-free crossfade
+                let slice_len = self.rev_len.max(64);
+                let idx = (self.rev_start + ring_len - (self.rev_pos % slice_len)) % ring_len;
+                let rev_l = self.ring_l[idx];
+                let rev_r = self.ring_r[idx];
+
+                let fade_samples = ((self.sample_rate * 0.004) as usize).clamp(4, slice_len / 4);
+                let env = if self.rev_pos < fade_samples {
+                    self.rev_pos as f32 / fade_samples as f32
+                } else if self.rev_pos >= slice_len.saturating_sub(fade_samples) {
+                    (slice_len.saturating_sub(self.rev_pos)) as f32 / fade_samples as f32
+                } else {
+                    1.0
+                };
+
+                let wet = 0.35 + py * 0.65;
+                l = l * (1.0 - wet) + rev_l * env * wet;
+                r = r * (1.0 - wet) + rev_r * env * wet;
+
+                self.rev_pos += 1;
+                if self.rev_pos >= slice_len {
+                    let bpm_c = bpm.clamp(40.0, 300.0);
+                    let beat_samples = (60.0 / bpm_c) * self.sample_rate;
+                    let mult = 0.25 + px * 0.75;
+                    let max_slice = (ring_len / 2).max(64);
+                    self.rev_len = ((beat_samples * mult).round() as usize).clamp(64, max_slice);
+                    self.rev_start = (self.ring_write + ring_len - 1) % ring_len;
+                    self.rev_pos = 0;
+                }
             }
         }
 
@@ -736,5 +1028,149 @@ mod tests {
         stage.process_frame(0.0, 0.0, &params, 128.0);
         assert!(!stage.is_punch_in_active());
         assert!(stage.is_release_fx_active());
+    }
+
+    #[test]
+    fn neutral_transparency_holds_even_with_non_default_xy_when_punch_in_off() {
+        let mut stage = MasterDjStage::new(48_000.0);
+        let params = MasterDjParams {
+            punch_in_x: 0.92,
+            punch_in_y: 0.13,
+            punch_in_hold: true,
+            ..MasterDjParams::default()
+        };
+        assert!(params.is_neutral());
+        for i in 0..1_000 {
+            let x = (i as f32 * 0.041).sin() * 0.6;
+            let y = (i as f32 * 0.029).cos() * 0.5;
+            let (l, r) = stage.process_frame(x, y, &params, 126.0);
+            assert_eq!(l, x, "XY pad must not color left channel when punch_in == Off");
+            assert_eq!(r, y, "XY pad must not color right channel when punch_in == Off");
+        }
+    }
+
+    #[test]
+    fn all_six_new_punch_in_fx_produce_finite_distinct_non_silent_output() {
+        let sr = 48_000.0;
+        let new_fx = [
+            PunchInFx::Crush,
+            PunchInFx::Comb,
+            PunchInFx::Gater,
+            PunchInFx::WashOut,
+            PunchInFx::DubFreeze,
+            PunchInFx::Reverse,
+        ];
+
+        let mut outputs: Vec<(PunchInFx, Vec<f32>)> = Vec::new();
+        for fx in new_fx {
+            let mut stage = MasterDjStage::new(sr);
+            // Prime ring buffer with 0.5s of rich stereo signal before engaging PunchInFx
+            let neutral = MasterDjParams::default();
+            for i in 0..24_000 {
+                let t = i as f32 / sr;
+                let s_l = (2.0 * PI * 110.0 * t).sin() * 0.5
+                    + (2.0 * PI * 440.0 * t).sin() * 0.25
+                    + (2.0 * PI * 1_760.0 * t).sin() * 0.12;
+                let s_r = (2.0 * PI * 110.0 * t).sin() * 0.5
+                    + (2.0 * PI * 660.0 * t).cos() * 0.25;
+                stage.process_frame(s_l, s_r, &neutral, 128.0);
+            }
+
+            let active = MasterDjParams {
+                punch_in: fx,
+                punch_in_x: 0.65,
+                punch_in_y: 0.75,
+                ..MasterDjParams::default()
+            };
+            assert!(!active.is_neutral());
+            let mut buf = Vec::with_capacity(12_000);
+            let mut energy = 0.0_f32;
+            let mut diff_from_dry = 0.0_f32;
+            for i in 24_000..36_000 {
+                let t = i as f32 / sr;
+                let s_l = (2.0 * PI * 110.0 * t).sin() * 0.5
+                    + (2.0 * PI * 440.0 * t).sin() * 0.25
+                    + (2.0 * PI * 1_760.0 * t).sin() * 0.12;
+                let s_r = (2.0 * PI * 110.0 * t).sin() * 0.5
+                    + (2.0 * PI * 660.0 * t).cos() * 0.25;
+                let (ol, or) = stage.process_frame(s_l, s_r, &active, 128.0);
+                assert!(ol.is_finite() && or.is_finite(), "{fx:?} emitted non-finite audio");
+                assert!(ol.abs() < 8.0 && or.abs() < 8.0, "{fx:?} blew up: {ol}, {or}");
+                energy += ol * ol + or * or;
+                diff_from_dry += (ol - s_l).abs() + (or - s_r).abs();
+                buf.push(ol);
+            }
+            let rms = (energy / 24_000.0).sqrt();
+            assert!(rms > 0.02, "{fx:?} output too silent: rms={rms}");
+            assert!(diff_from_dry > 10.0, "{fx:?} did not noticeably alter dry signal");
+            outputs.push((fx, buf));
+        }
+
+        // Verify every pair of new PunchInFx produces distinct waveforms
+        for i in 0..outputs.len() {
+            for j in (i + 1)..outputs.len() {
+                let diff: f32 = outputs[i]
+                    .1
+                    .iter()
+                    .zip(outputs[j].1.iter())
+                    .map(|(a, b)| (a - b).abs())
+                    .sum();
+                assert!(
+                    diff > 5.0,
+                    "{:?} and {:?} outputs are too similar (diff={diff})",
+                    outputs[i].0,
+                    outputs[j].0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn xy_pad_modulation_audibly_alters_active_punch_in_fx() {
+        let sr = 48_000.0;
+        let tested_fx = [
+            PunchInFx::Crush,
+            PunchInFx::Comb,
+            PunchInFx::Gater,
+            PunchInFx::WashOut,
+            PunchInFx::DubFreeze,
+            PunchInFx::Reverse,
+            PunchInFx::FilterRoll,
+            PunchInFx::TapeStop,
+        ];
+
+        for fx in tested_fx {
+            let run = |px: f32, py: f32| -> Vec<f32> {
+                let mut stage = MasterDjStage::new(sr);
+                let neutral = MasterDjParams::default();
+                for i in 0..16_000 {
+                    let t = i as f32 / sr;
+                    let s = (2.0 * PI * 130.0 * t).sin() * 0.5 + (2.0 * PI * 520.0 * t).sin() * 0.25;
+                    stage.process_frame(s, s * 0.9, &neutral, 128.0);
+                }
+                let params = MasterDjParams {
+                    punch_in: fx,
+                    punch_in_x: px,
+                    punch_in_y: py,
+                    ..MasterDjParams::default()
+                };
+                let mut out = Vec::with_capacity(12_000);
+                for i in 16_000..28_000 {
+                    let t = i as f32 / sr;
+                    let s = (2.0 * PI * 130.0 * t).sin() * 0.5 + (2.0 * PI * 520.0 * t).sin() * 0.25;
+                    let (ol, _) = stage.process_frame(s, s * 0.9, &params, 128.0);
+                    out.push(ol);
+                }
+                out
+            };
+
+            let low_xy = run(0.1, 0.2);
+            let high_xy = run(0.9, 0.9);
+            let diff: f32 = low_xy.iter().zip(high_xy.iter()).map(|(a, b)| (a - b).abs()).sum();
+            assert!(
+                diff > 10.0,
+                "XY modulation for {fx:?} had negligible audible difference (diff={diff})"
+            );
+        }
     }
 }
