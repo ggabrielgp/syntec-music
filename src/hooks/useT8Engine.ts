@@ -5,6 +5,7 @@ import { WebT8AudioBridge } from "../audio/webAudioBridge";
 import {
   ArmSongCaptureParams,
   BuiltinLoopPreset,
+  ChordSynthParams,
   clonePatternScope,
   ControlAllParams,
   createFallbackBank,
@@ -14,12 +15,21 @@ import {
   DEFAULT_PERFORMANCE_SCENE,
   DEFAULT_SCALE_LOCK_PARAMS,
   DEFAULT_TRANSITION_LOOPER_PARAMS,
+  defaultChordSynthParams,
+  defaultFxSeqStep,
+  defaultFxSteps,
+  defaultLeadSynthParams,
+  defaultSynthNoteStep,
+  defaultSynthSteps,
   EngineCommand,
+  FxSeqStep,
+  LeadSynthParams,
   LoopSlotParams,
   MasterDjParams,
   MAX_SONG_AUDIO_TRACKS,
   maybeAutocopySecondPage,
   MusicalScale,
+  normalizeBank,
   NUM_LOOP_SLOTS,
   Pattern,
   PatternBank,
@@ -31,6 +41,7 @@ import {
   shiftPatternScope,
   shiftTrackSteps,
   SongArrangement,
+  SynthNoteStep,
   TelemetrySnapshot,
   trackIndex,
   TransitionLooperParams,
@@ -361,6 +372,60 @@ function clampMasterDjParams(params: MasterDjParams): MasterDjParams {
     kill_high: Boolean(params.kill_high),
     filter: clamp(finiteOr(params.filter, 0), -1, 1),
     filter_resonance: clamp(finiteOr(params.filter_resonance, 0.25), 0, 1),
+    punch_in_x: clamp(finiteOr(params.punch_in_x, 0.5), 0, 1),
+    punch_in_y: clamp(finiteOr(params.punch_in_y, 0.5), 0, 1),
+    punch_in_hold: Boolean(params.punch_in_hold),
+  };
+}
+
+function clampFxSeqStep(step: FxSeqStep): FxSeqStep {
+  return {
+    ...defaultFxSeqStep(),
+    ...step,
+    x: clamp(finiteOr(step.x, 0.5), 0, 1),
+    y: clamp(finiteOr(step.y, 0.5), 0, 1),
+  };
+}
+
+function clampChordSynthParams(params: ChordSynthParams): ChordSynthParams {
+  const base = defaultChordSynthParams();
+  return {
+    chord_type: params.chord_type ?? base.chord_type,
+    shape: clamp(finiteOr(params.shape, base.shape), 0, 1),
+    cutoff: clamp(finiteOr(params.cutoff, base.cutoff), 0, 1),
+    resonance: clamp(finiteOr(params.resonance, base.resonance), 0, 1),
+    decay: clamp(finiteOr(params.decay, base.decay), 0, 1),
+    sidechain: clamp(finiteOr(params.sidechain, base.sidechain), 0, 1),
+    level: clamp(finiteOr(params.level, base.level), 0, 1.5),
+    delay_send: clamp(finiteOr(params.delay_send, base.delay_send), 0, 1),
+    reverb_send: clamp(finiteOr(params.reverb_send, base.reverb_send), 0, 1),
+    muted: Boolean(params.muted),
+  };
+}
+
+function clampLeadSynthParams(params: LeadSynthParams): LeadSynthParams {
+  const base = defaultLeadSynthParams();
+  return {
+    engine: params.engine ?? base.engine,
+    timbre: clamp(finiteOr(params.timbre, base.timbre), 0, 1),
+    cutoff: clamp(finiteOr(params.cutoff, base.cutoff), 0, 1),
+    decay: clamp(finiteOr(params.decay, base.decay), 0, 1),
+    drive: clamp(finiteOr(params.drive, base.drive), 0, 1),
+    sidechain: clamp(finiteOr(params.sidechain, base.sidechain), 0, 1),
+    level: clamp(finiteOr(params.level, base.level), 0, 1.5),
+    delay_send: clamp(finiteOr(params.delay_send, base.delay_send), 0, 1),
+    reverb_send: clamp(finiteOr(params.reverb_send, base.reverb_send), 0, 1),
+    muted: Boolean(params.muted),
+  };
+}
+
+function clampSynthNoteStep(step: SynthNoteStep): SynthNoteStep {
+  const base = defaultSynthNoteStep();
+  return {
+    active: Boolean(step.active),
+    note: clamp(Math.round(finiteOr(step.note, base.note)), 24, 96),
+    velocity: clamp(finiteOr(step.velocity, base.velocity), 0, 1),
+    accent: Boolean(step.accent),
   };
 }
 
@@ -524,6 +589,18 @@ function applyOptimistic(bank: PatternBank, cmd: EngineCommand): PatternBank {
       nextPatterns[active] = { ...cur, kit: { ...cur.kit, voices: nextVoices } };
       return { ...bank, patterns: nextPatterns };
     }
+    case "set_drum_voice_drift": {
+      const idx = trackIndex(cmd.track);
+      const drift = clamp(finiteOr(cmd.drift, 0), 0, 1);
+      const nextVoices = cur.kit.voices.map((v, vi) => (vi === idx ? { ...v, drift } : v));
+      nextPatterns[active] = { ...cur, kit: { ...cur.kit, voices: nextVoices } };
+      return { ...bank, patterns: nextPatterns };
+    }
+    case "set_kit_morph": {
+      const kit_morph = clamp(finiteOr(cmd.morph, 0), 0, 1);
+      nextPatterns[active] = { ...cur, kit: { ...cur.kit, kit_morph } };
+      return { ...bank, patterns: nextPatterns };
+    }
     case "set_kit_params":
       nextPatterns[active] = { ...cur, kit: { ...cmd.params } };
       return { ...bank, patterns: nextPatterns };
@@ -532,6 +609,50 @@ function applyOptimistic(bank: PatternBank, cmd: EngineCommand): PatternBank {
       return { ...bank, patterns: nextPatterns };
     case "set_fx_params":
       nextPatterns[active] = { ...cur, fx: { ...cmd.params } };
+      return { ...bank, patterns: nextPatterns };
+    case "set_fx_seq_enabled":
+      nextPatterns[active] = { ...cur, fx_seq_enabled: Boolean(cmd.enabled) };
+      return { ...bank, patterns: nextPatterns };
+    case "set_fx_seq_step": {
+      if (cmd.step < 0 || cmd.step >= 32) return bank;
+      const baseFx = cur.fx_steps?.length === 32 ? cur.fx_steps : defaultFxSteps();
+      const nextFx = baseFx.map((st, si) => (si === cmd.step ? clampFxSeqStep(cmd.value) : st));
+      nextPatterns[active] = { ...cur, fx_steps: nextFx };
+      return { ...bank, patterns: nextPatterns };
+    }
+    case "clear_fx_seq":
+      nextPatterns[active] = { ...cur, fx_steps: defaultFxSteps() };
+      return { ...bank, patterns: nextPatterns };
+    case "set_chord_synth_params":
+      nextPatterns[active] = { ...cur, chord_synth: clampChordSynthParams(cmd.params) };
+      return { ...bank, patterns: nextPatterns };
+    case "set_chord_step": {
+      if (cmd.step < 0 || cmd.step >= 32) return bank;
+      const baseSteps = cur.chord_steps?.length === 32 ? cur.chord_steps : defaultSynthSteps();
+      const nextSteps = baseSteps.map((st, si) =>
+        si === cmd.step ? clampSynthNoteStep(cmd.value) : st
+      );
+      nextPatterns[active] = { ...cur, chord_steps: nextSteps };
+      return { ...bank, patterns: nextPatterns };
+    }
+    case "set_lead_synth_params":
+      nextPatterns[active] = { ...cur, lead_synth: clampLeadSynthParams(cmd.params) };
+      return { ...bank, patterns: nextPatterns };
+    case "set_lead_step": {
+      if (cmd.step < 0 || cmd.step >= 32) return bank;
+      const baseSteps = cur.lead_steps?.length === 32 ? cur.lead_steps : defaultSynthSteps();
+      const nextSteps = baseSteps.map((st, si) =>
+        si === cmd.step ? clampSynthNoteStep(cmd.value) : st
+      );
+      nextPatterns[active] = { ...cur, lead_steps: nextSteps };
+      return { ...bank, patterns: nextPatterns };
+    }
+    case "clear_modern_synths":
+      nextPatterns[active] = {
+        ...cur,
+        chord_steps: defaultSynthSteps(),
+        lead_steps: defaultSynthSteps(),
+      };
       return { ...bank, patterns: nextPatterns };
     default:
       return bank;
@@ -736,8 +857,9 @@ export function useT8Engine() {
       ])
         .then(([b, sr, t, devices, activeDev]) => {
           if (!active) return;
-          setBank(b);
-          committedBankRef.current = structuredClone(b);
+          const normalized = normalizeBank(b);
+          setBank(normalized);
+          committedBankRef.current = structuredClone(normalized);
           setSampleRate(sr);
           setAudioDevices(devices);
           setActiveAudioDevice(activeDev);
@@ -832,6 +954,33 @@ export function useT8Engine() {
         current_step: cmd.playing ? prev.current_step : 0,
         bass_step: cmd.playing ? prev.bass_step : 0,
       }));
+    } else if (cmd.type === "set_master_dj_params") {
+      const next = clampMasterDjParams(cmd.params);
+      masterDjRef.current = next;
+      setMasterDj(next);
+    } else if (cmd.type === "set_punch_in_fx") {
+      const next = { ...masterDjRef.current, punch_in: cmd.fx };
+      masterDjRef.current = next;
+      setMasterDj(next);
+    } else if (cmd.type === "set_punch_in_xy") {
+      const next = {
+        ...masterDjRef.current,
+        punch_in_x: clamp(finiteOr(cmd.x, 0.5), 0, 1),
+        punch_in_y: clamp(finiteOr(cmd.y, 0.5), 0, 1),
+      };
+      masterDjRef.current = next;
+      setMasterDj(next);
+    } else if (cmd.type === "set_punch_in_hold") {
+      const next = {
+        ...masterDjRef.current,
+        punch_in_hold: Boolean(cmd.hold),
+      };
+      masterDjRef.current = next;
+      setMasterDj(next);
+    } else if (cmd.type === "reset_master_dj") {
+      const next = { ...DEFAULT_MASTER_DJ_PARAMS };
+      masterDjRef.current = next;
+      setMasterDj(next);
     }
 
     if (isTauriRuntime()) {
@@ -880,7 +1029,7 @@ export function useT8Engine() {
   }, []);
 
   const applyBank = useCallback((nextBank: PatternBank, status?: string) => {
-    const next = structuredClone(nextBank);
+    const next = normalizeBank(structuredClone(nextBank));
     bankRef.current = next;
     committedBankRef.current = structuredClone(next);
     setBank(next);
@@ -1003,10 +1152,25 @@ export function useT8Engine() {
 
   const setPunchInFx = useCallback(
     (fx: PunchInFx) => {
-      const next = { ...masterDjRef.current, punch_in: fx };
-      masterDjRef.current = next;
-      setMasterDj(next);
       sendCommand({ type: "set_punch_in_fx", fx });
+    },
+    [sendCommand]
+  );
+
+  const setPunchInXy = useCallback(
+    (x: number, y: number) => {
+      sendCommand({
+        type: "set_punch_in_xy",
+        x: clamp(finiteOr(x, 0.5), 0, 1),
+        y: clamp(finiteOr(y, 0.5), 0, 1),
+      });
+    },
+    [sendCommand]
+  );
+
+  const setPunchInHold = useCallback(
+    (hold: boolean) => {
+      sendCommand({ type: "set_punch_in_hold", hold: Boolean(hold) });
     },
     [sendCommand]
   );
@@ -1591,6 +1755,8 @@ export function useT8Engine() {
     replacePattern,
     updateMasterDj,
     setPunchInFx,
+    setPunchInXy,
+    setPunchInHold,
     triggerReleaseFx,
     resetMasterDj,
     setSceneA,

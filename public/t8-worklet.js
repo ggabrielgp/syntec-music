@@ -1,5 +1,5 @@
 import "./t8-worklet-polyfills.js";
-import { initSync, WasmT8Engine } from "./wasm/syntec_wasm.js?v=7";
+import { initSync, WasmT8Engine } from "./wasm/syntec_wasm.js?v=8";
 
 function sanitizeSample(value) {
   if (!Number.isFinite(value)) return 0;

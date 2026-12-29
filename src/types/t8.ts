@@ -4,7 +4,14 @@ export const DRUM_TRACKS: readonly DrumTrack[] = ["BD", "SD", "TOM", "HC", "CH",
 
 export type SelectedTrack = DrumTrack | "BASS";
 
-export type DrumVoiceModel = "tr909" | "tr808" | "tr606";
+export type DrumVoiceModel =
+  | "tr909"
+  | "tr808"
+  | "tr606"
+  | "fm_punch"
+  | "hard_rumble"
+  | "melodic808"
+  | "zap_sub";
 
 export type TomMode = "tom1" | "tom2";
 
@@ -28,12 +35,14 @@ export interface DrumVoiceParams {
   hc_mode: HcMode;
   overdrive_send: number;
   overdrive_on: boolean;
+  drift?: number;
 }
 
 export interface KitParams {
   voices: DrumVoiceParams[];
   rhythm_accent: number;
   oh_tempo_sync: boolean;
+  kit_morph?: number;
 }
 
 export type BassWaveform = "saw" | "square";
@@ -145,6 +154,12 @@ export interface DrumStep {
   probability: number;
   sub_step: SubStepMode;
   sub_step_probability: number;
+  lock_tune?: number | null;
+  lock_decay?: number | null;
+  lock_attack?: number | null;
+  lock_drive?: number | null;
+  lock_model?: DrumVoiceModel | null;
+  lock_note?: number | null;
 }
 
 export interface BassStep {
@@ -157,6 +172,100 @@ export interface BassStep {
   tie: boolean;
 }
 
+export interface FxSeqStep {
+  punch_in: PunchInFx;
+  x: number;
+  y: number;
+}
+
+export type ChordType = "minor" | "major" | "minor7" | "sus4" | "dub_techno" | "house9th";
+
+export interface ChordSynthParams {
+  chord_type: ChordType;
+  shape: number;
+  cutoff: number;
+  resonance: number;
+  decay: number;
+  sidechain: number;
+  level: number;
+  delay_send: number;
+  reverb_send: number;
+  muted: boolean;
+}
+
+export type LeadEngine = "fm_pluck" | "supersaw" | "drone_pad";
+
+export interface LeadSynthParams {
+  engine: LeadEngine;
+  timbre: number;
+  cutoff: number;
+  decay: number;
+  drive: number;
+  sidechain: number;
+  level: number;
+  delay_send: number;
+  reverb_send: number;
+  muted: boolean;
+}
+
+export interface SynthNoteStep {
+  active: boolean;
+  note: number;
+  velocity: number;
+  accent: boolean;
+}
+
+export function defaultFxSeqStep(): FxSeqStep {
+  return { punch_in: "off", x: 0.5, y: 0.5 };
+}
+
+export function defaultFxSteps(): FxSeqStep[] {
+  return Array.from({ length: 32 }, () => defaultFxSeqStep());
+}
+
+export function defaultChordSynthParams(): ChordSynthParams {
+  return {
+    chord_type: "dub_techno",
+    shape: 0.45,
+    cutoff: 0.55,
+    resonance: 0.25,
+    decay: 0.42,
+    sidechain: 0.55,
+    level: 0.72,
+    delay_send: 0.35,
+    reverb_send: 0.30,
+    muted: true,
+  };
+}
+
+export function defaultLeadSynthParams(): LeadSynthParams {
+  return {
+    engine: "fm_pluck",
+    timbre: 0.5,
+    cutoff: 0.65,
+    decay: 0.45,
+    drive: 0.25,
+    sidechain: 0.45,
+    level: 0.70,
+    delay_send: 0.28,
+    reverb_send: 0.32,
+    muted: true,
+  };
+}
+
+export function defaultSynthNoteStep(): SynthNoteStep {
+  return {
+    active: false,
+    note: 60,
+    velocity: 0.85,
+    accent: false,
+  };
+}
+
+export function defaultSynthSteps(): SynthNoteStep[] {
+  return Array.from({ length: 32 }, () => defaultSynthNoteStep());
+}
+
 export interface Pattern {
   name: string;
   bpm: number;
@@ -166,6 +275,12 @@ export interface Pattern {
   fill_pattern: number | null;
   motion_enabled: boolean;
   motion_steps: StepMotion[];
+  fx_seq_enabled?: boolean;
+  fx_steps?: FxSeqStep[];
+  chord_synth?: ChordSynthParams;
+  lead_synth?: LeadSynthParams;
+  chord_steps?: SynthNoteStep[];
+  lead_steps?: SynthNoteStep[];
   rhythm_accent_steps?: boolean[];
   drum_steps: DrumStep[][];
   bass_steps: BassStep[];
@@ -191,7 +306,13 @@ export type PunchInFx =
   | "beat_repeat_sixteenth"
   | "tape_stop"
   | "filter_roll"
-  | "noise_riser";
+  | "noise_riser"
+  | "crush"
+  | "comb"
+  | "gater"
+  | "wash_out"
+  | "dub_freeze"
+  | "reverse";
 
 export type ReleaseFx = "off" | "echo_out" | "backspin";
 
@@ -206,6 +327,9 @@ export interface MasterDjParams {
   filter_resonance: number;
   punch_in: PunchInFx;
   release_fx: ReleaseFx;
+  punch_in_x: number;
+  punch_in_y: number;
+  punch_in_hold: boolean;
 }
 
 export const DEFAULT_MASTER_DJ_PARAMS: MasterDjParams = {
@@ -219,6 +343,9 @@ export const DEFAULT_MASTER_DJ_PARAMS: MasterDjParams = {
   filter_resonance: 0.25,
   punch_in: "off",
   release_fx: "off",
+  punch_in_x: 0.5,
+  punch_in_y: 0.5,
+  punch_in_hold: false,
 };
 
 export interface PerformanceScene {
@@ -543,6 +670,8 @@ export type EngineCommand =
   | { type: "set_rhythm_accent_step"; step: number; accent: boolean }
   | { type: "set_bass_step"; step: number; value: BassStep }
   | { type: "set_drum_voice"; track: DrumTrack; params: DrumVoiceParams }
+  | { type: "set_drum_voice_drift"; track: DrumTrack; drift: number }
+  | { type: "set_kit_morph"; morph: number }
   | { type: "set_kit_params"; params: KitParams }
   | { type: "set_bass_params"; params: BassParams }
   | { type: "set_fx_params"; params: FxParams }
@@ -554,6 +683,18 @@ export type EngineCommand =
   | { type: "clear_mix_in" }
   | { type: "set_master_dj_params"; params: MasterDjParams }
   | { type: "set_punch_in_fx"; fx: PunchInFx }
+  | { type: "set_punch_in_xy"; x: number; y: number }
+  | { type: "set_punch_in_hold"; hold: boolean }
+  | { type: "set_fx_seq_enabled"; enabled: boolean }
+  | { type: "set_fx_seq_step"; step: number; value: FxSeqStep }
+  | { type: "clear_fx_seq" }
+  | { type: "set_chord_synth_params"; params: ChordSynthParams }
+  | { type: "set_chord_step"; step: number; value: SynthNoteStep }
+  | { type: "trigger_chord_preview"; note: number; velocity: number }
+  | { type: "set_lead_synth_params"; params: LeadSynthParams }
+  | { type: "set_lead_step"; step: number; value: SynthNoteStep }
+  | { type: "trigger_lead_preview"; note: number; velocity: number }
+  | { type: "clear_modern_synths" }
   | { type: "trigger_release_fx"; fx: ReleaseFx }
   | { type: "reset_master_dj" }
   | { type: "set_scene_a"; scene: PerformanceScene }
@@ -628,6 +769,12 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
       probability: 100,
       sub_step: "off" as SubStepMode,
       sub_step_probability: 100,
+      lock_tune: null,
+      lock_decay: null,
+      lock_attack: null,
+      lock_drive: null,
+      lock_model: null,
+      lock_note: null,
     }));
 
   const defaultModels: DrumVoiceModel[] = ["tr909", "tr606", "tr808", "tr808", "tr606", "tr606"];
@@ -640,6 +787,12 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
     fill_pattern: 2,
     motion_enabled: true,
     motion_steps: Array.from({ length: 32 }, () => ({})),
+    fx_seq_enabled: false,
+    fx_steps: defaultFxSteps(),
+    chord_synth: defaultChordSynthParams(),
+    lead_synth: defaultLeadSynthParams(),
+    chord_steps: defaultSynthSteps(),
+    lead_steps: defaultSynthSteps(),
     rhythm_accent_steps: Array.from({ length: 32 }, () => false),
     drum_steps: Array.from({ length: 6 }, makeDrumSteps),
     bass_steps: Array.from({ length: 32 }, () => ({
@@ -670,9 +823,11 @@ export function createEmptyPattern(name = "Init Pattern"): Pattern {
         hc_mode: "hand_clap",
         overdrive_send: 0.0,
         overdrive_on: false,
+        drift: 0.0,
       })),
       rhythm_accent: 180,
       oh_tempo_sync: false,
+      kit_morph: 0.0,
     },
     bass: {
       waveform: "saw",
@@ -728,6 +883,7 @@ export function normalizePattern(pattern: Pattern): Pattern {
     ...fallback,
     ...(pattern.kit?.voices?.[i] ?? {}),
     overdrive_on: pattern.kit?.voices?.[i]?.overdrive_on ?? fallback.overdrive_on,
+    drift: pattern.kit?.voices?.[i]?.drift ?? fallback.drift ?? 0,
   }));
   return {
     ...empty,
@@ -736,6 +892,36 @@ export function normalizePattern(pattern: Pattern): Pattern {
     fill_pattern: pattern.fill_pattern ?? empty.fill_pattern,
     motion_enabled: pattern.motion_enabled ?? true,
     motion_steps: pattern.motion_steps?.length ? pattern.motion_steps : empty.motion_steps,
+    fx_seq_enabled: pattern.fx_seq_enabled ?? false,
+    fx_steps:
+      pattern.fx_steps?.length === 32
+        ? pattern.fx_steps.map((step) => ({
+            ...defaultFxSeqStep(),
+            ...step,
+          }))
+        : defaultFxSteps(),
+    chord_synth: {
+      ...defaultChordSynthParams(),
+      ...(pattern.chord_synth ?? {}),
+    },
+    lead_synth: {
+      ...defaultLeadSynthParams(),
+      ...(pattern.lead_synth ?? {}),
+    },
+    chord_steps:
+      pattern.chord_steps?.length === 32
+        ? pattern.chord_steps.map((step) => ({
+            ...defaultSynthNoteStep(),
+            ...step,
+          }))
+        : defaultSynthSteps(),
+    lead_steps:
+      pattern.lead_steps?.length === 32
+        ? pattern.lead_steps.map((step) => ({
+            ...defaultSynthNoteStep(),
+            ...step,
+          }))
+        : defaultSynthSteps(),
     rhythm_accent_steps: Array.from({ length: 32 }, (_, i) => Boolean(pattern.rhythm_accent_steps?.[i])),
     drum_steps:
       pattern.drum_steps?.length === 6
@@ -744,6 +930,12 @@ export function normalizePattern(pattern: Pattern): Pattern {
               ...empty.drum_steps[0][0],
               ...step,
               sub_step_probability: step.sub_step_probability ?? 100,
+              lock_tune: step.lock_tune ?? null,
+              lock_decay: step.lock_decay ?? null,
+              lock_attack: step.lock_attack ?? null,
+              lock_drive: step.lock_drive ?? null,
+              lock_model: step.lock_model ?? null,
+              lock_note: step.lock_note ?? null,
             }))
           )
         : empty.drum_steps,
@@ -756,6 +948,7 @@ export function normalizePattern(pattern: Pattern): Pattern {
       voices,
       rhythm_accent: pattern.kit?.rhythm_accent ?? 180,
       oh_tempo_sync: pattern.kit?.oh_tempo_sync ?? false,
+      kit_morph: pattern.kit?.kit_morph ?? 0,
     },
     bass: {
       ...empty.bass,
@@ -803,6 +996,12 @@ export function clonePatternScope(src: Pattern, dest: Pattern, scope: PatternSco
       last_step: src.last_step,
       motion_steps: structuredClone(src.motion_steps),
       motion_enabled: src.motion_enabled,
+      fx_seq_enabled: src.fx_seq_enabled ?? false,
+      fx_steps: structuredClone(src.fx_steps ?? defaultFxSteps()),
+      chord_synth: structuredClone(src.chord_synth ?? defaultChordSynthParams()),
+      lead_synth: structuredClone(src.lead_synth ?? defaultLeadSynthParams()),
+      chord_steps: structuredClone(src.chord_steps ?? defaultSynthSteps()),
+      lead_steps: structuredClone(src.lead_steps ?? defaultSynthSteps()),
       rhythm_scale: src.rhythm_scale,
       kit: structuredClone(src.kit),
     };
@@ -827,6 +1026,12 @@ export function shiftPatternScope(pattern: Pattern, scope: PatternScope, steps: 
     const srcAccent = Array.from({ length: n }, (_, i) => Boolean(pattern.rhythm_accent_steps?.[i]));
     next.rhythm_accent_steps = srcAccent.map((_, i) => srcAccent[(i - shift + n) % n]);
     next.motion_steps = next.motion_steps.map((_, i) => pattern.motion_steps[(i - shift + n) % n]);
+    const srcFx = pattern.fx_steps?.length === n ? pattern.fx_steps : defaultFxSteps();
+    next.fx_steps = srcFx.map((_, i) => ({ ...srcFx[(i - shift + n) % n] }));
+    const srcChord = pattern.chord_steps?.length === n ? pattern.chord_steps : defaultSynthSteps();
+    next.chord_steps = srcChord.map((_, i) => ({ ...srcChord[(i - shift + n) % n] }));
+    const srcLead = pattern.lead_steps?.length === n ? pattern.lead_steps : defaultSynthSteps();
+    next.lead_steps = srcLead.map((_, i) => ({ ...srcLead[(i - shift + n) % n] }));
   }
   if (scope === "all" || scope === "bass") {
     next.bass_steps = next.bass_steps.map((_, i) => pattern.bass_steps[(i - shift + n) % n]);
@@ -868,13 +1073,22 @@ export function maybeAutocopySecondPage(pattern: Pattern, prevLast: number, next
     }
   } else {
     const accent = Array.from({ length: 32 }, (_, i) => Boolean(next.rhythm_accent_steps?.[i]));
+    const fxSteps = next.fx_steps?.length === 32 ? next.fx_steps : defaultFxSteps();
+    const chordSteps = next.chord_steps?.length === 32 ? next.chord_steps : defaultSynthSteps();
+    const leadSteps = next.lead_steps?.length === 32 ? next.lead_steps : defaultSynthSteps();
     const empty =
       next.drum_steps.every((row) => row.slice(16).every((s) => !s.active)) &&
-      accent.slice(16).every((a) => !a);
+      accent.slice(16).every((a) => !a) &&
+      fxSteps.slice(16).every((f) => f.punch_in === "off") &&
+      chordSteps.slice(16).every((c) => !c.active) &&
+      leadSteps.slice(16).every((l) => !l.active);
     if (empty) {
       next.drum_steps = next.drum_steps.map((row) => row.map((st, i) => (i >= 16 ? { ...row[i - 16] } : st)));
       next.rhythm_accent_steps = accent.map((a, i) => (i >= 16 ? accent[i - 16] : a));
       next.motion_steps = next.motion_steps.map((m, i) => (i >= 16 ? { ...next.motion_steps[i - 16] } : m));
+      next.fx_steps = fxSteps.map((f, i) => (i >= 16 ? { ...fxSteps[i - 16] } : f));
+      next.chord_steps = chordSteps.map((c, i) => (i >= 16 ? { ...chordSteps[i - 16] } : c));
+      next.lead_steps = leadSteps.map((l, i) => (i >= 16 ? { ...leadSteps[i - 16] } : l));
     }
   }
   return next;
