@@ -1547,6 +1547,7 @@ export interface BrejchaStudioActionDeps {
     label: string;
   }) => Promise<SongAudioClip>;
   updateAudioClip: (id: number, patch: Partial<SongAudioClip>) => void;
+  deleteAudioClip?: (id: number) => void;
   stretchAudioClip: (id: number, lengthBars: number) => void;
   addAutomationEvent: (event: Omit<SongAutomationEvent, "id">) => SongAutomationEvent;
   deleteAutomationEvent: (id: number) => void;
@@ -1623,6 +1624,11 @@ export function executeBrejchaStudioAction(
   }
 
   if (action === "record_brejcha_sub_layer") {
+    for (const existing of deps.arrangement.audio_clips) {
+      if (existing.track_index === 0) {
+        deps.deleteAudioClip?.(existing.id);
+      }
+    }
     deps.updateTrackParams(0, {
       name: "Layer 1 · Sub-Bass Pulse Fm",
       filter: -0.60,
@@ -1650,6 +1656,11 @@ export function executeBrejchaStudioAction(
   }
 
   if (action === "record_brejcha_303_layer") {
+    for (const existing of deps.arrangement.audio_clips) {
+      if (existing.track_index === 1) {
+        deps.deleteAudioClip?.(existing.id);
+      }
+    }
     deps.updateTrackParams(1, {
       name: "Layer 2 · Rolling 303 Acid",
       filter: 0.10,

@@ -76,6 +76,28 @@ function clonePattern(pattern: Pattern): Pattern {
   return structuredClone(pattern);
 }
 
+const TUTORIAL_DIFFICULTY_STORAGE_KEY = "syntec_t8_tutorial_difficulty";
+
+function loadStoredDifficulty(): TutorialDifficulty {
+  try {
+    const raw = window.localStorage.getItem(TUTORIAL_DIFFICULTY_STORAGE_KEY);
+    if (raw === "facil" || raw === "medio" || raw === "alto" || raw === "experto") {
+      return raw;
+    }
+  } catch {
+    // Ignore storage errors (private browsing / restricted environments)
+  }
+  return "medio";
+}
+
+function saveStoredDifficulty(value: TutorialDifficulty): void {
+  try {
+    window.localStorage.setItem(TUTORIAL_DIFFICULTY_STORAGE_KEY, value);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function useTutorial({
   pattern,
   patternIndex,
@@ -101,7 +123,15 @@ export function useTutorial({
 }: UseTutorialArgs) {
   const [phase, setPhase] = useState<TutorialPhase>("idle");
   const [lessonId, setLessonId] = useState<TutorialLessonId | null>(null);
-  const [difficulty, setDifficulty] = useState<TutorialDifficulty>("medio");
+  const [difficulty, setDifficultyState] = useState<TutorialDifficulty>(loadStoredDifficulty);
+  const difficultyRef = useRef<TutorialDifficulty>(difficulty);
+  difficultyRef.current = difficulty;
+
+  const setDifficulty = useCallback((next: TutorialDifficulty) => {
+    difficultyRef.current = next;
+    saveStoredDifficulty(next);
+    setDifficultyState(next);
+  }, []);
   const [stepIndex, setStepIndex] = useState(0);
   const [holdRemainingMs, setHoldRemainingMs] = useState<number | null>(null);
   const [holdTotalMs, setHoldTotalMs] = useState<number>(0);
@@ -237,7 +267,7 @@ export function useTutorial({
 
   const startLesson = useCallback(
     (id: TutorialLessonId, nextDifficulty?: TutorialDifficulty) => {
-      const effectiveDifficulty = nextDifficulty ?? difficulty;
+      const effectiveDifficulty = nextDifficulty ?? difficultyRef.current;
       if (nextDifficulty !== undefined) {
         setDifficulty(nextDifficulty);
       }
@@ -268,7 +298,6 @@ export function useTutorial({
     },
     [
       captureBaselines,
-      difficulty,
       enterStepEffects,
       onPrepareDeck,
       onSelectTrack,
@@ -276,14 +305,15 @@ export function useTutorial({
       patternIndex,
       replacePattern,
       sendCommand,
+      setDifficulty,
     ]
   );
 
   const upgradeDifficulty = useCallback(() => {
-    const next = NEXT_DIFFICULTY[difficulty];
+    const next = NEXT_DIFFICULTY[difficultyRef.current];
     if (!next || !lessonId) return;
     startLesson(lessonId, next);
-  }, [difficulty, lessonId, startLesson]);
+  }, [lessonId, startLesson]);
 
   const applyStepMutations = useCallback(
     (current: TutorialStep) => {

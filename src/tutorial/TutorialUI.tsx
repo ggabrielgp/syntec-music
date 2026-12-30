@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import {
   getDifficultyMeta,
+  getLesson,
   getSongsForStyle,
   NEXT_DIFFICULTY,
   TUTORIAL_CLASSIC_SONG_RECIPES,
@@ -32,11 +33,20 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({
     const activeDifficulty = tutorial.lesson?.difficulty ?? tutorial.difficulty;
     const nextDiff = NEXT_DIFFICULTY[activeDifficulty];
     const nextMeta = nextDiff ? getDifficultyMeta(nextDiff) : null;
+    const nextStepCount =
+      nextDiff && tutorial.lesson
+        ? getLesson(tutorial.lesson.id, nextDiff).steps.length
+        : nextMeta?.stepCount ?? 0;
+    const canUpgrade = Boolean(
+      nextMeta &&
+        onUpgradeDifficulty &&
+        (!tutorial.lesson || nextStepCount > tutorial.lesson.steps.length)
+    );
 
     return (
       <div className="t8-tutorial-hud is-complete" role="status">
         <strong>¡Tu track está sonando!</strong>
-        {nextMeta && onUpgradeDifficulty && (
+        {canUpgrade && nextMeta && onUpgradeDifficulty && (
           <button
             type="button"
             className={`t8-tutorial-hud-btn is-upgrade is-diff-${nextMeta.id}`}
@@ -45,7 +55,7 @@ export const TutorialHud: React.FC<TutorialHudProps> = ({
           >
             {compact
               ? `Subir a ${nextMeta.label}`
-              : `Subir a ${nextMeta.label} (${nextMeta.stepCount} pasos)`}
+              : `Subir a ${nextMeta.label} (${nextStepCount} pasos)`}
           </button>
         )}
         <button type="button" className="t8-tutorial-hud-btn" onClick={tutorial.continuePlaying}>
@@ -212,6 +222,8 @@ export const TutorialSelector: React.FC<TutorialSelectorProps> = ({
           <div className="t8-tutorial-diff-bar" role="group" aria-label="Nivel de dificultad">
             {TUTORIAL_DIFFICULTIES.map((meta) => {
               const selected = meta.id === difficulty;
+              const displaySteps =
+                category === "sessions" ? meta.stepCount + 2 : meta.stepCount;
               return (
                 <button
                   key={meta.id}
@@ -223,9 +235,13 @@ export const TutorialSelector: React.FC<TutorialSelectorProps> = ({
                 >
                   <span className="t8-tutorial-diff-btn-top">
                     <span className="t8-tutorial-diff-label">{meta.label}</span>
-                    <span className="t8-tutorial-diff-steps">{meta.stepCount} pasos</span>
+                    <span className="t8-tutorial-diff-steps">{displaySteps} pasos</span>
                   </span>
-                  <span className="t8-tutorial-diff-scope">{meta.scopeBadge}</span>
+                  <span className="t8-tutorial-diff-scope">
+                    {category === "sessions" && meta.id === "experto"
+                      ? "Full Track + STUDIO"
+                      : meta.scopeBadge}
+                  </span>
                 </button>
               );
             })}
