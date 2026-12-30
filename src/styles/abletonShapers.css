@@ -1,0 +1,975 @@
+/* ============================================================================
+   ABLETON LIVE 12 DEVICE RACK — SOUND SHAPERS
+   Strict 2-Zone Architecture:
+     Zone 1: PISTA SELECCIONADA (Per-Sound Device Inspector)
+     Zone 2: GLOBAL · KIT & MASTER FX (Global Bus & Master FX)
+   ============================================================================ */
+
+.abl-shapers-root {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+/* ============================================================
+   ZONE CONTAINERS & SECTION HEADERS
+   ============================================================ */
+.abl-zone {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #181a20 0%, #13151a 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.abl-zone--voice.is-amber {
+  border-color: rgba(245, 166, 35, 0.28);
+}
+
+.abl-zone--voice.is-violet {
+  border-color: rgba(185, 128, 255, 0.3);
+}
+
+.abl-zone--global {
+  background: linear-gradient(180deg, #141922 0%, #10141c 100%);
+  border: 1px solid rgba(41, 212, 255, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(41, 212, 255, 0.08),
+    0 2px 10px rgba(0, 0, 0, 0.26);
+}
+
+.abl-zone-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.abl-zone-header--global {
+  border-bottom-color: rgba(41, 212, 255, 0.16);
+}
+
+.abl-zone-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.abl-zone-badge.is-amber {
+  background: rgba(245, 166, 35, 0.18);
+  border: 1px solid rgba(245, 166, 35, 0.55);
+  color: #ffd382;
+}
+
+.abl-zone-badge.is-violet {
+  background: rgba(185, 128, 255, 0.2);
+  border: 1px solid rgba(185, 128, 255, 0.58);
+  color: #e4ccff;
+}
+
+.abl-zone-badge.is-global {
+  background: rgba(41, 212, 255, 0.16);
+  border: 1px solid rgba(41, 212, 255, 0.55);
+  color: #8eeaff;
+}
+
+.abl-zone-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #eef2f8;
+}
+
+.abl-zone-subtitle {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 600;
+  color: #8e99aa;
+}
+
+/* ============================================================
+   GLOBAL 3-DEVICE GRID (Zone 2)
+   ============================================================ */
+.abl-global-rack {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: 8px;
+}
+
+/* ============================================================
+   DEVICE CARD
+   ============================================================ */
+.abl-device {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: linear-gradient(180deg, #242830 0%, #1d2026 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 6px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 2px 8px rgba(0, 0, 0, 0.32);
+  overflow: visible;
+}
+
+.abl-device--global {
+  background: linear-gradient(180deg, #1f2530 0%, #181d26 100%);
+  border-color: rgba(142, 234, 255, 0.12);
+}
+
+/* Ableton Live 12 Device Title Bar */
+.abl-device-header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  background: #2a2e36;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.45);
+  border-radius: 5px 5px 0 0;
+}
+
+.abl-device-header--global {
+  background: #222936;
+}
+
+.abl-led {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #3b404b;
+  border: 1px solid rgba(0, 0, 0, 0.65);
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.abl-led.is-on.is-amber {
+  background: #f5a623;
+  box-shadow: 0 0 6px rgba(245, 166, 35, 0.7);
+}
+
+.abl-led.is-on.is-violet {
+  background: #b980ff;
+  box-shadow: 0 0 6px rgba(185, 128, 255, 0.7);
+}
+
+.abl-led.is-on.is-emerald {
+  background: #2ee68c;
+  box-shadow: 0 0 6px rgba(46, 230, 140, 0.68);
+}
+
+.abl-led.is-on.is-cyan {
+  background: #29d4ff;
+  box-shadow: 0 0 6px rgba(41, 212, 255, 0.7);
+}
+
+.abl-device-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #e6ebf2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.abl-device-tag {
+  margin-left: auto;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: #171a20;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: #8f99a8;
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.abl-device-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px;
+  flex: 1;
+}
+
+/* ============================================================
+   ZONE 1 — PER-SOUND INSPECTOR LAYOUT
+   ============================================================ */
+.abl-inspector-body {
+  gap: 10px;
+}
+
+.abl-inspector-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.abl-inspector-control-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.abl-inspector-main {
+  display: grid;
+  grid-template-columns: minmax(210px, 1.15fr) minmax(260px, 1.55fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.abl-inspector-dials {
+  justify-content: space-evenly;
+}
+
+.abl-voice-od {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.abl-voice-od-bar {
+  display: grid;
+  grid-template-columns: auto minmax(110px, 1fr) 28px;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 170px;
+}
+
+/* ============================================================
+   RECESSED MATTE VECTOR VISUALIZER SCREENS
+   ============================================================ */
+.abl-screen {
+  position: relative;
+  height: 50px;
+  border-radius: 4px;
+  background: #101217;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.abl-screen--inspector {
+  height: 64px;
+}
+
+.abl-screen-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.abl-grid-line {
+  stroke: rgba(255, 255, 255, 0.06);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.abl-grid-line.is-center {
+  stroke: rgba(255, 255, 255, 0.11);
+}
+
+.abl-grid-ref {
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+}
+
+.abl-curve-stroke {
+  fill: none;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.abl-curve-stroke.is-amber {
+  stroke: #f5a623;
+}
+
+.abl-curve-stroke.is-violet {
+  stroke: #b980ff;
+}
+
+.abl-curve-stroke.is-emerald {
+  stroke: #2ee68c;
+}
+
+.abl-curve-sub {
+  fill: none;
+  stroke-width: 1.1;
+  opacity: 0.55;
+  vector-effect: non-scaling-stroke;
+}
+
+.abl-curve-sub.is-cyan {
+  stroke: #29d4ff;
+}
+
+.abl-curve-fill.is-amber {
+  fill: rgba(245, 166, 35, 0.15);
+}
+
+.abl-curve-fill.is-violet {
+  fill: rgba(185, 128, 255, 0.16);
+}
+
+.abl-curve-fill.is-emerald {
+  fill: rgba(46, 230, 140, 0.14);
+}
+
+.abl-echo-bar {
+  fill: #29d4ff;
+}
+
+.abl-screen-tag {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: rgba(14, 16, 20, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: rgba(232, 238, 248, 0.86);
+  pointer-events: none;
+}
+
+/* ============================================================
+   ABLETON LIVE 12 ROTARY VECTOR DIAL
+   ============================================================ */
+.abl-dial-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-around;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.abl-dial {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 54px;
+  padding: 4px 4px 3px;
+  border-radius: 5px;
+  user-select: none;
+  transition: background 0.12s ease;
+}
+
+.abl-dial:hover:not(.is-disabled) {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.abl-dial.is-dragging {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.abl-dial.is-disabled {
+  opacity: 0.45;
+}
+
+.abl-dial-label {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #aeb7c4;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.abl-dial-control {
+  width: 44px;
+  height: 44px;
+  cursor: ns-resize;
+  touch-action: none;
+  outline: none;
+  border-radius: 50%;
+}
+
+.abl-dial.is-sm .abl-dial-control {
+  width: 38px;
+  height: 38px;
+}
+
+.abl-dial.is-disabled .abl-dial-control {
+  cursor: not-allowed;
+}
+
+.abl-dial-control:focus-visible {
+  box-shadow: 0 0 0 2px rgba(41, 212, 255, 0.75);
+}
+
+.abl-dial-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.abl-dial-body {
+  fill: #16191f;
+  stroke: rgba(255, 255, 255, 0.1);
+  stroke-width: 1;
+}
+
+.abl-dial-track {
+  fill: none;
+  stroke: #343944;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.abl-dial-arc {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.abl-dial-zero-tick {
+  stroke: rgba(255, 255, 255, 0.32);
+  stroke-width: 1.2;
+}
+
+.abl-dial-needle {
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.abl-dial-value {
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  color: #e6ecf5;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.abl-dial-hint {
+  font-size: 8px;
+  color: #8490a3;
+  text-align: center;
+  line-height: 1.15;
+  max-width: 96px;
+}
+
+/* ============================================================
+   7-PAD SELECTOR BAR, SEGMENTED SWITCHES & PILLS
+   ============================================================ */
+.abl-pad-strip {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 4px;
+}
+
+.abl-pad-strip--7 {
+  grid-template-columns: repeat(6, 1fr) 1.35fr;
+}
+
+.abl-pad-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #15181e;
+  color: #9ba5b5;
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.abl-pad-btn:hover {
+  background: #232731;
+  color: #e4eaf3;
+}
+
+.abl-pad-btn.is-selected {
+  background: #f5a623;
+  border-color: #ffbe4d;
+  color: #14161a;
+}
+
+.abl-pad-btn.is-bass.is-selected {
+  background: #b980ff;
+  border-color: #d6b0ff;
+  color: #14161a;
+}
+
+.abl-pad-tut-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #38e8ff;
+  box-shadow: 0 0 6px rgba(56, 232, 255, 0.9);
+  flex-shrink: 0;
+}
+
+.abl-pad-btn.is-selected .abl-pad-tut-dot {
+  background: #0d161b;
+  box-shadow: 0 0 0 1.5px #38e8ff;
+}
+
+.abl-seg-group {
+  display: inline-flex;
+  align-items: stretch;
+  background: #13161b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 4px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.abl-seg-compact {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  flex: 1;
+}
+
+.abl-seg-btn {
+  position: relative;
+  flex: 1;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #98a2b3;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.abl-seg-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #e5ebf5;
+}
+
+.abl-seg-btn.is-on.is-amber {
+  background: #f5a623;
+  color: #14161a;
+}
+
+.abl-seg-btn.is-on.is-violet {
+  background: #b980ff;
+  color: #14161a;
+}
+
+.abl-seg-btn.is-on.is-emerald {
+  background: #2ee68c;
+  color: #101613;
+}
+
+.abl-seg-btn.is-on.is-cyan {
+  background: #29d4ff;
+  color: #0e151a;
+}
+
+.abl-toggle-pill {
+  position: relative;
+  padding: 4px 9px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #15181e;
+  color: #9ea8b8;
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.abl-toggle-pill:hover {
+  background: #20242d;
+  color: #eef3fa;
+}
+
+.abl-toggle-pill.is-on.is-amber {
+  background: #f5a623;
+  border-color: #ffbe4d;
+  color: #14161a;
+}
+
+.abl-toggle-pill.is-on.is-cyan {
+  background: #29d4ff;
+  border-color: #6ce3ff;
+  color: #0e151a;
+}
+
+.abl-micro-label {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #7c8799;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+/* ============================================================
+   OVERDRIVE BUTTONS, FILL BARS & GLOBAL BUS QUICK-TOGGLE MATRIX
+   ============================================================ */
+.abl-od-power {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #15181e;
+  color: #9ba5b5;
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 9.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.abl-od-power:hover {
+  background: #20242d;
+  color: #eef3fa;
+}
+
+.abl-od-power.is-on {
+  background: rgba(245, 166, 35, 0.18);
+  border-color: rgba(245, 166, 35, 0.65);
+  color: #ffd382;
+}
+
+.abl-od-power.is-violet.is-on {
+  background: rgba(185, 128, 255, 0.2);
+  border-color: rgba(185, 128, 255, 0.65);
+  color: #e4ccff;
+}
+
+.abl-od-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #3d4350;
+  flex-shrink: 0;
+}
+
+.abl-od-power.is-on .abl-od-dot,
+.abl-od-chip-btn.is-on .abl-od-dot {
+  background: #f5a623;
+  box-shadow: 0 0 5px rgba(245, 166, 35, 0.8);
+}
+
+.abl-od-power.is-violet.is-on .abl-od-dot,
+.abl-od-chip-btn.is-bass.is-on .abl-od-dot {
+  background: #b980ff;
+  box-shadow: 0 0 5px rgba(185, 128, 255, 0.8);
+}
+
+.abl-global-od-bus {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.abl-global-od-bus-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.abl-od-chip-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.abl-od-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 5px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #14171d;
+  color: #8f99a8;
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 8.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.abl-od-chip-btn:hover {
+  background: #1f242e;
+  color: #e6ecf5;
+}
+
+.abl-od-chip-btn.is-on {
+  background: rgba(245, 166, 35, 0.16);
+  border-color: rgba(245, 166, 35, 0.55);
+  color: #ffd382;
+}
+
+.abl-od-chip-btn.is-bass.is-on {
+  background: rgba(185, 128, 255, 0.18);
+  border-color: rgba(185, 128, 255, 0.58);
+  color: #e4ccff;
+}
+
+/* Precision Fill-Bar Slider (Od.Lv & S.dG) */
+.abl-bar-wrap,
+.abl-bipolar-wrap {
+  position: relative;
+  height: 14px;
+  border-radius: 3px;
+  background: #12151b;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.abl-bar-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  pointer-events: none;
+  border-radius: 2px;
+}
+
+.abl-bar-fill.is-amber {
+  background: linear-gradient(90deg, rgba(245, 166, 35, 0.55), #f5a623);
+}
+
+.abl-bar-fill.is-violet {
+  background: linear-gradient(90deg, rgba(185, 128, 255, 0.55), #b980ff);
+}
+
+.abl-bar-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+}
+
+.abl-strip-val {
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 9px;
+  font-weight: 700;
+  color: #aeb8c7;
+  text-align: right;
+}
+
+/* ============================================================
+   GLOBAL SIDECHAIN TRIGGER & BIPOLAR S.dG MATRIX
+   ============================================================ */
+.abl-sc-trigger-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.abl-sdg-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.abl-sdg-row {
+  display: grid;
+  grid-template-columns: 42px 1fr 26px;
+  align-items: center;
+  gap: 6px;
+}
+
+.abl-sdg-name {
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 8.5px;
+  font-weight: 700;
+  color: #9ba5b5;
+  white-space: nowrap;
+}
+
+.abl-bipolar-zero {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.25);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.abl-bipolar-fill {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  pointer-events: none;
+  border-radius: 1px;
+}
+
+.abl-bipolar-fill.is-pos {
+  background: #2ee68c;
+}
+
+.abl-bipolar-fill.is-neg {
+  background: #29d4ff;
+}
+
+/* ============================================================
+   GLOBAL ECHO · DELAY CONTROLS
+   ============================================================ */
+.abl-delay-sync-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.abl-select-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+
+.abl-select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: #14171d;
+  color: #e6ecf5;
+  font-family: ui-monospace, "Cascadia Mono", "Consolas", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.abl-select:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Shortcuts Footer Styling */
+.abl-shortcuts {
+  border-radius: 6px;
+  background: #1a1d23;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* ============================================================
+   TUTORIAL HIGHLIGHT COMPATIBILITY
+   ============================================================ */
+.abl-dial[data-tutorial-active="true"],
+.abl-seg-btn[data-tutorial-active="true"],
+.abl-toggle-pill[data-tutorial-active="true"],
+.abl-od-power[data-tutorial-active="true"] {
+  position: relative;
+  z-index: 6;
+  box-shadow: 0 0 0 2px #38e8ff, 0 0 14px rgba(56, 232, 255, 0.55);
+}
+
+/* ============================================================
+   RESPONSIVE BREAKPOINTS & COMPACT LANDSCAPE
+   ============================================================ */
+@media (max-width: 1120px) {
+  .abl-global-rack {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 820px) {
+  .abl-inspector-main {
+    grid-template-columns: 1fr;
+  }
+
+  .abl-global-rack {
+    grid-template-columns: 1fr;
+  }
+
+  .abl-pad-strip--7 {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .abl-zone {
+    padding: 7px;
+  }
+
+  .abl-zone-subtitle {
+    margin-left: 0;
+    width: 100%;
+  }
+}
+
+html.t8-compact-landscape .abl-shapers-root {
+  gap: 8px;
+}
+
+html.t8-compact-landscape .abl-zone {
+  padding: 6px;
+  gap: 6px;
+}
+
+html.t8-compact-landscape .abl-device-body {
+  padding: 7px;
+  gap: 6px;
+}
+
+html.t8-compact-landscape .abl-screen {
+  height: 40px;
+}
+
+html.t8-compact-landscape .abl-screen--inspector {
+  height: 48px;
+}
+
+html.t8-compact-landscape .abl-dial-control {
+  width: 38px;
+  height: 38px;
+}
