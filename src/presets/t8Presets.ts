@@ -15,9 +15,14 @@ import {
   LessonRecipe,
   TUTORIAL_CLASSIC_SONG_RECIPES,
   TUTORIAL_MODERN_SONG_RECIPES,
+  TUTORIAL_SESSION_RECIPES,
   TUTORIAL_STYLE_RECIPES,
   TutorialSongEra,
 } from "../tutorial/lessons";
+import { buildBrejchaPatterns } from "../studio/brejchaFullTrack";
+import { buildGirlbossPatterns } from "../studio/girlbossFullTrack";
+
+export type FullTrackPresetLoader = "girlboss" | "brejcha";
 
 export interface T8Preset {
   id: string;
@@ -26,9 +31,16 @@ export interface T8Preset {
   bpm: number;
   blurb: string;
   pattern: Pattern;
-  category?: "style" | "song";
+  category?: "style" | "song" | "session";
   era?: TutorialSongEra;
   artist?: string;
+  sessionBadge?: string;
+  fullTrackLoader?: FullTrackPresetLoader;
+  workspaces?: {
+    t8?: boolean;
+    dj?: "none" | "girlboss" | "brejcha";
+    studio?: "none" | "full_track";
+  };
 }
 
 type DrumHit = {
@@ -117,7 +129,12 @@ function buildPreset(
   pattern.fill_pattern = 2;
   pattern.motion_enabled = true;
   build(pattern);
-  return { category: "style", ...meta, pattern };
+  return {
+    category: "style",
+    workspaces: { t8: true, dj: "none", studio: "none" },
+    ...meta,
+    pattern,
+  };
 }
 
 function recipeToSongPreset(recipe: LessonRecipe, era: TutorialSongEra): T8Preset {
@@ -133,24 +150,92 @@ function recipeToSongPreset(recipe: LessonRecipe, era: TutorialSongEra): T8Prese
     era,
     bpm: recipe.bpm,
     blurb: recipe.presetTagline ?? recipe.blurb,
+    workspaces: { t8: true, dj: "none", studio: "none" },
     pattern: buildPatternFromRecipe(recipe, recipe.name),
   };
 }
 
-const hardTechnoRecipe = TUTORIAL_STYLE_RECIPES.find((recipe) => recipe.id === "hard-techno");
-const HARD_TECHNO_PRESETS: T8Preset[] = hardTechnoRecipe
-  ? [
-      {
-        id: hardTechnoRecipe.id,
-        name: hardTechnoRecipe.name,
-        style: "HARD TECHNO",
-        category: "style",
-        bpm: hardTechnoRecipe.bpm,
-        blurb: hardTechnoRecipe.presetTagline ?? hardTechnoRecipe.blurb,
-        pattern: buildPatternFromRecipe(hardTechnoRecipe, hardTechnoRecipe.name),
-      },
-    ]
-  : [];
+const HAND_CODED_STYLE_RECIPE_IDS = new Set<string>([
+  "acid-techno",
+  "classic-house",
+  "electro",
+  "minimal-techno",
+  "jungle-breaks",
+  "detroit-techno",
+  "dub-techno",
+]);
+
+function recipeToStylePreset(recipe: LessonRecipe): T8Preset {
+  return {
+    id: recipe.id,
+    name: recipe.name,
+    style: recipe.name.toUpperCase(),
+    category: "style",
+    bpm: recipe.bpm,
+    blurb: recipe.presetTagline ?? recipe.blurb,
+    workspaces: { t8: true, dj: "none", studio: "none" },
+    pattern: buildPatternFromRecipe(recipe, recipe.name),
+  };
+}
+
+const RECIPE_STYLE_PRESETS: T8Preset[] = TUTORIAL_STYLE_RECIPES.filter(
+  (recipe) => !HAND_CODED_STYLE_RECIPE_IDS.has(recipe.id)
+).map(recipeToStylePreset);
+
+function recipeToSessionPreset(recipe: LessonRecipe): T8Preset {
+  const styleName =
+    TUTORIAL_STYLE_RECIPES.find((style) => style.id === recipe.styleId)?.name ??
+    recipe.styleId;
+
+  if (recipe.id === "session-sara-landry-girlboss") {
+    const drop1 = buildGirlbossPatterns()[3];
+    return {
+      id: recipe.id,
+      name: recipe.name,
+      style: styleName,
+      artist: recipe.artist,
+      category: "session",
+      sessionBadge: recipe.sessionBadge,
+      fullTrackLoader: "girlboss",
+      workspaces: { t8: true, dj: "girlboss", studio: "none" },
+      bpm: drop1.bpm,
+      blurb: recipe.presetTagline ?? recipe.blurb,
+      pattern: { ...drop1, name: "GIRLBOSS · Drop 1" },
+    };
+  }
+
+  if (recipe.id === "session-boris-brejcha-purple-noise") {
+    const drop1 = buildBrejchaPatterns()[3];
+    return {
+      id: recipe.id,
+      name: recipe.name,
+      style: styleName,
+      artist: recipe.artist,
+      category: "session",
+      sessionBadge: recipe.sessionBadge,
+      fullTrackLoader: "brejcha",
+      workspaces: { t8: true, dj: "brejcha", studio: "none" },
+      bpm: drop1.bpm,
+      blurb: recipe.presetTagline ?? recipe.blurb,
+      pattern: { ...drop1, name: "Purple Noise · Drop 1" },
+    };
+  }
+
+  return {
+    id: recipe.id,
+    name: recipe.name,
+    style: styleName,
+    artist: recipe.artist,
+    category: "session",
+    sessionBadge: recipe.sessionBadge,
+    workspaces: { t8: true, dj: "none", studio: "none" },
+    bpm: recipe.bpm,
+    blurb: recipe.presetTagline ?? recipe.blurb,
+    pattern: buildPatternFromRecipe(recipe, recipe.name),
+  };
+}
+
+const SESSION_PRESETS: T8Preset[] = TUTORIAL_SESSION_RECIPES.map(recipeToSessionPreset);
 
 export const T8_PRESETS: T8Preset[] = [
   buildPreset(
@@ -713,9 +798,10 @@ export const T8_PRESETS: T8Preset[] = [
       ]);
     }
   ),
-  ...HARD_TECHNO_PRESETS,
+  ...RECIPE_STYLE_PRESETS,
   ...TUTORIAL_CLASSIC_SONG_RECIPES.map((recipe) => recipeToSongPreset(recipe, "classic")),
   ...TUTORIAL_MODERN_SONG_RECIPES.map((recipe) => recipeToSongPreset(recipe, "modern")),
+  ...SESSION_PRESETS,
 ];
 
 export function clonePresetPattern(preset: T8Preset): Pattern {

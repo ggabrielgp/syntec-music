@@ -23,7 +23,7 @@ import {
   TomMode,
   trackIndex,
 } from "../types/t8";
-import { T8_PRESETS, T8Preset } from "../presets/t8Presets";
+import { FullTrackPresetLoader, T8_PRESETS, T8Preset } from "../presets/t8Presets";
 import {
   KnobSensitivity,
   LiveHelperAssistMode,
@@ -56,6 +56,7 @@ interface StudioMenuDrawerProps {
   updateFx: (patch: Partial<FxParams>) => void;
   onLoadMixIn: () => void;
   onLoadPreset: (preset: T8Preset) => void;
+  onLoadFullTrackPreset?: (loader: FullTrackPresetLoader) => void;
   onOpenTutorial: () => void;
   onRestoreBank: (bank: PatternBank) => void;
   onFactoryReset: () => void;
@@ -110,6 +111,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
   updateFx,
   onLoadMixIn,
   onLoadPreset,
+  onLoadFullTrackPreset,
   onOpenTutorial,
   onRestoreBank,
   onFactoryReset,
@@ -120,7 +122,7 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
 }) => {
   const { settings, updateSettings, resetSettings } = useAppSettings();
   const [presetFilter, setPresetFilter] = React.useState<
-    "all" | "style" | "classic" | "modern"
+    "all" | "style" | "classic" | "modern" | "session"
   >("all");
   const shaperAttr = (id: TutorialShaperId, allowArrow = true) => ({
     ...(isShaperTarget?.(id) ? ({ "data-tutorial-active": "true" } as const) : {}),
@@ -212,27 +214,32 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
       />
 
       {tab === "PRESETS" && (() => {
-        const stylePresets = T8_PRESETS.filter((preset) => preset.category !== "song");
+        const stylePresets = T8_PRESETS.filter(
+          (preset) => preset.category !== "song" && preset.category !== "session"
+        );
         const classicSongPresets = T8_PRESETS.filter(
           (preset) => preset.category === "song" && preset.era === "classic"
         );
         const modernSongPresets = T8_PRESETS.filter(
           (preset) => preset.category === "song" && preset.era === "modern"
         );
+        const sessionPresets = T8_PRESETS.filter((preset) => preset.category === "session");
         const renderPresetCard = (preset: T8Preset) => {
           const loaded = pattern.name === preset.pattern.name;
-          return (
-            <button
-              key={preset.id}
-              type="button"
-              className={`t8-preset-card ${preset.category === "song" ? "is-song" : ""} ${
-                preset.era ? `is-${preset.era}` : ""
-              } ${loaded ? "is-loaded" : ""}`}
-              onClick={() => onLoadPreset(preset)}
-              title={`Cargar ${preset.name}${
-                preset.artist ? ` — ${preset.artist}` : ""
-              } (${preset.bpm} BPM) en el patrón activo`}
-            >
+          const cardClasses = [
+            "t8-preset-card",
+            preset.category === "song" ? "is-song" : "",
+            preset.category === "session" ? "is-session" : "",
+            preset.era ? `is-${preset.era}` : "",
+            loaded ? "is-loaded" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          const cardTitle = `Cargar ${preset.name}${
+            preset.artist ? ` — ${preset.artist}` : ""
+          } (${preset.bpm} BPM) en el patrón activo`;
+          const cardContent = (
+            <>
               <span className="t8-preset-style">{preset.style}</span>
               <span className="t8-preset-name">{preset.name}</span>
               {preset.artist && (
@@ -240,8 +247,47 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   {preset.artist}
                 </span>
               )}
+              {preset.sessionBadge && (
+                <span className="t8-preset-session-badge">{preset.sessionBadge}</span>
+              )}
               <span className="t8-preset-bpm">{preset.bpm.toFixed(0)} BPM</span>
               <span className="t8-preset-blurb">{preset.blurb}</span>
+            </>
+          );
+
+          if (preset.fullTrackLoader && onLoadFullTrackPreset) {
+            const loader = preset.fullTrackLoader;
+            return (
+              <div key={preset.id} className={`${cardClasses} has-studio-action`}>
+                <button
+                  type="button"
+                  className="t8-preset-card-main"
+                  onClick={() => onLoadPreset(preset)}
+                  title={cardTitle}
+                >
+                  {cardContent}
+                </button>
+                <button
+                  type="button"
+                  className="t8-preset-studio-btn"
+                  onClick={() => onLoadFullTrackPreset(loader)}
+                  title={`Cargar track completo de 64 compases de ${preset.name} y abrir STUDIO`}
+                >
+                  ⚡ Abrir 64B en STUDIO
+                </button>
+              </div>
+            );
+          }
+
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              className={cardClasses}
+              onClick={() => onLoadPreset(preset)}
+              title={cardTitle}
+            >
+              {cardContent}
             </button>
           );
         };
@@ -280,6 +326,15 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
               >
                 DJs Actuales ({modernSongPresets.length})
               </button>
+              <button
+                type="button"
+                className={`t8-presets-filter-btn is-session ${
+                  presetFilter === "session" ? "is-on" : ""
+                }`}
+                onClick={() => setPresetFilter("session")}
+              >
+                Sesiones ({sessionPresets.length})
+              </button>
             </div>
 
             {(presetFilter === "all" || presetFilter === "style") && (
@@ -315,6 +370,18 @@ export const StudioMenuDrawer: React.FC<StudioMenuDrawerProps> = ({
                   Canciones · DJs Actuales ({modernSongPresets.length})
                 </span>
                 <div className="t8-preset-grid">{modernSongPresets.map(renderPresetCard)}</div>
+              </div>
+            )}
+
+            {(presetFilter === "all" || presetFilter === "session") && (
+              <div
+                className="t8-presets-group"
+                style={{ display: "flex", flexDirection: "column", gap: 6 }}
+              >
+                <span className="t8-drawer-tag t8-presets-group-title">
+                  Sesiones ({sessionPresets.length})
+                </span>
+                <div className="t8-preset-grid">{sessionPresets.map(renderPresetCard)}</div>
               </div>
             )}
           </div>

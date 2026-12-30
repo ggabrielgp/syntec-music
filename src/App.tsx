@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type SyntheticEvent } from "react";
 import { Disc3, Download, HelpCircle, Layers, RotateCcw, Save, Settings, SlidersHorizontal, Sparkles } from "lucide-react";
 import { Display7Seg } from "./components/Display7Seg";
 import { Knob } from "./components/Knob";
-import { MasterDjStagePanel, STARTER_LOOP_PRESETS } from "./components/MasterDjStagePanel";
+import {
+  MasterDjStagePanel,
+  StageViewMode,
+  STARTER_LOOP_PRESETS,
+} from "./components/MasterDjStagePanel";
 import { SongStudioPanel } from "./components/SongStudioPanel";
 import { LiveJamPanel } from "./components/LiveJamPanel";
 import "./styles/liveJam.css";
@@ -10,16 +14,18 @@ import { DrawerTab, StudioMenuDrawer } from "./components/StudioMenuDrawer";
 import { useSongStudio } from "./hooks/useSongStudio";
 import {
   BREJCHA_SCALE_LOCK,
+  BREJCHA_SCENE_B,
   executeBrejchaStudioAction,
   isBrejchaTutorialStudioAction,
 } from "./studio/brejchaFullTrack";
+import { GIRLBOSS_SCENE_B } from "./studio/girlbossFullTrack";
 import { useT8Engine } from "./hooks/useT8Engine";
 import { useViewportLayout } from "./hooks/useViewportLayout";
 import { HowItWorksId, isHowItWorksId } from "./howItWorks/catalog";
 import { HowItWorksHud, HowItWorksPanel } from "./howItWorks/HowItWorksUI";
 import { useHowItWorks } from "./howItWorks/useHowItWorks";
 import { LiveHelperHud } from "./liveHelper/LiveHelperUI";
-import { useLiveHelper } from "./liveHelper/useLiveHelper";
+import { DjUndoSnapshot, useLiveHelper } from "./liveHelper/useLiveHelper";
 import {
   createInstantPressProps,
   createMultiTouchTapProps,
@@ -58,11 +64,15 @@ import {
   TutorialKnobId,
   TutorialStudioAction,
 } from "./tutorial/lessons";
-import { clonePresetPattern, T8Preset } from "./presets/t8Presets";
+import { clonePresetPattern, FullTrackPresetLoader, T8Preset } from "./presets/t8Presets";
 import {
   BassParams,
   clonePatternScope,
   createEmptyPattern,
+  DEFAULT_CONTROL_ALL_PARAMS,
+  DEFAULT_PERFORMANCE_SCENE,
+  DEFAULT_SCALE_LOCK_PARAMS,
+  DEFAULT_TRANSITION_LOOPER_PARAMS,
   DrumTrack,
   DrumVoiceParams,
   FxParams,
@@ -185,6 +195,26 @@ export default function App() {
     isTauri,
   } = useT8Engine();
 
+  const resetLiveDjWorkspace = () => {
+    resetMasterDj();
+    updateScaleLock({ ...DEFAULT_SCALE_LOCK_PARAMS });
+    setCrossfader(0);
+    updateControlAll({ ...DEFAULT_CONTROL_ALL_PARAMS });
+    setSceneA({ ...DEFAULT_PERFORMANCE_SCENE });
+    setSceneB({ ...DEFAULT_PERFORMANCE_SCENE });
+    if (looper.frozen) {
+      toggleTransitionFreeze();
+    }
+    updateTransitionLooper({
+      bars: DEFAULT_TRANSITION_LOOPER_PARAMS.bars,
+      mix: DEFAULT_TRANSITION_LOOPER_PARAMS.mix,
+      filter: DEFAULT_TRANSITION_LOOPER_PARAMS.filter,
+    });
+    if (telemetry.snapback_armed) {
+      cancelDropSnapback();
+    }
+  };
+
   const songStudio = useSongStudio({
     bank,
     telemetry,
@@ -207,16 +237,16 @@ export default function App() {
     selectPattern: (index) => sendCommand({ type: "select_pattern", index }),
     replacePattern,
     onConfigureDjForGirlboss: (girlbossSceneB) => {
+      resetLiveDjWorkspace();
       updateScaleLock({ enabled: true, root: 10, scale: "minor" });
       setSceneB(girlbossSceneB);
-      updateControlAll({ safe_kick: true });
-      resetMasterDj();
+      updateControlAll({ ...DEFAULT_CONTROL_ALL_PARAMS, safe_kick: true });
     },
     onConfigureDjForBrejcha: (brejchaSceneB) => {
+      resetLiveDjWorkspace();
       updateScaleLock({ ...BREJCHA_SCALE_LOCK });
       setSceneB(brejchaSceneB);
-      updateControlAll({ safe_kick: true });
-      resetMasterDj();
+      updateControlAll({ ...DEFAULT_CONTROL_ALL_PARAMS, safe_kick: true });
     },
     setPlaying: (playing) => sendCommand({ type: "set_playing", playing }),
   });
@@ -340,8 +370,59 @@ export default function App() {
 
   const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [djStageOpen, setDjStageOpen] = useState<boolean>(false);
+  const [djStageMode, setDjStageMode] = useState<StageViewMode>("party");
+  const [djModeRequest, setDjModeRequest] = useState<{
+    mode: StageViewMode;
+    seq: number;
+  } | null>(null);
   const [songStudioOpen, setSongStudioOpen] = useState<boolean>(false);
   const [liveJamOpen, setLiveJamOpen] = useState<boolean>(false);
+
+  const coordinateWorkspaces = (opts: {
+    t8?: boolean;
+    dj?: "none" | "girlboss" | "brejcha";
+    studio?: "none" | "full_track";
+    closeUnusedPanels?: boolean;
+  }) => {
+    const usesT8 = opts.t8 ?? true;
+    const djMode = opts.dj ?? "none";
+    const studioMode = opts.studio ?? "none";
+    const closeUnused = opts.closeUnusedPanels ?? true;
+
+    if (!usesT8) {
+      replacePattern(bank.active_pattern, createEmptyPattern("Empty"));
+      setPage(0);
+      setSelectedStep(0);
+    }
+
+    if (studioMode === "none") {
+      songStudio.toggleSongMode(false);
+      songStudio.seekPosition(0);
+      void songStudio.clearSong();
+      if (closeUnused) {
+        setSongStudioOpen(false);
+      }
+    }
+
+    resetLiveDjWorkspace();
+    if (djMode === "girlboss") {
+      updateScaleLock({ enabled: true, root: 10, scale: "minor" });
+      setSceneB(GIRLBOSS_SCENE_B);
+      updateControlAll({ ...DEFAULT_CONTROL_ALL_PARAMS, safe_kick: true });
+    } else if (djMode === "brejcha") {
+      updateScaleLock({ ...BREJCHA_SCALE_LOCK });
+      setSceneB(BREJCHA_SCENE_B);
+      updateControlAll({ ...DEFAULT_CONTROL_ALL_PARAMS, safe_kick: true });
+    } else if (closeUnused) {
+      setDjStageOpen(false);
+    }
+  };
+
+  const openDjPro = useCallback(() => {
+    setDjStageOpen(true);
+    setDjStageMode("pro");
+    setDjModeRequest((prev) => ({ mode: "pro", seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
   const [linkTransport, setLinkTransport] = useState<boolean>(false);
   const [songWavExported, setSongWavExported] = useState<boolean>(false);
 
@@ -495,6 +576,7 @@ export default function App() {
         updateTrackParams: songStudio.updateTrackParams,
         importPcmAsAudioClip: songStudio.importPcmAsAudioClip,
         updateAudioClip: songStudio.updateAudioClip,
+        deleteAudioClip: songStudio.deleteAudioClip,
         stretchAudioClip: songStudio.stretchAudioClip,
         addAutomationEvent: songStudio.addAutomationEvent,
         deleteAutomationEvent: songStudio.deleteAutomationEvent,
@@ -503,10 +585,10 @@ export default function App() {
         setStudioStatus: songStudio.setStudioStatus,
         arrangement: songStudio.arrangement,
         configureDjForBrejcha: (brejchaSceneB) => {
+          resetLiveDjWorkspace();
           updateScaleLock({ ...BREJCHA_SCALE_LOCK });
           setSceneB(brejchaSceneB);
-          updateControlAll({ safe_kick: true });
-          resetMasterDj();
+          updateControlAll({ ...DEFAULT_CONTROL_ALL_PARAMS, safe_kick: true });
         },
         setBassCutoffAndReso: (cutoff, resonance) => {
           sendCommand({
@@ -574,6 +656,11 @@ export default function App() {
     }
 
     if (action === "record_rumble_layer") {
+      for (const existing of songStudio.arrangement.audio_clips) {
+        if (existing.track_index === 0) {
+          songStudio.deleteAudioClip(existing.id);
+        }
+      }
       songStudio.updateTrackParams(0, {
         name: "Rumble Sub-Kick",
         filter: -0.62,
@@ -614,6 +701,11 @@ export default function App() {
     }
 
     if (action === "record_acid_layer") {
+      for (const existing of songStudio.arrangement.audio_clips) {
+        if (existing.track_index === 1) {
+          songStudio.deleteAudioClip(existing.id);
+        }
+      }
       songStudio.updateTrackParams(1, {
         name: "Acid Lead 303",
         filter: 0.12,
@@ -777,6 +869,8 @@ export default function App() {
       setAccentPaintMode("off");
       setMenuOpen(false);
       setSongWavExported(false);
+      coordinateWorkspaces({ t8: true, dj: "none", studio: "none", closeUnusedPanels: true });
+      sendCommand({ type: "set_playing", playing: false });
     },
     onOpenDrawerTab: (tab) => {
       if (tab === "shapers") {
@@ -1142,6 +1236,44 @@ export default function App() {
     if (patch.reverb_level !== undefined) maybeRecordMotion("reverb_level", patch.reverb_level);
   };
 
+  const liveHelperDjState = useMemo(
+    () => ({
+      djStageOpen,
+      djStageMode,
+      masterDj,
+      crossfader,
+      scaleLock,
+      looper,
+      controlAll,
+      snapbackArmed: telemetry.snapback_armed,
+    }),
+    [
+      controlAll,
+      crossfader,
+      djStageMode,
+      djStageOpen,
+      looper,
+      masterDj,
+      scaleLock,
+      telemetry.snapback_armed,
+    ]
+  );
+
+  const handleRestoreDjState = (snap: DjUndoSnapshot) => {
+    handleMasterDjUpdate(snap.masterDj);
+    handleCrossfaderChange(snap.crossfader);
+    updateScaleLock(snap.scaleLock);
+    updateControlAll(snap.controlAll);
+    updateTransitionLooper({
+      bars: snap.looper.bars,
+      mix: snap.looper.mix,
+      filter: snap.looper.filter,
+    });
+    if (looper.frozen !== snap.looper.frozen) {
+      toggleTransitionFreeze(snap.looper.bars);
+    }
+  };
+
   const liveHelper = useLiveHelper({
     pattern: activePattern,
     patternIndex: bank.active_pattern,
@@ -1161,6 +1293,17 @@ export default function App() {
       if (track === "HC" || track === "TOM") setCol4Track(track);
       if (track === "CH" || track === "OH") setCol5Track(track);
     },
+    djState: liveHelperDjState,
+    onOpenDjPro: openDjPro,
+    onUpdateMasterDj: handleMasterDjUpdate,
+    onSetPunchInFx: handlePunchInFx,
+    onTriggerReleaseFx: handleTriggerReleaseFx,
+    onSetCrossfader: handleCrossfaderChange,
+    onArmDropSnapback: handleArmDropSnapback,
+    onToggleTransitionFreeze: toggleTransitionFreeze,
+    onUpdateScaleLock: updateScaleLock,
+    onUpdateControlAll: updateControlAll,
+    onRestoreDjState: handleRestoreDjState,
   });
 
   const tutTrack = (track: SelectedTrack) =>
@@ -1731,16 +1874,39 @@ export default function App() {
   };
 
   const handleLoadPreset = (preset: T8Preset) => {
-    const next = clonePresetPattern(preset);
-    replacePattern(bank.active_pattern, next);
-    if (next.last_step <= 16) {
-      setPage(0);
-      setSelectedStep((s) => s % 16);
+    const ws = preset.workspaces ?? { t8: true, dj: "none", studio: "none" };
+    const usesT8 = ws.t8 ?? true;
+    coordinateWorkspaces({
+      t8: usesT8,
+      dj: ws.dj ?? "none",
+      studio: "none",
+      closeUnusedPanels: true,
+    });
+    if (usesT8) {
+      const next = clonePresetPattern(preset);
+      replacePattern(bank.active_pattern, next);
+      if (next.last_step <= 16) {
+        setPage(0);
+        setSelectedStep((s) => s % 16);
+      }
+      flashDisplay(next.bpm.toFixed(1));
+      setStatusMessage(
+        `Loaded ${preset.name} · ${preset.bpm} BPM into ${patternCode(bank.active_pattern)}`
+      );
+    } else {
+      flashDisplay("CLr");
+      setStatusMessage(`Loaded ${preset.name} · T-8 workspace cleared`);
     }
-    flashDisplay(next.bpm.toFixed(1));
-    setStatusMessage(
-      `Loaded ${preset.name} · ${preset.bpm} BPM into ${patternCode(bank.active_pattern)}`
-    );
+  };
+
+  const handleLoadFullTrackPreset = (loader: FullTrackPresetLoader) => {
+    if (loader === "girlboss") {
+      void songStudio.loadGirlbossFullTrack();
+    } else {
+      void songStudio.loadBrejchaFullTrack();
+    }
+    setSongStudioOpen(true);
+    setMenuOpen(false);
   };
 
   const handleStepKeyDown = (localIdx: number, pointerId?: number, shiftKey = false) => {
@@ -2873,7 +3039,7 @@ export default function App() {
           <button
             className={`t8-desk-pill t8-dj-entry ${djStageOpen ? "is-active" : ""} ${
               tutorial.isTarget({ ui: "open_dj" }) ? "is-tutorial-target" : ""
-            }`}
+            } ${liveHelper.isHighlightedDjTarget("open_dj_pro") ? "is-live-target" : ""}`}
             aria-expanded={djStageOpen}
             onClick={() => setDjStageOpen((open) => !open)}
             title="Toggle Master DJ Stage (Isolator, Bipolar Filter, Punch-in & Release FX)"
@@ -2881,6 +3047,9 @@ export default function App() {
               tutorial.isTarget({ ui: "open_dj" }),
               tutorial.isArrowTarget({ ui: "open_dj" })
             )}
+            {...(liveHelper.isHighlightedDjTarget("open_dj_pro")
+              ? { "data-live-active": "true" }
+              : {})}
           >
             <Disc3 size={11} /> LIVE DJ
           </button>
@@ -3077,6 +3246,10 @@ export default function App() {
           midi={webMidi}
           isTutorialTarget={(ui) => tutorial.isTarget({ ui })}
           isTutorialArrowTarget={(ui) => tutorial.isArrowTarget({ ui })}
+          requestedStageMode={djModeRequest}
+          onStageModeChange={setDjStageMode}
+          isLiveTarget={liveHelper.isHighlightedDjTarget}
+          liveHighlightedTarget={liveHelper.highlightedDjTarget}
           onClose={() => setDjStageOpen(false)}
         />
       )}
@@ -4120,6 +4293,7 @@ export default function App() {
           updateFx={updateFx}
           onLoadMixIn={loadMixInFile}
           onLoadPreset={handleLoadPreset}
+          onLoadFullTrackPreset={handleLoadFullTrackPreset}
           onOpenTutorial={() => {
             if (howItWorks.active) howItWorks.exit();
             setMenuOpen(false);

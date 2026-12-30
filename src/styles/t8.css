@@ -2251,6 +2251,23 @@ body,
   box-shadow: 0 0 0 1px rgba(255, 123, 28, 0.22);
 }
 
+.t8-presets-filter-btn.is-session {
+  border-color: rgba(56, 189, 248, 0.34);
+  color: #9dd9f3;
+}
+
+.t8-presets-filter-btn.is-session:hover {
+  border-color: rgba(56, 189, 248, 0.72);
+  color: #e0f5ff;
+}
+
+.t8-presets-filter-btn.is-session.is-on {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+  box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.24);
+}
+
 .t8-presets-group {
   display: flex;
   flex-direction: column;
@@ -2296,6 +2313,72 @@ body,
 
 .t8-preset-card.is-classic {
   border-color: rgba(251, 191, 36, 0.24);
+}
+
+.t8-preset-card.is-session {
+  border-color: rgba(56, 189, 248, 0.32);
+  background: linear-gradient(180deg, rgba(16, 23, 31, 0.96), #101317);
+}
+
+.t8-preset-card.has-studio-action {
+  padding: 0;
+  gap: 0;
+  cursor: default;
+  overflow: hidden;
+}
+
+.t8-preset-card-main {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  flex: 1;
+  padding: 10px 11px 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.t8-preset-session-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  margin-top: 1px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(56, 189, 248, 0.12);
+  color: #8ad8fb;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  line-height: 1.2;
+}
+
+.t8-preset-studio-btn {
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-top: 1px solid rgba(56, 189, 248, 0.24);
+  background: rgba(56, 189, 248, 0.1);
+  color: #9ce0ff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-align: center;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+  touch-action: manipulation;
+}
+
+.t8-preset-studio-btn:hover {
+  background: rgba(56, 189, 248, 0.22);
+  color: #e6f7ff;
 }
 
 .t8-preset-card:hover,
@@ -2820,7 +2903,16 @@ html.t8-compact-landscape .t8-backup-confirm p {
 }
 
 .t8-top-status.is-tutorial-hud {
+  position: sticky;
+  top: 0;
+  z-index: 65;
   max-width: none;
+  padding: 6px;
+  border-radius: 0 0 10px 10px;
+  background: rgba(9, 11, 15, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
 .t8-top-status.is-tutorial-hud .t8-tutorial-entry,
@@ -3832,7 +3924,7 @@ html.t8-compact-landscape .t8-tutorial-style-blurb {
 }
 
 html.t8-compact-landscape .t8-top-status.is-tutorial-hud {
-  padding: 0;
+  padding: 3px 6px;
   gap: 4px;
 }
 
@@ -4883,9 +4975,43 @@ html.t8-compact-landscape .t8-hiw-hud-exit {
    LIVE SESSION HELPER (HYBRID DJ COPILOT HUD)
    ================================================================ */
 .t8-top-status.is-live-hud {
+  position: sticky;
+  top: 0;
+  z-index: 65;
   max-width: 1120px;
   gap: 14px;
   flex-wrap: wrap;
+  padding: 6px;
+  border-radius: 0 0 10px 10px;
+  background: rgba(9, 11, 15, 0.88);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.t8-desk-pill.is-live-target,
+.t8-desk-pill[data-live-active="true"] {
+  border-color: #38e8ff !important;
+  color: #e0f9ff !important;
+  background: rgba(56, 232, 255, 0.2) !important;
+  box-shadow:
+    0 0 0 2px rgba(56, 232, 255, 0.52),
+    0 0 18px rgba(56, 232, 255, 0.42);
+  animation: t8-live-pill-pulse 1.3s ease-in-out infinite;
+}
+
+@keyframes t8-live-pill-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px rgba(56, 232, 255, 0.45),
+      0 0 14px rgba(56, 232, 255, 0.34);
+  }
+  50% {
+    box-shadow:
+      0 0 0 3px rgba(52, 211, 153, 0.82),
+      0 0 24px rgba(56, 232, 255, 0.62);
+  }
 }
 
 .t8-top-status.is-live-hud .t8-top-status-right {
@@ -5097,6 +5223,50 @@ html.t8-compact-landscape .t8-hiw-hud-exit {
   color: rgba(226, 232, 240, 0.72);
   line-height: 1;
   font-variant-numeric: tabular-nums;
+}
+
+.t8-live-orb-dj-badge {
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.15;
+  color: #06131a;
+  background: linear-gradient(90deg, #38e8ff, #34d399);
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 2px 8px rgba(56, 232, 255, 0.4);
+  pointer-events: none;
+  white-space: nowrap;
+  z-index: 2;
+}
+
+.t8-live-orb-dj-badge.is-compact {
+  top: -4px;
+  padding: 1px 4px;
+  font-size: 6.5px;
+}
+
+.t8-orb-tool-btn.is-dj-pro {
+  width: auto;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  border-color: rgba(56, 232, 255, 0.55);
+  color: #7eeeff;
+  background: rgba(56, 232, 255, 0.12);
+}
+
+.t8-orb-tool-btn.is-dj-pro:hover {
+  border-color: #38e8ff;
+  color: #06131a;
+  background: #38e8ff;
 }
 
 .t8-live-orbs-detail {

@@ -1686,11 +1686,31 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     [commitArrangement]
   );
 
+  const purgeSongBuffers = useCallback(() => {
+    const prevBufferIds = new Set<number>(
+      arrangementRef.current.audio_clips.map((c) => c.buffer_id)
+    );
+    for (const rec of hydratedBuffersRef.current) {
+      prevBufferIds.add(rec.bufferId);
+    }
+    for (const bufferId of prevBufferIds) {
+      removeSongBuffer(bufferId);
+    }
+    pendingCaptureRef.current = null;
+    hydratedBuffersRef.current = [];
+    undoStackRef.current = [];
+    setCanUndo(false);
+    setWaveforms({});
+  }, [removeSongBuffer]);
+
   const applyStarterTemplate = useCallback(
     (templateId: SongTemplateId) => {
+      purgeSongBuffers();
+      void pruneUnusedSongBuffers(new Set());
+
       if (templateId === "blank") {
         const blank = createDefaultSongArrangement("Untitled Track");
-        commitArrangement(blank);
+        commitArrangement(blank, { skipHistory: true });
         setStudioStatus("Plantilla vacía lista (16 compases)");
         return;
       }
@@ -1794,23 +1814,33 @@ export function useSongStudio(opts: UseSongStudioOptions) {
         },
       ];
 
-      commitArrangement((prev) => ({
-        ...prev,
-        name: "Club Drop Template",
-        total_bars: 16,
-        loop_enabled: true,
-        loop_start_bar: 0,
-        loop_end_bar: 16,
-        pattern_clips: patClips,
-        automation_events: sortAutomationEvents(autoEvents),
-      }));
+      const base = createDefaultSongArrangement("Club Drop Template");
+      commitArrangement(
+        {
+          ...base,
+          total_bars: 16,
+          loop_enabled: true,
+          loop_start_bar: 0,
+          loop_end_bar: 16,
+          pattern_clips: patClips,
+          automation_events: sortAutomationEvents(autoEvents),
+        },
+        { skipHistory: true }
+      );
 
       setStudioStatus("Plantilla Club Drop cargada (Intro -> Build-up -> Drop -> Variation)");
     },
-    [commitArrangement]
+    [commitArrangement, purgeSongBuffers]
   );
 
   const loadGirlbossFullTrack = useCallback(async () => {
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    purgeSongBuffers();
+    await clearStoredSongProject();
+
     const base = clamp(Math.floor(bankRef.current.active_pattern), 0, 58);
     const patterns = buildGirlbossPatterns();
     for (let i = 0; i < patterns.length; i++) {
@@ -1847,17 +1877,13 @@ export function useSongStudio(opts: UseSongStudioOptions) {
       });
     }
 
-    setWaveforms((prev) => ({ ...prev, ...nextWaveforms }));
-    const newIdSet = new Set(newRecords.map((r) => r.bufferId));
-    hydratedBuffersRef.current = [
-      ...hydratedBuffersRef.current.filter((b) => !newIdSet.has(b.bufferId)),
-      ...newRecords,
-    ];
+    setWaveforms(nextWaveforms);
+    hydratedBuffersRef.current = newRecords;
     await Promise.all(newRecords.map((rec) => saveStoredSongBuffer(rec)));
 
     const fullArr = buildGirlbossFullArrangement(base, bufferIds);
     syncIdCounters(fullArr, hydratedBuffersRef.current);
-    commitArrangement(fullArr);
+    commitArrangement(fullArr, { skipHistory: true });
     toggleSongMode(true);
     seekPosition(0);
 
@@ -1868,6 +1894,7 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     commitArrangement,
     loadSongBufferPcm,
     onConfigureDjForGirlboss,
+    purgeSongBuffers,
     replacePattern,
     seekPosition,
     selectPattern,
@@ -1876,6 +1903,13 @@ export function useSongStudio(opts: UseSongStudioOptions) {
   ]);
 
   const loadBrejchaFullTrack = useCallback(async () => {
+    if (autosaveTimerRef.current !== null) {
+      window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = null;
+    }
+    purgeSongBuffers();
+    await clearStoredSongProject();
+
     const base = clamp(Math.floor(bankRef.current.active_pattern), 0, 58);
     const patterns = buildBrejchaPatterns();
     for (let i = 0; i < patterns.length; i++) {
@@ -1922,17 +1956,13 @@ export function useSongStudio(opts: UseSongStudioOptions) {
       });
     }
 
-    setWaveforms((prev) => ({ ...prev, ...nextWaveforms }));
-    const newIdSet = new Set(newRecords.map((r) => r.bufferId));
-    hydratedBuffersRef.current = [
-      ...hydratedBuffersRef.current.filter((b) => !newIdSet.has(b.bufferId)),
-      ...newRecords,
-    ];
+    setWaveforms(nextWaveforms);
+    hydratedBuffersRef.current = newRecords;
     await Promise.all(newRecords.map((rec) => saveStoredSongBuffer(rec)));
 
     const fullArr = buildBrejchaFullArrangement(base, bufferIds);
     syncIdCounters(fullArr, hydratedBuffersRef.current);
-    commitArrangement(fullArr);
+    commitArrangement(fullArr, { skipHistory: true });
     toggleSongMode(true);
     seekPosition(0);
 
@@ -1943,6 +1973,7 @@ export function useSongStudio(opts: UseSongStudioOptions) {
     commitArrangement,
     loadSongBufferPcm,
     onConfigureDjForBrejcha,
+    purgeSongBuffers,
     replacePattern,
     seekPosition,
     selectPattern,
@@ -1978,21 +2009,7 @@ export function useSongStudio(opts: UseSongStudioOptions) {
   }, [exportSongWav, setSongArrangement]);
 
   const clearSong = useCallback(async () => {
-    const prevBufferIds = new Set<number>(
-      arrangementRef.current.audio_clips.map((c) => c.buffer_id)
-    );
-    for (const rec of hydratedBuffersRef.current) {
-      prevBufferIds.add(rec.bufferId);
-    }
-    for (const bufferId of prevBufferIds) {
-      removeSongBuffer(bufferId);
-    }
-
-    pendingCaptureRef.current = null;
-    hydratedBuffersRef.current = [];
-    undoStackRef.current = [];
-    setCanUndo(false);
-    setWaveforms({});
+    purgeSongBuffers();
 
     const fresh = createDefaultSongArrangement("Untitled Track");
     arrangementRef.current = fresh;
@@ -2006,7 +2023,7 @@ export function useSongStudio(opts: UseSongStudioOptions) {
 
     await clearStoredSongProject();
     setStudioStatus("Proyecto Song Studio limpiado");
-  }, [removeSongBuffer, setSongArrangement]);
+  }, [purgeSongBuffers, setSongArrangement]);
 
   return {
     arrangement,
