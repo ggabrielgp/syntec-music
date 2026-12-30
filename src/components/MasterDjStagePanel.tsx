@@ -35,6 +35,7 @@ import {
 } from "../livePerformance/types";
 import { useMicRecorder } from "../livePerformance/useMicRecorder";
 import { UseWebMidiResult } from "../livePerformance/useWebMidi";
+import { LiveDjTargetId } from "../liveHelper/engine";
 import { TutorialUiTargetId } from "../tutorial/lessons";
 import {
   BuiltinLoopPreset,
@@ -61,7 +62,7 @@ export const STARTER_LOOP_PRESETS: readonly BuiltinLoopPreset[] = [
   "club_riser",
 ] as const;
 
-type StageViewMode = "party" | "sampler" | "pro";
+export type StageViewMode = "party" | "sampler" | "pro";
 
 interface MasterDjStagePanelProps {
   masterDj: MasterDjParams;
@@ -114,6 +115,10 @@ interface MasterDjStagePanelProps {
   onSmartTriggerSlot: (slot: number) => void;
   isTutorialTarget?: (ui: TutorialUiTargetId) => boolean;
   isTutorialArrowTarget?: (ui: TutorialUiTargetId) => boolean;
+  requestedStageMode?: { mode: StageViewMode; seq: number } | null;
+  onStageModeChange?: (mode: StageViewMode) => void;
+  isLiveTarget?: (target: LiveDjTargetId) => boolean;
+  liveHighlightedTarget?: LiveDjTargetId | null;
   onClose: () => void;
 }
 
@@ -365,8 +370,13 @@ export function MasterDjStagePanel({
   onSmartTriggerSlot,
   isTutorialTarget,
   isTutorialArrowTarget,
+  requestedStageMode,
+  onStageModeChange,
+  isLiveTarget,
+  liveHighlightedTarget,
   onClose,
 }: MasterDjStagePanelProps) {
+  const panelRef = useRef<HTMLElement | null>(null);
   const scaleLockBarTargeted = Boolean(isTutorialTarget?.("scale_lock"));
   const scaleLockAnyTargeted =
     scaleLockBarTargeted ||
@@ -374,9 +384,20 @@ export function MasterDjStagePanel({
     Boolean(isTutorialTarget?.("scale_lock_root")) ||
     Boolean(isTutorialTarget?.("scale_lock_scale"));
   const [stageMode, setStageMode] = useState<StageViewMode>(() =>
-    scaleLockAnyTargeted || scaleLock.enabled ? "pro" : "party"
+    requestedStageMode?.mode ?? (scaleLockAnyTargeted || scaleLock.enabled ? "pro" : "party")
   );
   const prevScaleLockEnabledRef = useRef<boolean>(scaleLock.enabled);
+  const onStageModeChangeRef = useRef(onStageModeChange);
+  onStageModeChangeRef.current = onStageModeChange;
+
+  useEffect(() => {
+    onStageModeChangeRef.current?.(stageMode);
+  }, [stageMode]);
+
+  useEffect(() => {
+    if (!requestedStageMode) return;
+    setStageMode(requestedStageMode.mode);
+  }, [requestedStageMode?.mode, requestedStageMode?.seq]);
 
   useEffect(() => {
     if (scaleLockAnyTargeted && stageMode !== "pro") {
@@ -392,10 +413,26 @@ export function MasterDjStagePanel({
     }
   }, [scaleLock.enabled, stageMode]);
 
+  useEffect(() => {
+    if (!liveHighlightedTarget) return;
+    const raf = window.requestAnimationFrame(() => {
+      const targetEl = panelRef.current?.querySelector<HTMLElement>('[data-live-active="true"]');
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [liveHighlightedTarget, stageMode]);
+
   const tutUiProps = (ui: TutorialUiTargetId) => ({
     ...(isTutorialTarget?.(ui) ? ({ "data-tutorial-active": "true" } as const) : {}),
     ...(isTutorialArrowTarget?.(ui) ? ({ "data-tutorial-arrow": "true" } as const) : {}),
   });
+
+  const liveUiProps = (target: LiveDjTargetId) =>
+    isLiveTarget?.(target) ? ({ "data-live-active": "true" } as const) : {};
+  const liveClass = (target: LiveDjTargetId) =>
+    isLiveTarget?.(target) ? "is-live-target" : "";
   const [selectedSlot, setSelectedSlot] = useState<number>(0);
   const [resampleTargetBars, setResampleTargetBars] = useState<1 | 2>(1);
   const [xyMode, setXyMode] = useState<XyPadMode>("filter_reso");
@@ -658,6 +695,7 @@ export function MasterDjStagePanel({
 
   return (
     <section
+      ref={panelRef}
       className={`dj-stage-panel is-${stageMode}`}
       aria-label="Master DJ Stage"
     >
@@ -689,7 +727,8 @@ export function MasterDjStagePanel({
             <button
               type="button"
               aria-pressed={stageMode === "pro"}
-              className={`dj-switch-btn ${stageMode === "pro" ? "is-active" : ""}`}
+              className={`dj-switch-btn ${stageMode === "pro" ? "is-active" : ""} ${liveClass("dj_mode_pro")}`}
+              {...liveUiProps("dj_mode_pro")}
               {...createMultiTouchTapProps(() => setStageMode("pro"))}
             >
               PRO
@@ -1801,7 +1840,7 @@ export function MasterDjStagePanel({
           {/* ROW 1: PHASE 1 MASTER DJ CONTROLS */}
           <div className="dj-controls-grid">
             {/* 3-Band Isolator */}
-            <div className="dj-card">
+            <div className={`dj-card ${liveClass("dj_isolator")}`} {...liveUiProps("dj_isolator")}>
               <div className="dj-card-head">
                 <span className="dj-card-label">3-Band DJ Isolator</span>
                 <span className="dj-card-readout">dbl-tap = 100%</span>
@@ -1846,7 +1885,10 @@ export function MasterDjStagePanel({
                       <button
                         type="button"
                         aria-pressed={band.killed}
-                        className={`dj-kill-btn ${band.killed ? "is-active" : ""}`}
+                        className={`dj-kill-btn ${band.killed ? "is-active" : ""} ${
+                          band.key === "low" ? liveClass("dj_iso_low_kill") : ""
+                        }`}
+                        {...(band.key === "low" ? liveUiProps("dj_iso_low_kill") : {})}
                         {...createInstantPressProps(band.onToggleKill)}
                       >
                         KILL
@@ -1858,7 +1900,10 @@ export function MasterDjStagePanel({
             </div>
 
             {/* Master Bipolar Filter */}
-            <div className="dj-card">
+            <div
+              className={`dj-card ${liveClass("dj_master_filter")}`}
+              {...liveUiProps("dj_master_filter")}
+            >
               <div className="dj-card-head">
                 <span className="dj-card-label">Master Bipolar Filter</span>
                 <span className="dj-card-readout">
@@ -1920,7 +1965,10 @@ export function MasterDjStagePanel({
             </div>
 
             {/* Momentary Punch-in FX */}
-            <div className="dj-card">
+            <div
+              className={`dj-card ${liveClass("dj_punch_in")}`}
+              {...liveUiProps("dj_punch_in")}
+            >
               <div className="dj-card-head">
                 <span className="dj-card-label">Punch-in FX</span>
                 <span className="dj-card-readout">Hold to engage</span>
@@ -1966,7 +2014,10 @@ export function MasterDjStagePanel({
             </div>
 
             {/* Release FX */}
-            <div className="dj-card">
+            <div
+              className={`dj-card ${liveClass("dj_release_fx")}`}
+              {...liveUiProps("dj_release_fx")}
+            >
               <div className="dj-card-head">
                 <span className="dj-card-label">Release FX</span>
                 <span className="dj-card-readout">{activeReleaseLabel}</span>
@@ -2008,7 +2059,10 @@ export function MasterDjStagePanel({
           {/* ROW 2: PHASE 2 PERFORMANCE CONTROLS */}
           <div className="dj-phase2-grid">
             {/* Scenes A <-> B & Crossfader */}
-            <div className="dj-card dj-card-scenes">
+            <div
+              className={`dj-card dj-card-scenes ${liveClass("dj_crossfader")}`}
+              {...liveUiProps("dj_crossfader")}
+            >
               <div className="dj-card-head">
                 <span className="dj-card-label">Scenes A ↔ B &amp; Crossfader</span>
                 <div className="dj-scene-head-actions">
@@ -2113,7 +2167,10 @@ export function MasterDjStagePanel({
             </div>
 
             {/* Control All + Safe Kick */}
-            <div className="dj-card">
+            <div
+              className={`dj-card ${liveClass("dj_control_all")}`}
+              {...liveUiProps("dj_control_all")}
+            >
               <div className="dj-card-head">
                 <span className="dj-card-label">Control All</span>
                 <button
@@ -2153,7 +2210,10 @@ export function MasterDjStagePanel({
             </div>
 
             {/* Drop Snapback */}
-            <div className="dj-card">
+            <div
+              className={`dj-card ${liveClass("dj_drop_snapback")}`}
+              {...liveUiProps("dj_drop_snapback")}
+            >
               <div className="dj-card-head">
                 <span className="dj-card-label">Drop Snapback</span>
                 <span className="dj-card-readout">
@@ -2198,7 +2258,10 @@ export function MasterDjStagePanel({
             </div>
 
             {/* Transition Looper / Freeze */}
-            <div className="dj-card">
+            <div
+              className={`dj-card ${liveClass("dj_looper")}`}
+              {...liveUiProps("dj_looper")}
+            >
               <div className="dj-card-head">
                 <span className="dj-card-label">Transition Looper</span>
                 <span className="dj-card-readout">
@@ -2283,10 +2346,11 @@ export function MasterDjStagePanel({
 
           {/* ROW 3: PHASE 3 HARMONIC SCALE LOCK */}
           <div
-            className={`dj-scale-bar ${scaleLockAnyTargeted ? "is-tutorial-target" : ""}`}
+            className={`dj-scale-bar ${scaleLockAnyTargeted ? "is-tutorial-target" : ""} ${liveClass("dj_scale_lock")}`}
             role="region"
             aria-label="Harmonic Scale Lock"
             {...tutUiProps("scale_lock")}
+            {...liveUiProps("dj_scale_lock")}
           >
             <div className="dj-scale-left">
               <button

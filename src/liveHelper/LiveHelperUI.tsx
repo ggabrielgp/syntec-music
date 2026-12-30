@@ -87,14 +87,17 @@ export const LiveHelperHud: React.FC<LiveHelperHudProps> = ({
     return (
       <button
         type="button"
-        className={`t8-orb is-satellite is-side-${side} is-cat-${orb.category}`}
+        className={`t8-orb is-satellite is-side-${side} is-cat-${orb.category} ${
+          orb.isDjPro ? "is-dj-pro" : ""
+        }`}
         onClick={() => helper.selectSuggestion(orb.id)}
         onMouseEnter={() => setHoveredId(orb.id)}
         onMouseLeave={() => setHoveredId(null)}
         onFocus={() => setHoveredId(orb.id)}
         onBlur={() => setHoveredId(null)}
-        title={`${orb.label}: ${orb.instruction}`}
+        title={`${orb.isDjPro ? "[LIVE DJ PRO] " : ""}${orb.label}: ${orb.instruction}`}
       >
+        {orb.isDjPro && <span className="t8-live-orb-dj-badge is-compact">PRO</span>}
         <span className="t8-orb-icon">{renderCategoryIcon(orb.category, compact ? 12 : 14)}</span>
         <span className="t8-orb-title">{orb.shortTitle}</span>
       </button>
@@ -116,8 +119,8 @@ export const LiveHelperHud: React.FC<LiveHelperHudProps> = ({
           <button
             type="button"
             className={`t8-orb is-primary is-cat-${primary.category} ${
-              helper.isArmed ? "is-armed" : ""
-            } ${!isHybrid ? "is-manual-only" : ""}`}
+              primary.isDjPro ? "is-dj-pro" : ""
+            } ${helper.isArmed ? "is-armed" : ""} ${!isHybrid ? "is-manual-only" : ""}`}
             onClick={() => {
               if (isHybrid) {
                 helper.triggerSuggestionAction();
@@ -133,10 +136,11 @@ export const LiveHelperHud: React.FC<LiveHelperHudProps> = ({
               isHybrid
                 ? helper.isArmed
                   ? "Pulsa para cancelar el disparo armado"
-                  : `${primary.actionLabel} · ${primary.instruction}`
+                  : `${primary.isDjPro ? "[LIVE DJ PRO] " : ""}${primary.actionLabel} · ${primary.instruction}`
                 : primary.instruction
             }
           >
+            {primary.isDjPro && <span className="t8-live-orb-dj-badge">DJ PRO</span>}
             <svg
               className="t8-orb-ring"
               viewBox="0 0 70 70"
@@ -187,6 +191,16 @@ export const LiveHelperHud: React.FC<LiveHelperHudProps> = ({
       </div>
 
       <div className="t8-live-orbs-tools">
+        {!helper.djProOpen && helper.openDjPro && (
+          <button
+            type="button"
+            className="t8-orb-tool-btn is-dj-pro"
+            onClick={helper.openDjPro}
+            title="Abrir LIVE DJ directamente en modo PRO"
+          >
+            PRO
+          </button>
+        )}
         {helper.suggestionCount > 1 && (
           <button
             type="button"

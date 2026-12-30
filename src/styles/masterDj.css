@@ -3273,10 +3273,49 @@ html.t8-portrait-lock .dj-quick-jump-pill {
   }
 }
 
+/* ================================================================
+   LIVE HELPER — LIVE DJ PRO TARGET HIGHLIGHTS
+   ================================================================ */
+.dj-stage-panel .is-live-target,
+.dj-stage-panel [data-live-active="true"] {
+  position: relative;
+  border-color: #38e8ff !important;
+  box-shadow:
+    0 0 0 2px rgba(56, 232, 255, 0.52),
+    0 0 24px rgba(56, 232, 255, 0.34),
+    inset 0 0 14px rgba(56, 232, 255, 0.14) !important;
+  animation: dj-live-target-pulse 1.35s ease-in-out infinite;
+}
+
+.dj-switch-btn.is-live-target,
+.dj-kill-btn.is-live-target {
+  box-shadow:
+    0 0 0 2px rgba(56, 232, 255, 0.72),
+    0 0 16px rgba(56, 232, 255, 0.5) !important;
+}
+
+@keyframes dj-live-target-pulse {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 2px rgba(56, 232, 255, 0.45),
+      0 0 18px rgba(56, 232, 255, 0.28),
+      inset 0 0 10px rgba(56, 232, 255, 0.1);
+  }
+  50% {
+    box-shadow:
+      0 0 0 3px rgba(52, 211, 153, 0.8),
+      0 0 30px rgba(56, 232, 255, 0.52),
+      inset 0 0 16px rgba(56, 232, 255, 0.2);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dj-mic-rec-btn.is-recording,
   .dj-resample-btn.is-armed,
-  .dj-resample-btn.is-recording {
+  .dj-resample-btn.is-recording,
+  .dj-stage-panel .is-live-target,
+  .dj-stage-panel [data-live-active="true"] {
     animation: none;
   }
 }

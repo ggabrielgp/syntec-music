@@ -1,16 +1,61 @@
 import {
   BassParams,
+  ControlAllParams,
   DrumTrack,
   DrumVoiceParams,
   EngineCommand,
   FxParams,
+  MasterDjParams,
   Pattern,
+  PunchInFx,
+  ReleaseFx,
+  ScaleLockParams,
   SelectedTrack,
+  TransitionLooperParams,
   trackIndex,
 } from "../types/t8";
 import { readKnobValue, TutorialKnobId } from "../tutorial/lessons";
 
 export type LivePhase = "empty" | "intro" | "groove" | "buildup" | "peak" | "breakdown";
+
+export type LiveDjTargetId =
+  | "open_dj_pro"
+  | "dj_mode_pro"
+  | "dj_scale_lock"
+  | "dj_isolator"
+  | "dj_iso_low_kill"
+  | "dj_master_filter"
+  | "dj_punch_in"
+  | "dj_release_fx"
+  | "dj_crossfader"
+  | "dj_control_all"
+  | "dj_drop_snapback"
+  | "dj_looper";
+
+export type LiveDjStageMode = "party" | "sampler" | "pro";
+
+export interface LiveDjState {
+  djStageOpen: boolean;
+  djStageMode: LiveDjStageMode;
+  masterDj: MasterDjParams;
+  crossfader: number;
+  scaleLock: ScaleLockParams;
+  looper: TransitionLooperParams;
+  controlAll: ControlAllParams;
+  snapbackArmed?: boolean;
+}
+
+export interface LiveDjActionHelpers {
+  openDjPro?: () => void;
+  updateMasterDj?: (patch: Partial<MasterDjParams>) => void;
+  setPunchInFx?: (fx: PunchInFx) => void;
+  triggerReleaseFx?: (fx: ReleaseFx) => void;
+  setCrossfader?: (value: number) => void;
+  armDropSnapback?: (quantizedToBar: boolean, releaseFx?: ReleaseFx) => void;
+  toggleTransitionFreeze?: (bars?: number) => void;
+  updateScaleLock?: (patch: Partial<ScaleLockParams>) => void;
+  updateControlAll?: (patch: Partial<ControlAllParams>) => void;
+}
 
 export interface LiveKnobGoal {
   knob: TutorialKnobId;
@@ -40,7 +85,7 @@ export interface LiveAnalysis {
   freeSteps: number[];
 }
 
-export interface LiveActionHelpers {
+export interface LiveActionHelpers extends LiveDjActionHelpers {
   sendCommand: (cmd: EngineCommand) => void;
   updateDrumVoice: (track: DrumTrack, patch: Partial<DrumVoiceParams>) => void;
   updateBass: (patch: Partial<BassParams>) => void;
@@ -56,12 +101,14 @@ export interface LiveHighlight {
   steps: number[];
   knobGoal: LiveKnobGoal | null;
   microCue: string | null;
+  djTarget?: LiveDjTargetId | null;
 }
 
 export interface LiveHighlightContext {
   pattern: Pattern;
   selectedTrack: SelectedTrack;
   shiftHeld: boolean;
+  dj?: LiveDjState;
 }
 
 export interface LiveSuggestion {
@@ -74,10 +121,17 @@ export interface LiveSuggestion {
   actionLabel: string;
   quantizeToBar1: boolean;
   supportsUndo?: boolean;
+  isDjPro?: boolean;
   knobGoal?: LiveKnobGoal;
   highlightTrack?: SelectedTrack;
   resolveHighlight?: (ctx: LiveHighlightContext) => LiveHighlight;
-  isFulfilled: (pattern: Pattern, baseline: LiveBaseline) => boolean;
+  isFulfilled: (
+    pattern: Pattern,
+    baseline: LiveBaseline,
+    dj?: LiveDjState,
+    baselineDj?: LiveDjState
+  ) => boolean;
+  isFulfilledDj?: (dj: LiveDjState, baselineDj?: LiveDjState) => boolean;
   execute: (pattern: Pattern, helpers: LiveActionHelpers) => void;
 }
 
@@ -318,7 +372,65 @@ const EMPTY_HIGHLIGHT: LiveHighlight = {
   steps: [],
   knobGoal: null,
   microCue: null,
+  djTarget: null,
 };
+
+export function isControlAllActive(controlAll: ControlAllParams): boolean {
+  return (
+    Math.abs(controlAll.decay) >= 0.08 ||
+    Math.abs(controlAll.tune) >= 0.08 ||
+    Math.abs(controlAll.filter) >= 0.08 ||
+    Math.abs(controlAll.drive) >= 0.08 ||
+    Math.abs(controlAll.send) >= 0.08
+  );
+}
+
+export function hasDjTension(dj?: LiveDjState): boolean {
+  if (!dj) return false;
+  return (
+    dj.masterDj.kill_low ||
+    Math.abs(dj.masterDj.filter) >= 0.25 ||
+    dj.crossfader >= 0.45 ||
+    dj.masterDj.punch_in !== "off" ||
+    dj.looper.frozen ||
+    isControlAllActive(dj.controlAll)
+  );
+}
+
+function djHighlight(
+  ctx: LiveHighlightContext,
+  target: LiveDjTargetId,
+  proMicroCue: string
+): LiveHighlight {
+  if (!ctx.dj?.djStageOpen) {
+    return {
+      shift: false,
+      track: null,
+      steps: [],
+      knobGoal: null,
+      djTarget: "open_dj_pro",
+      microCue: "Abre LIVE DJ para usar el rack PRO",
+    };
+  }
+  if (ctx.dj.djStageMode !== "pro") {
+    return {
+      shift: false,
+      track: null,
+      steps: [],
+      knobGoal: null,
+      djTarget: "dj_mode_pro",
+      microCue: "Cambia LIVE DJ a modo PRO",
+    };
+  }
+  return {
+    shift: false,
+    track: null,
+    steps: [],
+    knobGoal: null,
+    djTarget: target,
+    microCue: proMicroCue,
+  };
+}
 
 function shiftTrackComboHighlight(
   shiftHeld: boolean,
@@ -437,7 +549,10 @@ export function resolveLiveSuggestionHighlight(
     };
   }
 
-  return resolved;
+  return {
+    ...resolved,
+    djTarget: resolved.djTarget ?? null,
+  };
 }
 
 export function pickDiverseOrbs(
@@ -465,7 +580,496 @@ export function pickDiverseOrbs(
       picked.push(rotated[i]);
     }
   }
+
+  // Balance T-8 and LIVE DJ PRO orbs when both are present so PRO suggestions stay discoverable
+  const hasDjInAll = rotated.some((s) => s.isDjPro);
+  const hasT8InAll = rotated.some((s) => !s.isDjPro);
+  if (maxCount >= 2 && hasDjInAll && hasT8InAll) {
+    if (!picked.some((s) => s.isDjPro)) {
+      const djCandidate =
+        rotated.find((s) => s.isDjPro && !picked.includes(s) && !usedCats.has(s.category)) ??
+        rotated.find((s) => s.isDjPro && !picked.includes(s));
+      if (djCandidate) {
+        picked[picked.length - 1] = djCandidate;
+      }
+    }
+  }
+
   return picked;
+}
+
+function buildDjProReleaseSuggestions(dj: LiveDjState): LiveSuggestion[] {
+  const release: LiveSuggestion[] = [];
+  const tensionActive = hasDjTension(dj);
+
+  if (tensionActive) {
+    const isFulfilledDj = (d: LiveDjState) => Boolean(d.snapbackArmed) || !hasDjTension(d);
+    release.push({
+      id: "dj_drop_snapback",
+      label: "⚡ Armar Drop Snapback",
+      shortTitle: "DROP PRO",
+      category: "drop",
+      instruction:
+        "Tienes tensión activa en LIVE DJ PRO: arma Drop Snapback para resetear todo limpio en el compás 1.",
+      compactInstruction: "Drop Snapback en compás 1 (LIVE DJ PRO)",
+      actionLabel: "Drop Snapback en 1",
+      quantizeToBar1: true,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_drop_snapback", "Pulsa DROP BAR 1 o SNAP NOW en Drop Snapback"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.armDropSnapback?.(true, dj.masterDj.release_fx);
+      },
+    });
+  }
+
+  if (dj.masterDj.kill_low) {
+    const isFulfilledDj = (d: LiveDjState) => !d.masterDj.kill_low;
+    release.push({
+      id: "dj_iso_low_restore",
+      label: "Soltar Graves (Isolator)",
+      shortTitle: "SOLTAR LOW",
+      category: "drop",
+      instruction:
+        "Devuelve el peso del subgrave: desactiva KILL LOW en el 3-Band Isolator en el compás 1.",
+      compactInstruction: "Desactivar KILL LOW en compás 1",
+      actionLabel: "Soltar LOW en 1",
+      quantizeToBar1: true,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_iso_low_kill", "Desactiva KILL en banda LOW del 3-Band Isolator"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.updateMasterDj?.({ kill_low: false, iso_low: 1 });
+      },
+    });
+  }
+
+  if (Math.abs(dj.masterDj.filter) >= 0.25) {
+    const isFulfilledDj = (d: LiveDjState) => Math.abs(d.masterDj.filter) < 0.15;
+    release.push({
+      id: "dj_filter_reset",
+      label: "Abrir Filtro al Centro",
+      shortTitle: "FILTRO 0",
+      category: "drop",
+      instruction:
+        "Limpia el Master Bipolar Filter: pulsa CENTER en el compás 1 para soltar todo el espectro.",
+      compactInstruction: "Master Filter → CENTER en 1",
+      actionLabel: "Centrar filtro en 1",
+      quantizeToBar1: true,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_master_filter", "Pulsa CENTER en Master Bipolar Filter"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.updateMasterDj?.({ filter: 0 });
+      },
+    });
+  }
+
+  if (dj.crossfader >= 0.45) {
+    const isFulfilledDj = (d: LiveDjState) => d.crossfader <= 0.18;
+    release.push({
+      id: "dj_scene_a_return",
+      label: "Volver a Scene A",
+      shortTitle: "SCENE A",
+      category: "drop",
+      instruction:
+        "Aterriza el drop: desliza el Crossfader de vuelta a SCENE A en el compás 1.",
+      compactInstruction: "Crossfader → SCENE A en 1",
+      actionLabel: "Scene A en 1",
+      quantizeToBar1: true,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_crossfader", "Desliza el Crossfader a la izquierda (SCENE A)"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.setCrossfader?.(0);
+      },
+    });
+  }
+
+  if (dj.masterDj.punch_in !== "off") {
+    const isFulfilledDj = (d: LiveDjState) => d.masterDj.punch_in === "off";
+    release.push({
+      id: "dj_punch_off",
+      label: "Soltar Punch-In FX",
+      shortTitle: "PUNCH OFF",
+      category: "drop",
+      instruction:
+        "Suelta el efecto Punch-In FX activo para que el groove vuelva a correr limpio.",
+      compactInstruction: "Apagar Punch-In FX",
+      actionLabel: "Soltar Punch-In",
+      quantizeToBar1: false,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_punch_in", "Libera el pad activo en Punch-In FX"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.setPunchInFx?.("off");
+      },
+    });
+  }
+
+  if (dj.looper.frozen) {
+    const isFulfilledDj = (d: LiveDjState) => !d.looper.frozen;
+    release.push({
+      id: "dj_looper_unfreeze",
+      label: "Soltar Freeze Loop",
+      shortTitle: "UNFREEZE",
+      category: "drop",
+      instruction:
+        "Descongela el Transition Looper en el compás 1 para volver al audio en vivo.",
+      compactInstruction: "Soltar Freeze Loop en 1",
+      actionLabel: "Unfreeze en 1",
+      quantizeToBar1: true,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_looper", "Desactiva FREEZE en Transition Looper"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.toggleTransitionFreeze?.(dj.looper.bars);
+      },
+    });
+  }
+
+  return release;
+}
+
+function buildDjProContextualSuggestions(
+  analysis: LiveAnalysis,
+  dj: LiveDjState
+): LiveSuggestion[] {
+  const list: LiveSuggestion[] = [];
+  const inGroove =
+    analysis.phase === "groove" || analysis.phase === "buildup" || analysis.phase === "peak";
+
+  if (!dj.scaleLock.enabled && (analysis.bassHasSteps || analysis.bdAudible)) {
+    const isFulfilledDj = (d: LiveDjState) => d.scaleLock.enabled;
+    list.push({
+      id: "dj_scale_lock",
+      label: `Scale Lock (${analysis.rootName} Minor)`,
+      shortTitle: `SCALE ${analysis.rootName}m`,
+      category: "bass",
+      instruction: `Activa Harmonic Scale Lock en ${analysis.rootName} Minor para que bajos, stems y pitch-play siempre suenen afinados.`,
+      compactInstruction: `Scale Lock → ${analysis.rootName} Minor`,
+      actionLabel: `Bloquear ${analysis.rootName}m`,
+      quantizeToBar1: false,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_scale_lock", `Activa SCALE LOCK en ${analysis.rootName} Minor`),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.updateScaleLock?.({
+          enabled: true,
+          root: analysis.rootPitchClass,
+          scale: "minor",
+        });
+      },
+    });
+  }
+
+  if (inGroove && !dj.masterDj.kill_low) {
+    const isFulfilledDj = (d: LiveDjState) => d.masterDj.kill_low;
+    list.push({
+      id: "dj_iso_low_kill",
+      label: "Kill Bass (Isolator)",
+      shortTitle: "KILL LOW",
+      category: "tension",
+      instruction:
+        "Corta los subgraves de golpe: pulsa KILL en banda LOW del 3-Band Isolator por 2 compases para crear tensión.",
+      compactInstruction: "Isolator KILL LOW (tensión)",
+      actionLabel: "Kill Low en 1",
+      quantizeToBar1: true,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_iso_low_kill", "Pulsa KILL en banda LOW del 3-Band Isolator"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.updateMasterDj?.({ kill_low: true });
+      },
+    });
+  }
+
+  if (inGroove && Math.abs(dj.masterDj.filter) < 0.22) {
+    const isFulfilledDj = (d: LiveDjState) => d.masterDj.filter >= 0.35;
+    list.push({
+      id: "dj_filter_hp_sweep",
+      label: "Barrido HPF ↑",
+      shortTitle: "HPF ↑",
+      category: "tension",
+      instruction:
+        "Barre hacia arriba con el Master Bipolar Filter (+62% HPF) para adelgazar la mezcla antes del drop.",
+      compactInstruction: "Master Filter → HPF +62%",
+      actionLabel: "Barrido HPF ↑",
+      quantizeToBar1: false,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_master_filter", "Gira FILTER a la derecha hacia HPF +62%"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.updateMasterDj?.({
+          filter: 0.62,
+          filter_resonance: Math.max(dj.masterDj.filter_resonance, 0.38),
+        });
+      },
+    });
+  }
+
+  if (
+    (analysis.phase === "groove" ||
+      analysis.phase === "peak" ||
+      analysis.phase === "breakdown") &&
+    Math.abs(dj.masterDj.filter) < 0.22
+  ) {
+    const isFulfilledDj = (d: LiveDjState) => d.masterDj.filter <= -0.32;
+    list.push({
+      id: "dj_filter_lp_dive",
+      label: "Sumergir LPF ↓",
+      shortTitle: "LPF ↓",
+      category: "fx",
+      instruction:
+        "Efecto submarino: baja el Master Bipolar Filter hacia LPF -56% para envolver el club en graves oscuros.",
+      compactInstruction: "Master Filter → LPF -56%",
+      actionLabel: "Sumergir LPF ↓",
+      quantizeToBar1: false,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_master_filter", "Gira FILTER a la izquierda hacia LPF -56%"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.updateMasterDj?.({
+          filter: -0.56,
+          filter_resonance: Math.max(dj.masterDj.filter_resonance, 0.35),
+        });
+      },
+    });
+  }
+
+  if (inGroove && dj.crossfader < 0.35) {
+    const isFulfilledDj = (d: LiveDjState) => d.crossfader >= 0.5;
+    list.push({
+      id: "dj_scene_b_morph",
+      label: "Morph → Scene B",
+      shortTitle: "SCENE B",
+      category: "tension",
+      instruction:
+        "Transforma toda la mezcla en vivo: desliza el Crossfader hacia SCENE B (~78%) para cargar macros de tensión.",
+      compactInstruction: "Crossfader → SCENE B (78%)",
+      actionLabel: "Morph a Scene B",
+      quantizeToBar1: false,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_crossfader", "Desliza el Crossfader hacia SCENE B (~78%)"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.setCrossfader?.(0.78);
+      },
+    });
+  }
+
+  if (inGroove && dj.masterDj.punch_in === "off") {
+    const isFulfilledDj = (d: LiveDjState) =>
+      d.masterDj.punch_in === "beat_repeat_eighth" ||
+      d.masterDj.punch_in === "beat_repeat_sixteenth" ||
+      d.masterDj.punch_in === "beat_repeat_quarter";
+    list.push({
+      id: "dj_punch_beat_repeat",
+      label: "Beat Repeat 1/8",
+      shortTitle: "REP 1/8",
+      category: "tension",
+      instruction:
+        "Tartamudeo de club: activa 1/8 REP en Punch-In FX para disparar un stutter rítmico al cierre de la frase.",
+      compactInstruction: "Punch-In FX → 1/8 REP",
+      actionLabel: "Activar 1/8 REP",
+      quantizeToBar1: false,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_punch_in", "Mantén 1/8 REP en Punch-In FX"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.setPunchInFx?.("beat_repeat_eighth");
+      },
+    });
+  }
+
+  if (
+    (analysis.phase === "buildup" || analysis.phase === "peak") &&
+    dj.masterDj.punch_in === "off"
+  ) {
+    const isFulfilledDj = (d: LiveDjState) => d.masterDj.punch_in === "tape_stop";
+    list.push({
+      id: "dj_punch_tape_stop",
+      label: "Tape Stop",
+      shortTitle: "TAPE STOP",
+      category: "drop",
+      instruction:
+        "Freno de cinta dramático: dispara TAPE STOP en Punch-In FX justo antes de soltar el siguiente compás.",
+      compactInstruction: "Punch-In FX → TAPE STOP",
+      actionLabel: "Tape Stop",
+      quantizeToBar1: false,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_punch_in", "Mantén TAPE STOP en Punch-In FX"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.setPunchInFx?.("tape_stop");
+      },
+    });
+  }
+
+  if (
+    analysis.phase === "peak" ||
+    analysis.phase === "buildup" ||
+    analysis.phase === "breakdown"
+  ) {
+    const targetRelease: ReleaseFx =
+      dj.masterDj.release_fx === "echo_out" ? "backspin" : "echo_out";
+    const relName = targetRelease === "backspin" ? "Backspin" : "Echo Out";
+    const isFulfilledDj = (d: LiveDjState, base?: LiveDjState) =>
+      d.masterDj.release_fx !== "off" &&
+      (base ? d.masterDj.release_fx !== base.masterDj.release_fx : true);
+    list.push({
+      id: "dj_release_echo",
+      label: `Release FX · ${relName}`,
+      shortTitle: targetRelease === "backspin" ? "BACKSPIN" : "ECHO OUT",
+      category: "fx",
+      instruction: `Cierra la frase con cola de DJ: selecciona y dispara ${relName.toUpperCase()} en Release FX.`,
+      compactInstruction: `Disparar Release FX (${relName})`,
+      actionLabel: `Disparar ${relName}`,
+      quantizeToBar1: false,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(
+          ctx,
+          "dj_release_fx",
+          `Elige ${relName.toUpperCase()} y pulsa TRIGGER en Release FX`
+        ),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d, baseD) => Boolean(d && isFulfilledDj(d, baseD)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.updateMasterDj?.({ release_fx: targetRelease });
+        h.triggerReleaseFx?.(targetRelease);
+      },
+    });
+  }
+
+  if (
+    (analysis.phase === "groove" || analysis.phase === "peak") &&
+    !dj.looper.frozen
+  ) {
+    const isFulfilledDj = (d: LiveDjState) => d.looper.frozen;
+    list.push({
+      id: "dj_looper_freeze",
+      label: "Freeze Loop (1B)",
+      shortTitle: "FREEZE 1B",
+      category: "groove",
+      instruction:
+        "Congela 1 compás en Transition Looper para cambiar patrones en vivo sin cortar la pista.",
+      compactInstruction: "Transition Looper → FREEZE 1B",
+      actionLabel: "Freeze Loop 1B",
+      quantizeToBar1: false,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(ctx, "dj_looper", "Pulsa FREEZE 1B en Transition Looper"),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d) => Boolean(d && isFulfilledDj(d)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.toggleTransitionFreeze?.(1);
+      },
+    });
+  }
+
+  if (inGroove && !isControlAllActive(dj.controlAll)) {
+    const isFulfilledDj = (d: LiveDjState, base?: LiveDjState) => {
+      const active = isControlAllActive(d.controlAll);
+      if (!base) return active;
+      return (
+        active &&
+        (Math.abs(d.controlAll.filter - base.controlAll.filter) >= 0.08 ||
+          Math.abs(d.controlAll.send - base.controlAll.send) >= 0.08 ||
+          Math.abs(d.controlAll.drive - base.controlAll.drive) >= 0.08 ||
+          Math.abs(d.controlAll.decay - base.controlAll.decay) >= 0.08 ||
+          Math.abs(d.controlAll.tune - base.controlAll.tune) >= 0.08)
+      );
+    };
+    list.push({
+      id: "dj_control_all",
+      label: "Control All (Safe Kick)",
+      shortTitle: "CTRL ALL",
+      category: "fx",
+      instruction:
+        "Esculpe todo el kit a la vez con SAFE KICK activo: sube FILTER, SEND y DRIVE en Control All.",
+      compactInstruction: "Control All macro (Safe Kick ON)",
+      actionLabel: "Activar Control All",
+      quantizeToBar1: false,
+      supportsUndo: true,
+      isDjPro: true,
+      resolveHighlight: (ctx) =>
+        djHighlight(
+          ctx,
+          "dj_control_all",
+          "Mueve FILTER / SEND / DRIVE en Control All (SAFE KICK activo)"
+        ),
+      isFulfilledDj,
+      isFulfilled: (_p, _b, d, baseD) => Boolean(d && isFulfilledDj(d, baseD)),
+      execute: (_p, h) => {
+        h.openDjPro?.();
+        h.updateControlAll?.({
+          safe_kick: true,
+          filter: 0.28,
+          send: 0.35,
+          drive: 0.22,
+        });
+      },
+    });
+  }
+
+  return list;
 }
 
 export function buildLiveSuggestions(
@@ -473,11 +1077,17 @@ export function buildLiveSuggestions(
   analysis: LiveAnalysis,
   staleBars: number,
   phraseBars: number,
-  recentIds: readonly string[] = []
+  recentIds: readonly string[] = [],
+  dj?: LiveDjState
 ): LiveSuggestion[] {
   const highPriority: LiveSuggestion[] = [];
   const contextual: LiveSuggestion[] = [];
   const staleUrgent = staleBars >= phraseBars;
+
+  const djRelease = dj && analysis.phase !== "empty" ? buildDjProReleaseSuggestions(dj) : [];
+  if (djRelease.length > 0) {
+    highPriority.push(...djRelease);
+  }
 
   // ============================================================================
   // 1. EMPTY PATTERN -> Start a groove
@@ -637,6 +1247,9 @@ export function buildLiveSuggestions(
         h.updateFx({ reverb_level: 0.48, delay_level: 0.36 });
       },
     });
+    if (dj) {
+      highPriority.push(...buildDjProContextualSuggestions(analysis, dj));
+    }
     return highPriority;
   }
 
@@ -1393,6 +2006,10 @@ export function buildLiveSuggestions(
       h.sendCommand({ type: "trigger_fill" });
     },
   });
+
+  if (dj) {
+    contextual.push(...buildDjProContextualSuggestions(analysis, dj));
+  }
 
   // Push recently used ideas to the end so "Otra" always brings fresh variety
   const recentSet = new Set(recentIds);
