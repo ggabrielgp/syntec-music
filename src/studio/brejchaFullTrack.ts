@@ -2,6 +2,9 @@ import {
   BassStep,
   createDefaultSongTracks,
   createEmptyPattern,
+  defaultChordSynthParams,
+  defaultLeadSynthParams,
+  defaultSynthSteps,
   DrumStep,
   DrumTrack,
   normalizePattern,
@@ -44,8 +47,11 @@ const NOTE = {
   Eb3: 51,
   F3: 53,
   Ab3: 56,
+  Bb3: 58,
   C4: 60,
+  Db4: 61,
   Eb4: 63,
+  F4: 65,
 } as const;
 
 export const BREJCHA_SCENE_B: PerformanceScene = {
@@ -81,6 +87,13 @@ interface BassHit {
   gate?: number;
 }
 
+interface SynthHit {
+  step: number;
+  note: number;
+  velocity?: number;
+  accent?: boolean;
+}
+
 function createBrejchaBasePattern(name: string, lengthSteps: 16 | 32 = 16): Pattern {
   const p = createEmptyPattern(name);
   p.bpm = BREJCHA_BPM;
@@ -94,7 +107,7 @@ function createBrejchaBasePattern(name: string, lengthSteps: 16 | 32 = 16): Patt
   p.pattern_sync = "off";
 
   const voices = p.kit.voices;
-  // BD: Surgical TR-909 High-Tech Minimal kick (tight punch, clean low-end)
+  // BD: Surgical TR-909 High-Tech Minimal kick (tight punch, clean low-end, subtle analog drift)
   voices[trackIndex("BD")] = {
     ...voices[trackIndex("BD")],
     model: "tr909",
@@ -107,6 +120,7 @@ function createBrejchaBasePattern(name: string, lengthSteps: 16 | 32 = 16): Patt
     reverb_send: 0.06,
     overdrive_on: true,
     overdrive_send: 0.34,
+    drift: 0.10,
   };
   // SD: Crisp dry minimal snare
   voices[trackIndex("SD")] = {
@@ -255,6 +269,58 @@ function applyBassHits(pattern: Pattern, hits: BassHit[]): void {
     };
   }
 }
+
+function applyChordHits(pattern: Pattern, hits: SynthHit[]): void {
+  const steps = pattern.chord_steps ?? defaultSynthSteps();
+  for (const h of hits) {
+    if (h.step < 0 || h.step >= 32) continue;
+    steps[h.step] = {
+      active: true,
+      note: h.note,
+      velocity: h.velocity ?? 0.84,
+      accent: Boolean(h.accent),
+    };
+  }
+  pattern.chord_steps = steps;
+}
+
+function applyLeadHits(pattern: Pattern, hits: SynthHit[]): void {
+  const steps = pattern.lead_steps ?? defaultSynthSteps();
+  for (const h of hits) {
+    if (h.step < 0 || h.step >= 32) continue;
+    steps[h.step] = {
+      active: true,
+      note: h.note,
+      velocity: h.velocity ?? 0.86,
+      accent: Boolean(h.accent),
+    };
+  }
+  pattern.lead_steps = steps;
+}
+
+// High-Tech Minimal syncopated Fm -> Db -> Bbm -> F FM pluck motif (32 steps)
+const BREJCHA_LEAD_PLUCK_32: SynthHit[] = [
+  // Fm (steps 0..7)
+  { step: 2, note: NOTE.F3, velocity: 0.84 },
+  { step: 3, note: NOTE.C4, velocity: 0.9, accent: true },
+  { step: 6, note: NOTE.Ab3, velocity: 0.84 },
+  { step: 7, note: NOTE.F4, velocity: 0.92, accent: true },
+  // Db (steps 8..15)
+  { step: 10, note: NOTE.Db4, velocity: 0.9, accent: true },
+  { step: 11, note: NOTE.Ab3, velocity: 0.82 },
+  { step: 14, note: NOTE.F4, velocity: 0.92, accent: true },
+  { step: 15, note: NOTE.Db4, velocity: 0.84 },
+  // Bbm (steps 16..23)
+  { step: 18, note: NOTE.Bb3, velocity: 0.86 },
+  { step: 19, note: NOTE.Db4, velocity: 0.9, accent: true },
+  { step: 22, note: NOTE.F4, velocity: 0.92, accent: true },
+  { step: 23, note: NOTE.Bb3, velocity: 0.82 },
+  // F turnaround (steps 24..31)
+  { step: 26, note: NOTE.F3, velocity: 0.86 },
+  { step: 27, note: NOTE.C4, velocity: 0.92, accent: true },
+  { step: 30, note: NOTE.Eb4, velocity: 0.94, accent: true },
+  { step: 31, note: NOTE.F4, velocity: 0.96, accent: true },
+];
 
 function fourOnFloorBd(steps: number): DrumHit[] {
   const out: DrumHit[] = [];
@@ -442,6 +508,40 @@ export function buildBrejchaPatterns(): Pattern[] {
     { track: "TOM", step: 31, accent: true, velocity: 0.88 },
   ]);
   applyBassHits(drop1, [...BREJCHA_BASS_BAR1, ...BREJCHA_BASS_BAR2]);
+  // Lush Joker Mask dark minor pad bed + iconic stereo High-Tech Minimal FM pluck
+  drop1.chord_synth = {
+    ...defaultChordSynthParams(),
+    chord_type: "minor",
+    shape: 0.38,
+    cutoff: 0.4,
+    resonance: 0.24,
+    decay: 0.72,
+    sidechain: 0.65,
+    level: 0.48,
+    delay_send: 0.36,
+    reverb_send: 0.5,
+    muted: false,
+  };
+  applyChordHits(drop1, [
+    { step: 0, note: NOTE.F2, velocity: 0.86, accent: true },
+    { step: 8, note: NOTE.Db2, velocity: 0.82 },
+    { step: 16, note: NOTE.Bb1, velocity: 0.86, accent: true },
+    { step: 24, note: NOTE.C2, velocity: 0.84 },
+  ]);
+  drop1.lead_synth = {
+    ...defaultLeadSynthParams(),
+    engine: "fm_pluck",
+    timbre: 0.62,
+    cutoff: 0.7,
+    decay: 0.3,
+    drive: 0.22,
+    sidechain: 0.58,
+    level: 0.54,
+    delay_send: 0.62,
+    reverb_send: 0.36,
+    muted: false,
+  };
+  applyLeadHits(drop1, BREJCHA_LEAD_PLUCK_32);
   drop1.rhythm_accent_steps ??= Array(32).fill(false);
   for (const s of [0, 4, 8, 12, 16, 20, 24, 28, 30]) {
     drop1.rhythm_accent_steps[s] = true;
@@ -475,6 +575,45 @@ export function buildBrejchaPatterns(): Pattern[] {
   drop2Peak.bass.cutoff = 0.52;
   drop2Peak.bass.resonance = 0.74;
   drop2Peak.bass.overdrive_send = 0.54;
+  // Peak climax dark minor pad + elevated FM pluck motif
+  drop2Peak.chord_synth = {
+    ...defaultChordSynthParams(),
+    chord_type: "minor",
+    shape: 0.42,
+    cutoff: 0.48,
+    resonance: 0.28,
+    decay: 0.76,
+    sidechain: 0.65,
+    level: 0.5,
+    delay_send: 0.4,
+    reverb_send: 0.54,
+    muted: false,
+  };
+  applyChordHits(drop2Peak, [
+    { step: 0, note: NOTE.F2, velocity: 0.9, accent: true },
+    { step: 8, note: NOTE.Db2, velocity: 0.86 },
+    { step: 16, note: NOTE.Bb1, velocity: 0.9, accent: true },
+    { step: 24, note: NOTE.C2, velocity: 0.88, accent: true },
+  ]);
+  drop2Peak.lead_synth = {
+    ...defaultLeadSynthParams(),
+    engine: "fm_pluck",
+    timbre: 0.68,
+    cutoff: 0.78,
+    decay: 0.32,
+    drive: 0.28,
+    sidechain: 0.58,
+    level: 0.56,
+    delay_send: 0.66,
+    reverb_send: 0.4,
+    muted: false,
+  };
+  applyLeadHits(drop2Peak, [
+    ...BREJCHA_LEAD_PLUCK_32,
+    { step: 13, note: NOTE.Ab3, velocity: 0.84 },
+    { step: 21, note: NOTE.Db4, velocity: 0.86 },
+    { step: 29, note: NOTE.Ab3, velocity: 0.88, accent: true },
+  ]);
   drop2Peak.rhythm_accent_steps ??= Array(32).fill(false);
   for (const s of [0, 4, 8, 12, 16, 20, 24, 28, 30, 31]) {
     drop2Peak.rhythm_accent_steps[s] = true;
@@ -508,6 +647,49 @@ export function buildBrejchaPatterns(): Pattern[] {
   breakdown.bass.resonance = 0.72;
   breakdown.fx.reverb_level = 0.52;
   breakdown.fx.delay_level = 0.48;
+  // Lush Joker Mask dark pad + hypnotic filtered stereo FM pluck
+  breakdown.chord_synth = {
+    ...defaultChordSynthParams(),
+    chord_type: "minor",
+    shape: 0.36,
+    cutoff: 0.38,
+    resonance: 0.26,
+    decay: 0.86,
+    sidechain: 0.65,
+    level: 0.54,
+    delay_send: 0.44,
+    reverb_send: 0.66,
+    muted: false,
+  };
+  applyChordHits(breakdown, [
+    { step: 0, note: NOTE.F2, velocity: 0.88, accent: true },
+    { step: 4, note: NOTE.Db2, velocity: 0.82 },
+    { step: 8, note: NOTE.Bb1, velocity: 0.86, accent: true },
+    { step: 12, note: NOTE.C2, velocity: 0.84 },
+  ]);
+  breakdown.lead_synth = {
+    ...defaultLeadSynthParams(),
+    engine: "fm_pluck",
+    timbre: 0.54,
+    cutoff: 0.56,
+    decay: 0.4,
+    drive: 0.16,
+    sidechain: 0.58,
+    level: 0.5,
+    delay_send: 0.68,
+    reverb_send: 0.52,
+    muted: false,
+  };
+  applyLeadHits(breakdown, [
+    { step: 2, note: NOTE.F3, velocity: 0.82 },
+    { step: 3, note: NOTE.C4, velocity: 0.88, accent: true },
+    { step: 6, note: NOTE.Ab3, velocity: 0.82 },
+    { step: 7, note: NOTE.F4, velocity: 0.9, accent: true },
+    { step: 10, note: NOTE.Db4, velocity: 0.88, accent: true },
+    { step: 11, note: NOTE.Ab3, velocity: 0.8 },
+    { step: 14, note: NOTE.Eb4, velocity: 0.9, accent: true },
+    { step: 15, note: NOTE.C4, velocity: 0.84 },
+  ]);
 
   return [intro, groove, buildRoll, drop1, drop2Peak, breakdown].map((p) => normalizePattern(p));
 }

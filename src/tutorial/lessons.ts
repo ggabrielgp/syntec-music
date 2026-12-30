@@ -1,17 +1,27 @@
 import {
   BassParams,
   BassStep,
+  ChordSynthParams,
   createEmptyPattern,
+  defaultChordSynthParams,
+  defaultFxSteps,
+  defaultLeadSynthParams,
+  defaultSynthSteps,
   DrumStep,
   DrumTrack,
+  DrumVoiceModel,
   DrumVoiceParams,
   FxParams,
+  FxSeqStep,
+  LeadSynthParams,
   Pattern,
+  PunchInFx,
   ScaleLockParams,
   SelectedTrack,
   SongArrangement,
   StepMotion,
   SubStepMode,
+  SynthNoteStep,
   trackIndex,
 } from "../types/t8";
 import { type BrejchaTutorialStudioAction } from "../studio/brejchaFullTrack";
@@ -224,6 +234,26 @@ export interface DrumHitSpec {
   velocity?: number;
   sub_step?: SubStepMode;
   sub_step_probability?: number;
+  lock_tune?: number | null;
+  lock_decay?: number | null;
+  lock_attack?: number | null;
+  lock_drive?: number | null;
+  lock_model?: DrumVoiceModel | null;
+  lock_note?: number | null;
+}
+
+export interface SynthNoteStepSpec {
+  step: number;
+  note: number;
+  velocity?: number;
+  accent?: boolean;
+}
+
+export interface FxSeqStepSpec {
+  step: number;
+  punch_in: PunchInFx;
+  x?: number;
+  y?: number;
 }
 
 export interface BassHitSpec {
@@ -432,12 +462,20 @@ export interface LessonRecipe {
     lastStep?: number;
     bassLastStep?: number;
     rhythmAccentSteps?: number[];
+    kitMorph?: number;
+    rhythmAccent?: number;
     drumHits?: DrumHitSpec[];
     bassHits?: BassHitSpec[];
     drums?: Partial<Record<DrumTrack, Partial<DrumVoiceParams>>>;
     bass?: Partial<BassParams>;
     fx?: Partial<FxParams>;
     motionSteps?: Record<number, StepMotion>;
+    chordSynth?: Partial<ChordSynthParams>;
+    chordSteps?: SynthNoteStepSpec[];
+    leadSynth?: Partial<LeadSynthParams>;
+    leadSteps?: SynthNoteStepSpec[];
+    fxSeqEnabled?: boolean;
+    fxSteps?: FxSeqStepSpec[];
   };
   customSteps?: (difficulty: TutorialDifficulty) => TutorialStep[];
 }
@@ -446,7 +484,7 @@ const KNOB_TOLERANCE_NORMALIZED = 0.04;
 const KNOB_TOLERANCE_PITCH = 0.5;
 
 export function drumStepValue(hit: DrumHitSpec): DrumStep {
-  return {
+  const step: DrumStep = {
     active: true,
     velocity: hit.velocity ?? 0.88,
     accent: hit.accent ?? false,
@@ -454,6 +492,13 @@ export function drumStepValue(hit: DrumHitSpec): DrumStep {
     sub_step: hit.sub_step ?? "off",
     sub_step_probability: hit.sub_step_probability ?? 100,
   };
+  if (hit.lock_tune !== undefined) step.lock_tune = hit.lock_tune;
+  if (hit.lock_decay !== undefined) step.lock_decay = hit.lock_decay;
+  if (hit.lock_attack !== undefined) step.lock_attack = hit.lock_attack;
+  if (hit.lock_drive !== undefined) step.lock_drive = hit.lock_drive;
+  if (hit.lock_model !== undefined) step.lock_model = hit.lock_model;
+  if (hit.lock_note !== undefined) step.lock_note = hit.lock_note;
+  return step;
 }
 
 export function bassStepValue(hit: BassHitSpec): BassStep {
@@ -1022,6 +1067,82 @@ export function buildPatternFromRecipe(recipe: LessonRecipe, nameOverride?: stri
           pattern.motion_steps[step] = { ...pattern.motion_steps[step], ...motion };
         }
       }
+    }
+    if (ext.kitMorph !== undefined) {
+      pattern.kit.kit_morph = ext.kitMorph;
+    }
+    if (ext.rhythmAccent !== undefined) {
+      pattern.kit.rhythm_accent = ext.rhythmAccent;
+    }
+    if (ext.chordSynth || ext.chordSteps?.length) {
+      const baseChord = pattern.chord_synth ?? defaultChordSynthParams();
+      pattern.chord_synth = {
+        ...baseChord,
+        ...ext.chordSynth,
+        muted:
+          ext.chordSynth?.muted !== undefined
+            ? ext.chordSynth.muted
+            : ext.chordSteps?.length
+              ? false
+              : baseChord.muted,
+      };
+    }
+    if (ext.chordSteps?.length) {
+      const chordSteps: SynthNoteStep[] = defaultSynthSteps();
+      for (const hit of ext.chordSteps) {
+        if (hit.step >= 0 && hit.step < chordSteps.length) {
+          chordSteps[hit.step] = {
+            active: true,
+            note: hit.note,
+            velocity: hit.velocity ?? 0.85,
+            accent: Boolean(hit.accent),
+          };
+        }
+      }
+      pattern.chord_steps = chordSteps;
+    }
+    if (ext.leadSynth || ext.leadSteps?.length) {
+      const baseLead = pattern.lead_synth ?? defaultLeadSynthParams();
+      pattern.lead_synth = {
+        ...baseLead,
+        ...ext.leadSynth,
+        muted:
+          ext.leadSynth?.muted !== undefined
+            ? ext.leadSynth.muted
+            : ext.leadSteps?.length
+              ? false
+              : baseLead.muted,
+      };
+    }
+    if (ext.leadSteps?.length) {
+      const leadSteps: SynthNoteStep[] = defaultSynthSteps();
+      for (const hit of ext.leadSteps) {
+        if (hit.step >= 0 && hit.step < leadSteps.length) {
+          leadSteps[hit.step] = {
+            active: true,
+            note: hit.note,
+            velocity: hit.velocity ?? 0.85,
+            accent: Boolean(hit.accent),
+          };
+        }
+      }
+      pattern.lead_steps = leadSteps;
+    }
+    if (ext.fxSteps?.length) {
+      const fxSteps: FxSeqStep[] = defaultFxSteps();
+      for (const hit of ext.fxSteps) {
+        if (hit.step >= 0 && hit.step < fxSteps.length) {
+          fxSteps[hit.step] = {
+            punch_in: hit.punch_in,
+            x: hit.x ?? 0.5,
+            y: hit.y ?? 0.5,
+          };
+        }
+      }
+      pattern.fx_steps = fxSteps;
+      pattern.fx_seq_enabled = ext.fxSeqEnabled ?? true;
+    } else if (ext.fxSeqEnabled !== undefined) {
+      pattern.fx_seq_enabled = ext.fxSeqEnabled;
     }
   }
 

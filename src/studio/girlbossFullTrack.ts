@@ -2,6 +2,9 @@ import {
   BassStep,
   createDefaultSongTracks,
   createEmptyPattern,
+  defaultChordSynthParams,
+  defaultLeadSynthParams,
+  defaultSynthSteps,
   DrumStep,
   DrumTrack,
   normalizePattern,
@@ -33,6 +36,10 @@ const NOTE = {
   Cs3: 49,
   F3: 53,
   Fs3: 54,
+  As3: 58,
+  Cs4: 61,
+  F4: 65,
+  Fs4: 66,
 } as const;
 
 export const GIRLBOSS_SCENE_B: PerformanceScene = {
@@ -68,6 +75,13 @@ interface BassHit {
   gate?: number;
 }
 
+interface SynthHit {
+  step: number;
+  note: number;
+  velocity?: number;
+  accent?: boolean;
+}
+
 function createGirlbossBasePattern(name: string, lengthSteps: 16 | 32 = 16): Pattern {
   const p = createEmptyPattern(name);
   p.bpm = GIRLBOSS_BPM;
@@ -81,19 +95,20 @@ function createGirlbossBasePattern(name: string, lengthSteps: 16 | 32 = 16): Pat
   p.pattern_sync = "off";
 
   const voices = p.kit.voices;
-  // BD: Heavy TR-909 warehouse kick
+  // BD: Punchy TR-909 warehouse kick (Intro/Groove/Build; Drops upgrade to hard_rumble)
   voices[trackIndex("BD")] = {
     ...voices[trackIndex("BD")],
     model: "tr909",
     level: 1.0,
     tune: 0.38,
-    decay: 0.74,
+    decay: 0.68,
     tone: 0.56,
     attack: 0.76,
     delay_send: 0.0,
     reverb_send: 0.12,
     overdrive_on: true,
     overdrive_send: 0.62,
+    drift: 0.08,
   };
   // SD: Punchy TR-909 snare
   voices[trackIndex("SD")] = {
@@ -235,6 +250,34 @@ function applyBassHits(pattern: Pattern, hits: BassHit[]): void {
       probability: 100,
     };
   }
+}
+
+function applyChordHits(pattern: Pattern, hits: SynthHit[]): void {
+  const steps = pattern.chord_steps ?? defaultSynthSteps();
+  for (const h of hits) {
+    if (h.step < 0 || h.step >= 32) continue;
+    steps[h.step] = {
+      active: true,
+      note: h.note,
+      velocity: h.velocity ?? 0.85,
+      accent: Boolean(h.accent),
+    };
+  }
+  pattern.chord_steps = steps;
+}
+
+function applyLeadHits(pattern: Pattern, hits: SynthHit[]): void {
+  const steps = pattern.lead_steps ?? defaultSynthSteps();
+  for (const h of hits) {
+    if (h.step < 0 || h.step >= 32) continue;
+    steps[h.step] = {
+      active: true,
+      note: h.note,
+      velocity: h.velocity ?? 0.86,
+      accent: Boolean(h.accent),
+    };
+  }
+  pattern.lead_steps = steps;
 }
 
 function fourOnFloorBd(steps: number): DrumHit[] {
@@ -399,10 +442,12 @@ export function buildGirlbossPatterns(): Pattern[] {
   const drop1 = createGirlbossBasePattern("GIRLBOSS Drop 1", 32);
   drop1.kit.voices[trackIndex("BD")] = {
     ...drop1.kit.voices[trackIndex("BD")],
+    model: "hard_rumble",
     attack: 0.82,
     overdrive_on: true,
     overdrive_send: 0.82,
     decay: 0.78,
+    drift: 0.15,
   };
   applyDrumHits(drop1, [
     ...fourOnFloorBd(32),
@@ -434,6 +479,49 @@ export function buildGirlbossPatterns(): Pattern[] {
   drop1.bass.resonance = 0.8;
   drop1.bass.env_mod = 0.9;
   drop1.bass.overdrive_send = 0.76;
+  // Subtle dark Bbm tension chord stabs + sharp industrial FM rave lead accents
+  drop1.chord_synth = {
+    ...defaultChordSynthParams(),
+    chord_type: "minor",
+    shape: 0.56,
+    cutoff: 0.36,
+    resonance: 0.38,
+    decay: 0.54,
+    sidechain: 0.78,
+    level: 0.46,
+    delay_send: 0.38,
+    reverb_send: 0.58,
+    muted: false,
+  };
+  applyChordHits(drop1, [
+    { step: 0, note: NOTE.As2, velocity: 0.86, accent: true },
+    { step: 12, note: NOTE.Fs2, velocity: 0.78 },
+    { step: 16, note: NOTE.As2, velocity: 0.88, accent: true },
+    { step: 28, note: NOTE.F2, velocity: 0.82 },
+  ]);
+  drop1.lead_synth = {
+    ...defaultLeadSynthParams(),
+    engine: "fm_pluck",
+    timbre: 0.72,
+    cutoff: 0.68,
+    decay: 0.26,
+    drive: 0.48,
+    sidechain: 0.72,
+    level: 0.48,
+    delay_send: 0.54,
+    reverb_send: 0.44,
+    muted: false,
+  };
+  applyLeadHits(drop1, [
+    { step: 2, note: NOTE.As3, velocity: 0.86 },
+    { step: 6, note: NOTE.Cs4, velocity: 0.84 },
+    { step: 11, note: NOTE.F4, velocity: 0.92, accent: true },
+    { step: 14, note: NOTE.As3, velocity: 0.82 },
+    { step: 18, note: NOTE.As3, velocity: 0.88 },
+    { step: 22, note: NOTE.Cs4, velocity: 0.86 },
+    { step: 27, note: NOTE.Fs4, velocity: 0.96, accent: true },
+    { step: 29, note: NOTE.F4, velocity: 0.9, accent: true },
+  ]);
   drop1.motion_enabled = true;
   drop1.motion_steps[11] = { cutoff: 0.58 };
   drop1.motion_steps[13] = { cutoff: 0.48 };
@@ -446,10 +534,12 @@ export function buildGirlbossPatterns(): Pattern[] {
   const drop2 = createGirlbossBasePattern("GIRLBOSS Drop 2 Climax", 32);
   drop2.kit.voices[trackIndex("BD")] = {
     ...drop2.kit.voices[trackIndex("BD")],
+    model: "hard_rumble",
     attack: 0.86,
     overdrive_on: true,
     overdrive_send: 0.88,
     decay: 0.8,
+    drift: 0.15,
   };
   applyDrumHits(drop2, [
     ...fourOnFloorBd(32),
@@ -503,6 +593,53 @@ export function buildGirlbossPatterns(): Pattern[] {
   drop2.bass.overdrive_send = 0.86;
   drop2.bass.overdrive = 0.86;
   drop2.fx.overdrive_drive = 0.58;
+  // Ominous dark Bbm warehouse chords + peak industrial FM rave stabs
+  drop2.chord_synth = {
+    ...defaultChordSynthParams(),
+    chord_type: "minor",
+    shape: 0.62,
+    cutoff: 0.44,
+    resonance: 0.44,
+    decay: 0.6,
+    sidechain: 0.78,
+    level: 0.5,
+    delay_send: 0.42,
+    reverb_send: 0.62,
+    muted: false,
+  };
+  applyChordHits(drop2, [
+    { step: 0, note: NOTE.As2, velocity: 0.9, accent: true },
+    { step: 8, note: NOTE.Fs2, velocity: 0.84 },
+    { step: 16, note: NOTE.As2, velocity: 0.92, accent: true },
+    { step: 24, note: NOTE.F2, velocity: 0.86 },
+    { step: 28, note: NOTE.Fs2, velocity: 0.9, accent: true },
+  ]);
+  drop2.lead_synth = {
+    ...defaultLeadSynthParams(),
+    engine: "fm_pluck",
+    timbre: 0.78,
+    cutoff: 0.76,
+    decay: 0.3,
+    drive: 0.56,
+    sidechain: 0.72,
+    level: 0.52,
+    delay_send: 0.58,
+    reverb_send: 0.48,
+    muted: false,
+  };
+  applyLeadHits(drop2, [
+    { step: 2, note: NOTE.As3, velocity: 0.9, accent: true },
+    { step: 6, note: NOTE.Cs4, velocity: 0.88 },
+    { step: 10, note: NOTE.F4, velocity: 0.92, accent: true },
+    { step: 11, note: NOTE.Fs4, velocity: 0.94, accent: true },
+    { step: 14, note: NOTE.Cs4, velocity: 0.86 },
+    { step: 18, note: NOTE.As3, velocity: 0.92, accent: true },
+    { step: 22, note: NOTE.F4, velocity: 0.9 },
+    { step: 26, note: NOTE.Fs4, velocity: 0.96, accent: true },
+    { step: 27, note: NOTE.F4, velocity: 0.94, accent: true },
+    { step: 30, note: NOTE.Cs4, velocity: 0.9 },
+    { step: 31, note: NOTE.As3, velocity: 0.92, accent: true },
+  ]);
   drop2.motion_enabled = true;
   drop2.motion_steps[3] = { cutoff: 0.72, resonance: 0.92 };
   drop2.motion_steps[11] = { cutoff: 0.74, resonance: 0.9 };
@@ -536,6 +673,25 @@ export function buildGirlbossPatterns(): Pattern[] {
   breakdown.bass.env_mod = 0.78;
   breakdown.bass.delay_send = 0.58;
   breakdown.bass.reverb_send = 0.66;
+  // Dark atmospheric Bbm cathedral drone pad
+  breakdown.chord_synth = {
+    ...defaultChordSynthParams(),
+    chord_type: "minor",
+    shape: 0.48,
+    cutoff: 0.32,
+    resonance: 0.34,
+    decay: 0.88,
+    sidechain: 0.78,
+    level: 0.52,
+    delay_send: 0.46,
+    reverb_send: 0.74,
+    muted: false,
+  };
+  applyChordHits(breakdown, [
+    { step: 0, note: NOTE.As2, velocity: 0.88, accent: true },
+    { step: 8, note: NOTE.Fs2, velocity: 0.84 },
+    { step: 12, note: NOTE.F2, velocity: 0.82 },
+  ]);
   breakdown.fx.reverb_level = 0.68;
   breakdown.fx.delay_level = 0.52;
   breakdown.fx.sidechain_depth = 0.2;

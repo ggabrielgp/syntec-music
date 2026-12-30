@@ -28,7 +28,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
     artist: "KI/KI (2024)",
     bpm: 145,
     blurb: "Acid rave moderno a 145 BPM en C#m: 303 chillón con slides/ties, 909 imparable y barrido Motion",
-    presetTagline: "Réplica T-8 · Acid Techno (145 BPM · C#m) — 303 32-pasos con overdrive, 16d delay y filtro en movimiento",
+    presetTagline: "Réplica T-8+ · Acid Techno (145 BPM · C#m) — 303 32-pasos, FM trance stabs, BD drift y climax beat-repeat",
     bd: {
       hits: [
         { track: "BD", step: 0, accent: true, velocity: 1.0 },
@@ -239,7 +239,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         { step: 31, note: 37, accent: true },
       ],
       drums: {
-        BD: { level: 0.96, pan: 0, delay_send: 0.04, reverb_send: 0.08, attack: 0.84 },
+        BD: { level: 0.96, pan: 0, delay_send: 0.04, reverb_send: 0.08, attack: 0.84, drift: 0.14 },
         SD: { level: 0.74, pan: -0.06, delay_send: 0.16, reverb_send: 0.34, snappy: 0.78 },
         HC: { level: 0.78, pan: 0.12, delay_send: 0.24, reverb_send: 0.36 },
         CH: { level: 0.56, pan: -0.18, decay: 0.16, delay_send: 0.14 },
@@ -266,6 +266,36 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         sidechain_dg_fx: 0.36,
         master_volume: 0.86,
       },
+      leadSynth: {
+        engine: "fm_pluck",
+        timbre: 0.68,
+        cutoff: 0.78,
+        decay: 0.34,
+        drive: 0.38,
+        sidechain: 0.68,
+        level: 0.54,
+        delay_send: 0.52,
+        reverb_send: 0.42,
+        muted: false,
+      },
+      leadSteps: [
+        // Hypnotic rave trance stab accents in C#m (C#4=61, E4=64, G#4=68)
+        { step: 2, note: 61, velocity: 0.88, accent: true },
+        { step: 6, note: 64, velocity: 0.84 },
+        { step: 10, note: 68, velocity: 0.9, accent: true },
+        { step: 14, note: 64, velocity: 0.82 },
+        { step: 18, note: 61, velocity: 0.9, accent: true },
+        { step: 22, note: 64, velocity: 0.86 },
+        { step: 24, note: 68, velocity: 0.92, accent: true },
+        { step: 26, note: 68, velocity: 0.82 },
+        { step: 28, note: 64, velocity: 0.84 },
+        { step: 30, note: 61, velocity: 0.94, accent: true },
+      ],
+      fxSeqEnabled: true,
+      fxSteps: [
+        { step: 30, punch_in: "beat_repeat_sixteenth", x: 0.72, y: 0.64 },
+        { step: 31, punch_in: "beat_repeat_sixteenth", x: 0.84, y: 0.74 },
+      ],
       motionSteps: {
         0: { cutoff: 0.34, resonance: 0.82 },
         4: { cutoff: 0.4, resonance: 0.84 },
@@ -291,7 +321,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
     artist: "FISHER (2018)",
     bpm: 125,
     blurb: "Himno Tech-House en Gm a 125 BPM: bombo 909 seco, clap quirúrgico y el gancho F#1→G1 con Motion",
-    presetTagline: "Réplica T-8 · Tech House (125 BPM · Gm) — drop F#1→G1 con ties/slides, Motion stab y sidechain pesado",
+    presetTagline: "Réplica T-8+ · Tech House (125 BPM · Gm) — drop F#1→G1, horn stab supersaw, chord Gm y sidechain pesado",
     bd: {
       hits: [
         { track: "BD", step: 0, accent: true, velocity: 0.98 },
@@ -506,6 +536,51 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         delay_division: 5,
         master_volume: 0.86,
       },
+      chordSynth: {
+        chord_type: "minor",
+        shape: 0.56,
+        cutoff: 0.58,
+        resonance: 0.34,
+        decay: 0.22,
+        sidechain: 0.72,
+        level: 0.48,
+        delay_send: 0.22,
+        reverb_send: 0.22,
+        muted: false,
+      },
+      chordSteps: [
+        // Tight Gm stab accents (G2=43)
+        { step: 0, note: 43, velocity: 0.88, accent: true },
+        { step: 8, note: 43, velocity: 0.82 },
+        { step: 16, note: 43, velocity: 0.9, accent: true },
+        { step: 24, note: 43, velocity: 0.84 },
+        { step: 27, note: 43, velocity: 0.92, accent: true },
+      ],
+      leadSynth: {
+        engine: "supersaw",
+        timbre: 0.72,
+        cutoff: 0.68,
+        decay: 0.36,
+        drive: 0.66,
+        sidechain: 0.74,
+        level: 0.6,
+        delay_send: 0.24,
+        reverb_send: 0.26,
+        muted: false,
+      },
+      leadSteps: [
+        // Iconic blaring tech-house horn/brass stabs (F#3=54, G3=55)
+        { step: 3, note: 54, velocity: 0.88 },
+        { step: 4, note: 55, velocity: 0.96, accent: true },
+        { step: 11, note: 54, velocity: 0.86 },
+        { step: 14, note: 54, velocity: 0.92, accent: true },
+        { step: 15, note: 55, velocity: 0.9 },
+        { step: 19, note: 54, velocity: 0.88 },
+        { step: 20, note: 55, velocity: 0.96, accent: true },
+        { step: 27, note: 55, velocity: 0.98, accent: true },
+        { step: 30, note: 54, velocity: 0.94, accent: true },
+        { step: 31, note: 55, velocity: 0.96, accent: true },
+      ],
       motionSteps: {
         // Horn-stab cutoff + env_mod accent bursts on key drop steps
         0: { cutoff: 0.52, env_mod: 0.84 },
@@ -536,7 +611,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
     artist: "Gesaffelstein (2013)",
     bpm: 109,
     blurb: "Marcha electro industrial a 109 BPM en Am: caja cavernosa, noise-tom metálico y riff cuadrado abrasivo",
-    presetTagline: "Réplica T-8 · Electro Industrial (109 BPM · Am) — marcha oscura 32-pasos, caja saturada y bajo cuadrado",
+    presetTagline: "Réplica T-8+ · Electro Industrial (109 BPM · Am) — BD FM-Punch con drift, stabs FM metálicos y crush industrial",
     bd: {
       hits: [
         { track: "BD", step: 0, accent: true, velocity: 1.0 },
@@ -728,7 +803,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         { step: 31, note: 33, accent: true },
       ],
       drums: {
-        BD: { model: "tr808", level: 0.98, tune: 0.34, decay: 0.66, attack: 0.88, overdrive_on: true, overdrive_send: 0.58 },
+        BD: { model: "fm_punch", level: 0.98, tune: 0.34, decay: 0.66, attack: 0.88, overdrive_on: true, overdrive_send: 0.58, drift: 0.18 },
         SD: { model: "tr909", level: 0.92, snappy: 0.92, overdrive_on: true, overdrive_send: 0.68, reverb_send: 0.72, delay_send: 0.24 },
         HC: { model: "tr808", hc_mode: "noise_tom", level: 0.82, pan: -0.14, reverb_send: 0.64, delay_send: 0.26 },
         TOM: { model: "tr808", tom_mode: "tom1", level: 0.78, pan: 0.18, reverb_send: 0.48 },
@@ -756,6 +831,36 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         sidechain_dg_bass: 0.62,
         master_volume: 0.86,
       },
+      leadSynth: {
+        engine: "fm_pluck",
+        timbre: 0.82,
+        cutoff: 0.64,
+        decay: 0.32,
+        drive: 0.64,
+        sidechain: 0.62,
+        level: 0.54,
+        delay_send: 0.34,
+        reverb_send: 0.46,
+        muted: false,
+      },
+      leadSteps: [
+        // Cold dissonant industrial metallic stabs (E3=52, A3=57, Bb3=58)
+        { step: 0, note: 57, velocity: 0.92, accent: true },
+        { step: 3, note: 58, velocity: 0.88, accent: true },
+        { step: 6, note: 52, velocity: 0.84 },
+        { step: 10, note: 57, velocity: 0.9, accent: true },
+        { step: 14, note: 58, velocity: 0.86 },
+        { step: 16, note: 57, velocity: 0.94, accent: true },
+        { step: 19, note: 58, velocity: 0.9, accent: true },
+        { step: 22, note: 52, velocity: 0.86 },
+        { step: 26, note: 57, velocity: 0.96, accent: true },
+        { step: 28, note: 58, velocity: 0.9, accent: true },
+        { step: 30, note: 52, velocity: 0.88, accent: true },
+      ],
+      fxSeqEnabled: true,
+      fxSteps: [
+        { step: 31, punch_in: "crush", x: 0.76, y: 0.68 },
+      ],
       motionSteps: {
         0: { cutoff: 0.46, env_mod: 0.78 },
         3: { cutoff: 0.62, env_mod: 0.9 },
@@ -781,7 +886,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
     artist: "Chase & Status (2023)",
     bpm: 176,
     blurb: "DnB roller a 176 BPM en C#m: two-step demoledor, caja aguda 606/909 con redobles y sub Reese",
-    presetTagline: "Réplica T-8 · DnB / Jungle (176 BPM · C#m) — two-step 32-pasos, rolls double/flam y bajo Reese wobble",
+    presetTagline: "Réplica T-8+ · DnB / Jungle (176 BPM · C#m) — BD Zap-Sub con P-Locks, stabs supersaw y beat-repeat fill",
     bd: {
       hits: [
         { track: "BD", step: 0, accent: true, velocity: 1.0 },
@@ -926,10 +1031,13 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
       bassLastStep: 32,
       rhythmAccentSteps: [0, 4, 10, 12, 16, 20, 26, 28],
       drumHits: [
-        // Bar 2 booming 2-step roller: 16, 26, 28
-        { track: "BD", step: 16, accent: true, velocity: 1.0 },
-        { track: "BD", step: 26, accent: true, velocity: 0.96 },
-        { track: "BD", step: 28, velocity: 0.86 },
+        // Bar 1 zap_sub BD P-Locks (C#1=25, D1=26)
+        { track: "BD", step: 0, accent: true, velocity: 1.0, lock_note: 25 },
+        { track: "BD", step: 10, accent: true, velocity: 0.96, lock_note: 26 },
+        // Bar 2 booming 2-step roller with zap_sub P-Locks (C#1=25, E1=28, G#1=32)
+        { track: "BD", step: 16, accent: true, velocity: 1.0, lock_note: 25 },
+        { track: "BD", step: 26, accent: true, velocity: 0.96, lock_note: 28 },
+        { track: "BD", step: 28, velocity: 0.86, lock_note: 32 },
         // Bar 2 razor snare + ghost rolls on 23, 30, 31
         { track: "SD", step: 20, accent: true, velocity: 0.98 },
         { track: "SD", step: 23, velocity: 0.62, sub_step: "flam" },
@@ -964,7 +1072,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         { step: 31, note: 25 },
       ],
       drums: {
-        BD: { model: "tr909", level: 0.98, tune: 0.42, decay: 0.42, attack: 0.86, overdrive_on: true, overdrive_send: 0.42 },
+        BD: { model: "zap_sub", level: 0.98, tune: 0.42, decay: 0.42, attack: 0.86, overdrive_on: true, overdrive_send: 0.42 },
         SD: { model: "tr606", level: 0.9, tune: 0.76, decay: 0.28, snappy: 0.94, overdrive_on: true, overdrive_send: 0.58, reverb_send: 0.22 },
         HC: { model: "tr909", level: 0.68, pan: 0.08, reverb_send: 0.18 },
         CH: { model: "tr606", level: 0.56, pan: -0.14, decay: 0.12 },
@@ -989,6 +1097,32 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         delay_division: 5,
         master_volume: 0.85,
       },
+      leadSynth: {
+        engine: "supersaw",
+        timbre: 0.74,
+        cutoff: 0.62,
+        decay: 0.28,
+        drive: 0.74,
+        sidechain: 0.68,
+        level: 0.52,
+        delay_send: 0.22,
+        reverb_send: 0.24,
+        muted: false,
+      },
+      leadSteps: [
+        // Gritty dark DnB jump-up stabs (C#3=49, D3=50)
+        { step: 0, note: 49, velocity: 0.92, accent: true },
+        { step: 2, note: 50, velocity: 0.84 },
+        { step: 10, note: 50, velocity: 0.9, accent: true },
+        { step: 16, note: 49, velocity: 0.94, accent: true },
+        { step: 18, note: 50, velocity: 0.86 },
+        { step: 26, note: 50, velocity: 0.92, accent: true },
+        { step: 28, note: 49, velocity: 0.96, accent: true },
+      ],
+      fxSeqEnabled: true,
+      fxSteps: [
+        { step: 31, punch_in: "beat_repeat_sixteenth", x: 0.78, y: 0.7 },
+      ],
       motionSteps: {
         // Wobble modulation on cutoff/resonance/env_mod across 32 steps
         0: { cutoff: 0.28, resonance: 0.54, env_mod: 0.52 },
@@ -1017,7 +1151,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
     artist: "Stephan Bodzin (2015)",
     bpm: 121,
     blurb: "Techno melódico en Bbm a 121 BPM: línea cantante estilo Moog Sub-37, delay 8d y Motion respirando",
-    presetTagline: "Réplica T-8 · Melodic / Dub Techno (121 BPM · Bbm) — contorno Moog 32-pasos, delay 8d y reverb amplia",
+    presetTagline: "Réplica T-8+ · Melodic / Dub Techno (121 BPM · Bbm) — lead Moog supersaw 32-pasos, pad Bbm y delay 8d",
     bd: {
       hits: [
         { track: "BD", step: 0, accent: true, velocity: 0.94 },
@@ -1228,6 +1362,53 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         sidechain_dg_fx: 0.58,
         master_volume: 0.84,
       },
+      chordSynth: {
+        chord_type: "minor",
+        shape: 0.36,
+        cutoff: 0.38,
+        resonance: 0.22,
+        decay: 0.78,
+        sidechain: 0.64,
+        level: 0.48,
+        delay_send: 0.44,
+        reverb_send: 0.58,
+        muted: false,
+      },
+      chordSteps: [
+        // Warm dark low-passed Bbm pad bed (Bb2=46, Gb2=42, Ab2=44, F2=41)
+        { step: 0, note: 46, velocity: 0.86, accent: true },
+        { step: 8, note: 42, velocity: 0.82 },
+        { step: 16, note: 44, velocity: 0.86, accent: true },
+        { step: 24, note: 41, velocity: 0.82 },
+      ],
+      leadSynth: {
+        engine: "supersaw",
+        timbre: 0.54,
+        cutoff: 0.62,
+        decay: 0.64,
+        drive: 0.34,
+        sidechain: 0.58,
+        level: 0.62,
+        delay_send: 0.58,
+        reverb_send: 0.56,
+        muted: false,
+      },
+      leadSteps: [
+        // Iconic soaring Moog Sub-37 Bbm melody (Bb3=58, C4=60, Db4=61, Eb4=63, F4=65)
+        { step: 0, note: 58, velocity: 0.92, accent: true },
+        { step: 3, note: 61, velocity: 0.86 },
+        { step: 6, note: 65, velocity: 0.94, accent: true },
+        { step: 10, note: 63, velocity: 0.88 },
+        { step: 12, note: 61, velocity: 0.84 },
+        { step: 14, note: 60, velocity: 0.82 },
+        { step: 16, note: 58, velocity: 0.92, accent: true },
+        { step: 19, note: 61, velocity: 0.86 },
+        { step: 22, note: 65, velocity: 0.96, accent: true },
+        { step: 24, note: 63, velocity: 0.9, accent: true },
+        { step: 26, note: 61, velocity: 0.86 },
+        { step: 28, note: 60, velocity: 0.84 },
+        { step: 30, note: 58, velocity: 0.9, accent: true },
+      ],
       motionSteps: {
         // Breathing Moog Sub-37 filter & delay sweep across 32 steps
         0: { cutoff: 0.36, resonance: 0.48, delay_level: 0.52 },
@@ -1253,7 +1434,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
     artist: "Charlotte de Witte (2021)",
     bpm: 135,
     blurb: "Peak-time KNTXT a 135 BPM en Bbm: 909 incansable, polirritmia de low-tom y stabs 303 en ascenso",
-    presetTagline: "Réplica T-8 · Peak-Time Techno (135 BPM · Bbm) — 909 saturado, polirritmia low-tom y barrido 303",
+    presetTagline: "Réplica T-8+ · Peak-Time Techno (135 BPM · Bbm) — BD Hard-Rumble con drift, low-tom y stabs dub-techno",
     bd: {
       hits: [
         { track: "BD", step: 0, accent: true, velocity: 1.0 },
@@ -1447,7 +1628,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         { step: 31, note: 37 },
       ],
       drums: {
-        BD: { model: "tr909", level: 0.98, tune: 0.36, decay: 0.62, attack: 0.88, overdrive_on: true, overdrive_send: 0.48 },
+        BD: { model: "hard_rumble", level: 0.98, tune: 0.36, decay: 0.62, attack: 0.88, overdrive_on: true, overdrive_send: 0.48, drift: 0.15 },
         TOM: { model: "tr808", tom_mode: "tom1", level: 0.8, tune: 0.34, pan: -0.2, delay_send: 0.36, reverb_send: 0.34 },
         HC: { model: "tr909", level: 0.78, pan: 0.12, reverb_send: 0.28 },
         SD: { model: "tr909", level: 0.72, pan: -0.06, reverb_send: 0.34 },
@@ -1475,6 +1656,26 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         sidechain_dg_fx: 0.44,
         master_volume: 0.86,
       },
+      chordSynth: {
+        chord_type: "dub_techno",
+        shape: 0.42,
+        cutoff: 0.44,
+        resonance: 0.46,
+        decay: 0.38,
+        sidechain: 0.72,
+        level: 0.48,
+        delay_send: 0.56,
+        reverb_send: 0.52,
+        muted: false,
+      },
+      chordSteps: [
+        // Sparse dark atmospheric KNTXT dub_techno stabs (Bb2=46)
+        { step: 2, note: 46, velocity: 0.82 },
+        { step: 10, note: 46, velocity: 0.88, accent: true },
+        { step: 18, note: 46, velocity: 0.84 },
+        { step: 26, note: 46, velocity: 0.92, accent: true },
+        { step: 30, note: 46, velocity: 0.86 },
+      ],
       motionSteps: {
         // Rising filter sweep across bar 2 (steps 16-31)
         0: { cutoff: 0.44, resonance: 0.78 },
@@ -1499,7 +1700,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
     artist: "Boris Brejcha (2015)",
     bpm: 125,
     blurb: "High-Tech Minimal en Fm a 125 BPM: bombo quirúrgico y bajo rolling 16avo Fm→Db→Bbm→F con octavas",
-    presetTagline: "Réplica T-8 · High-Tech Minimal (125 BPM · Fm) — rolling 32-pasos Fm→Db→Bbm→F, shuffle 12% y lift Motion",
+    presetTagline: "Réplica T-8+ · High-Tech Minimal (125 BPM · Fm) — rolling Fm→Db→Bbm→F, pluck FM estéreo y pad oscuro",
     bd: {
       hits: [
         { track: "BD", step: 0, accent: true, velocity: 0.96 },
@@ -1716,6 +1917,56 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         delay_feedback: 0.36,
         master_volume: 0.86,
       },
+      chordSynth: {
+        chord_type: "minor",
+        shape: 0.38,
+        cutoff: 0.42,
+        resonance: 0.24,
+        decay: 0.72,
+        sidechain: 0.68,
+        level: 0.48,
+        delay_send: 0.36,
+        reverb_send: 0.48,
+        muted: false,
+      },
+      chordSteps: [
+        // Dark atmospheric Fm -> Db -> Bbm -> F pad bed (F2=41, Db2=37, Bb2=46)
+        { step: 0, note: 41, velocity: 0.86, accent: true },
+        { step: 8, note: 37, velocity: 0.82 },
+        { step: 16, note: 46, velocity: 0.86, accent: true },
+        { step: 24, note: 41, velocity: 0.84 },
+      ],
+      leadSynth: {
+        engine: "fm_pluck",
+        timbre: 0.64,
+        cutoff: 0.72,
+        decay: 0.3,
+        drive: 0.24,
+        sidechain: 0.62,
+        level: 0.56,
+        delay_send: 0.64,
+        reverb_send: 0.36,
+        muted: false,
+      },
+      leadSteps: [
+        // High-Tech Minimal syncopated Fm -> Db -> Bbm -> F pluck arpeggio (oct 3-4)
+        { step: 2, note: 53, velocity: 0.84 },
+        { step: 3, note: 60, velocity: 0.9, accent: true },
+        { step: 6, note: 56, velocity: 0.84 },
+        { step: 7, note: 65, velocity: 0.92, accent: true },
+        { step: 10, note: 61, velocity: 0.9, accent: true },
+        { step: 11, note: 56, velocity: 0.82 },
+        { step: 14, note: 65, velocity: 0.92, accent: true },
+        { step: 15, note: 61, velocity: 0.84 },
+        { step: 18, note: 58, velocity: 0.86 },
+        { step: 19, note: 61, velocity: 0.9, accent: true },
+        { step: 22, note: 65, velocity: 0.92, accent: true },
+        { step: 23, note: 58, velocity: 0.82 },
+        { step: 26, note: 53, velocity: 0.86 },
+        { step: 27, note: 60, velocity: 0.92, accent: true },
+        { step: 30, note: 63, velocity: 0.94, accent: true },
+        { step: 31, note: 65, velocity: 0.96, accent: true },
+      ],
       motionSteps: {
         // Clean High-Tech Minimal filter lift at the end of bar 2 (steps 24-31)
         0: { cutoff: 0.44, env_mod: 0.66 },
@@ -1739,7 +1990,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
     artist: "RÜFÜS DU SOL (2015)",
     bpm: 122,
     blurb: "Arpegio analógico emotivo a 122 BPM en Cm/Eb (Cm→Eb→Bb→Gm) con reverb panorámica y swell Motion",
-    presetTagline: "Réplica T-8 · Melodic Synth (122 BPM · Cm/Eb) — arpegio 32-pasos Cm→Eb→Bb→Gm, delay 8d y reverb aérea",
+    presetTagline: "Réplica T-8+ · Melodic Synth (122 BPM · Cm/Eb) — acordes minor7 Cm→Eb→Bb→Gm, arpegio FM y reverb aérea",
     bd: {
       hits: [
         { track: "BD", step: 0, accent: true, velocity: 0.92 },
@@ -1961,6 +2212,52 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         sidechain_dg_fx: 0.52,
         master_volume: 0.84,
       },
+      chordSynth: {
+        chord_type: "minor7",
+        shape: 0.44,
+        cutoff: 0.5,
+        resonance: 0.2,
+        decay: 0.84,
+        sidechain: 0.56,
+        level: 0.54,
+        delay_send: 0.48,
+        reverb_send: 0.66,
+        muted: false,
+      },
+      chordSteps: [
+        // Lush emotional Cm3 -> Eb3 -> Bb2 -> Gm2 sustained progression (48, 51, 46, 43)
+        { step: 0, note: 48, velocity: 0.88, accent: true },
+        { step: 8, note: 51, velocity: 0.84 },
+        { step: 16, note: 46, velocity: 0.86, accent: true },
+        { step: 24, note: 43, velocity: 0.84 },
+      ],
+      leadSynth: {
+        engine: "fm_pluck",
+        timbre: 0.52,
+        cutoff: 0.74,
+        decay: 0.44,
+        drive: 0.14,
+        sidechain: 0.56,
+        level: 0.52,
+        delay_send: 0.62,
+        reverb_send: 0.68,
+        muted: false,
+      },
+      leadSteps: [
+        // Shimmering top arpeggio (C4=60, Eb4=63, F4=65, G4=67, Bb4=70)
+        { step: 0, note: 60, velocity: 0.82 },
+        { step: 3, note: 63, velocity: 0.8 },
+        { step: 6, note: 67, velocity: 0.88, accent: true },
+        { step: 8, note: 63, velocity: 0.82 },
+        { step: 11, note: 67, velocity: 0.84 },
+        { step: 14, note: 70, velocity: 0.9, accent: true },
+        { step: 16, note: 65, velocity: 0.84 },
+        { step: 19, note: 70, velocity: 0.88, accent: true },
+        { step: 22, note: 65, velocity: 0.8 },
+        { step: 24, note: 67, velocity: 0.84 },
+        { step: 27, note: 63, velocity: 0.8 },
+        { step: 30, note: 60, velocity: 0.86, accent: true },
+      ],
       motionSteps: {
         // Slow emotional cutoff + reverb_level swell across 32 steps
         0: { cutoff: 0.38, reverb_level: 0.54 },
@@ -1983,7 +2280,7 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
     artist: "Sara Landry (2023)",
     bpm: 160,
     blurb: "Hard Techno demoledor a 160 BPM en Dm: 909 saturado, rumble 303 + screech y redoble industrial",
-    presetTagline: "Réplica T-8 · Hard Techno (160 BPM · Dm) — 909 industrial saturado, rumble 32-pasos y SC extremo",
+    presetTagline: "Réplica T-8+ · Hard Techno (160 BPM · Dm) — BD Hard-Rumble con drift, clap industrial, drone Dm y climax FX",
     bd: {
       hits: [
         { track: "BD", step: 0, accent: true, velocity: 1.0 },
@@ -2180,8 +2477,8 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         { step: 31, note: 26, accent: true },
       ],
       drums: {
-        BD: { model: "tr909", level: 0.98, tune: 0.3, decay: 0.76, attack: 0.94, overdrive_on: true, overdrive_send: 0.74 },
-        HC: { model: "tr808", hc_mode: "noise_tom", level: 0.86, tune: 0.68, pan: -0.14, reverb_send: 0.56, delay_send: 0.28 },
+        BD: { model: "hard_rumble", level: 0.98, tune: 0.3, decay: 0.76, attack: 0.94, overdrive_on: true, overdrive_send: 0.74, drift: 0.16 },
+        HC: { model: "tr808", hc_mode: "hand_clap", level: 0.86, tune: 0.68, pan: -0.14, reverb_send: 0.56, delay_send: 0.28 },
         SD: { model: "tr909", level: 0.84, snappy: 0.92, pan: 0.1, reverb_send: 0.52, delay_send: 0.22 },
         CH: { model: "tr909", level: 0.58, pan: -0.14, decay: 0.14 },
         OH: { model: "tr909", level: 0.7, pan: 0.16, decay: 0.42, reverb_send: 0.34 },
@@ -2210,6 +2507,31 @@ export const MODERN_SONG_RECIPES: readonly LessonRecipe[] = [
         reverb_decay: 0.78,
         master_volume: 0.86,
       },
+      chordSynth: {
+        chord_type: "minor",
+        shape: 0.6,
+        cutoff: 0.44,
+        resonance: 0.42,
+        decay: 0.52,
+        sidechain: 0.78,
+        level: 0.5,
+        delay_send: 0.42,
+        reverb_send: 0.56,
+        muted: false,
+      },
+      chordSteps: [
+        // Ominous dark hypnotic Dm / Bb / C drone stabs (D2=38, Bb1=34, C2=36)
+        { step: 0, note: 38, velocity: 0.9, accent: true },
+        { step: 8, note: 38, velocity: 0.84 },
+        { step: 16, note: 34, velocity: 0.88, accent: true },
+        { step: 24, note: 36, velocity: 0.9, accent: true },
+        { step: 28, note: 38, velocity: 0.94, accent: true },
+      ],
+      fxSeqEnabled: true,
+      fxSteps: [
+        { step: 30, punch_in: "wash_out", x: 0.74, y: 0.72 },
+        { step: 31, punch_in: "beat_repeat_sixteenth", x: 0.84, y: 0.78 },
+      ],
       motionSteps: {
         // Tension sweep on steps 24-31
         0: { cutoff: 0.32, resonance: 0.78, env_mod: 0.84, reverb_level: 0.44 },
